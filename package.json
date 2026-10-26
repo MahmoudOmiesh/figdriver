@@ -1,0 +1,18 @@
+{
+  "name": "swim-shop-figma",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "assets": "bun scripts/assets.ts",
+    "extract": "scripts/extract-assets.sh",
+    "typecheck": "bun run assets && tsc --noEmit",
+    "build": "bun run assets && bun build src/main.ts --outfile dist/console.js --format iife --target browser && bun build src/main.ts --outfile plugin/code.js --format iife --target browser --define IS_PLUGIN=true",
+    "figma:run": "bun scripts/cdp.ts eval dist/console.js && bun scripts/cdp.ts eval -e swimShopRun",
+    "figma:audit": "bun scripts/cdp.ts eval scripts/audit.js",
+    "figma:export": "mkdir -p out && bun scripts/cdp.ts export out"
+  },
+  "devDependencies": {
+    "@figma/plugin-typings": "^1.142.0",
+    "typescript": "^7.0.2"
+  }
+}
