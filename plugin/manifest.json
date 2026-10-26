@@ -1,6 +1,6 @@
 {
-  "name": "Swim Shop Generator",
-  "id": "swim-shop-generator-local",
+  "name": "Design to Figma",
+  "id": "design-to-figma-local",
   "api": "1.0.0",
   "main": "code.js",
   "editorType": ["figma"],

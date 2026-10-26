@@ -1,6 +1,6 @@
-# Swim Shop: Figma generator
+# design-to-figma
 
-A script that builds a two-screen swim shop app design (`ref/source.png`) in Figma through the Plugin API. The output uses real auto layout, components, variants, component properties, variables, and styles. It uses no Figma MCP calls, so it works on the free plan.
+Code that builds a design in Figma through the Plugin API, the way a designer would set it up: real auto layout, components, variants, component properties, variables, and styles. It uses no Figma MCP calls, so it works on the free plan. The current design is a two-screen swim shop app recreated from `ref/source.png`.
 
 ![Screens](docs/screens.png)
 
@@ -33,7 +33,7 @@ Pick one of the two routes below.
 Start a Chromium-based browser with remote debugging on port 9333, using a non-default profile. Log in to Figma and open a design file.
 
 ```bash
-helium-browser --user-data-dir=$HOME/.cache/swimshop-figma-profile --remote-debugging-port=9333 https://www.figma.com/login
+helium-browser --user-data-dir=$HOME/.cache/design-to-figma-profile --remote-debugging-port=9333 https://www.figma.com/login
 bun run build
 bun run figma:run      # builds the design and prints a summary
 bun run figma:audit    # flags frames without auto layout, unstyled text, raw fills, and detached instances

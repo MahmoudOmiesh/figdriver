@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "swim-shop-figma",
+      "name": "design-to-figma",
       "devDependencies": {
         "@figma/plugin-typings": "^1.142.0",
         "typescript": "^7.0.2",
