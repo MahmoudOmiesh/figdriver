@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Rebuilds assets/img from the reference screenshot. Coordinates are source pixels.
+# Rebuilds assets/img from ref/source.png. Coordinates are source pixels. Run from anywhere.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")"
 S=ref/source.png R=assets/raw
 mkdir -p "$R" assets/img
 c() { magick $S -crop "$2" +repage "$R/$1.png"; }

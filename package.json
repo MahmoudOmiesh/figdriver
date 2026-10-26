@@ -4,11 +4,11 @@
   "type": "module",
   "scripts": {
     "assets": "bun scripts/assets.ts",
-    "extract": "scripts/extract-assets.sh",
-    "typecheck": "bun run assets && tsc --noEmit",
-    "build": "bun run assets && bun build src/main.ts --outfile dist/console.js --format iife --target browser && bun build src/main.ts --outfile plugin/code.js --format iife --target browser --define IS_PLUGIN=true",
-    "figma:run": "bun scripts/cdp.ts eval dist/console.js && bun scripts/cdp.ts eval -e swimShopRun",
+    "typecheck": "bun scripts/assets.ts && tsc --noEmit",
+    "build": "bun scripts/build.ts",
+    "figma:run": "bun scripts/cdp.ts run",
     "figma:audit": "bun scripts/cdp.ts eval scripts/audit.js",
+    "figma:snapshot": "mkdir -p out && bun scripts/cdp.ts eval scripts/snapshot.js > out/snapshot.json && echo out/snapshot.json",
     "figma:export": "mkdir -p out && bun scripts/cdp.ts export out"
   },
   "devDependencies": {

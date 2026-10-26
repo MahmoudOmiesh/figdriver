@@ -1,6 +1,7 @@
 // Minimal CDP driver for the Figma tab.
 // bun scripts/cdp.ts url                      -> print the Figma tab URL
 // bun scripts/cdp.ts nav <url>                -> navigate the Figma tab
+// bun scripts/cdp.ts run [design]             -> run dist/<design>.js in the page and print its summary
 // bun scripts/cdp.ts eval <file.js|-e expr>   -> evaluate in the page, await the result, print JSON
 // bun scripts/cdp.ts export <dir>            -> export every screen at 2x via scripts/export.js
 // bun scripts/cdp.ts shot <out.png>           -> screenshot the tab
@@ -38,6 +39,9 @@ async function evaluate(expression: string) {
 if (cmd === "url") console.log(tab.url);
 else if (cmd === "nav") {
   await send("Page.navigate", { url: arg });
+} else if (cmd === "run") {
+  await evaluate(await Bun.file(`dist/${arg ?? "swim-shop"}.js`).text());
+  console.log(JSON.stringify(await evaluate("designToFigma"), null, 2));
 } else if (cmd === "eval") {
   const code = arg === "-e" ? arg2 : await Bun.file(arg).text();
   console.log(JSON.stringify(await evaluate(code), null, 2));

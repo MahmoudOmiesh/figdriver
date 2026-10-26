@@ -17,16 +17,37 @@ Rerunning it is safe. It replaces its own pages, variable collections, and style
 
 Pick one of the two routes below.
 
-**Browser console (any plan, no desktop app).** Run `bun install && bun run build`. Open a Figma design file you can edit, open DevTools, and type `figma` in the console to confirm the API is there. Then paste `dist/console.js` and press Enter.
+**Browser console (any plan, no desktop app).** Run `bun install && bun run build`. Open a Figma design file you can edit, open DevTools, and type `figma` in the console to confirm the API is there. Then paste `dist/swim-shop.js` and press Enter.
 
-**Development plugin (desktop app).** Run `bun run build`. Then go to Plugins › Development › Import plugin from manifest and pick `plugin/manifest.json`.
+**Development plugin (desktop app).** Run `bun run build`. Then go to Plugins › Development › Import plugin from manifest and pick `plugin/manifest.json`. The plugin runs whichever design was built last.
 
 ## Layout
 
-- `src/design.ts` holds the domain data: color, spacing, and radius tokens, text styles, the icon registry, and the screen content (products, chips, categories, tabs). Edit this file to change the design.
-- `src/main.ts` holds the builders. Foundations come first (variables and styles), then components, then screens. A small `box()` helper maps a declarative spec onto Figma auto layout and binds token variables.
-- `assets/img` holds images cropped from the reference by `scripts/extract-assets.sh`, which needs ImageMagick. `assets/icons` holds Lucide SVGs. `bun run assets` bundles both into `src/assets.gen.ts`.
-- `scripts/cdp.ts` drives a Figma tab over the Chrome DevTools Protocol. `scripts/audit.js` checks the generated file, and `scripts/export.js` renders the screens.
+- **`src/`** is the engine. It knows nothing about any one design.
+  - `kit.ts` turns a `Theme` into variables and styles, and returns helpers bound to them: `box()` and `component()` for auto layout, `text()`, `instance()`, `variantSet()`, and `buildIcons()`.
+  - `generate.ts` owns the run. It handles fonts, cleanup of earlier runs, the pages, laying out component sections, placing screens, and the summary.
+- **`designs/<name>/`** is one design.
+  - `theme.ts` holds tokens, text styles, gradients, elevations, and the icon registry.
+  - `content.ts` holds the screen data.
+  - `components.ts` and `screens.ts` hold the builders.
+  - `index.ts` passes all of it to `generate()`.
+  - `assets/` holds images and SVGs. `ref/` holds the source screenshot, and `extract-assets.sh` crops the images out of it.
+- **`scripts/`** holds the build, the asset bundler, and the tools that drive a live Figma tab.
+
+## Add a design
+
+1. Copy `designs/swim-shop` to `designs/<new>`. Replace `ref/source.png`, the assets, and the coordinates in `extract-assets.sh`.
+2. Edit `theme.ts` and `content.ts`, then rewrite `components.ts` and `screens.ts`.
+3. Run `bun run build <new>`, which writes `dist/<new>.js`.
+
+## Rebuild
+
+```bash
+bun install
+designs/swim-shop/extract-assets.sh   # only when the reference or crops change; needs ImageMagick
+bun run typecheck
+bun run build                         # or: bun run build <design>
+```
 
 ## Verify against a live Figma tab
 
@@ -35,10 +56,13 @@ Start a Chromium-based browser with remote debugging on port 9333, using a non-d
 ```bash
 helium-browser --user-data-dir=$HOME/.cache/design-to-figma-profile --remote-debugging-port=9333 https://www.figma.com/login
 bun run build
-bun run figma:run      # builds the design and prints a summary
-bun run figma:audit    # flags frames without auto layout, unstyled text, raw fills, and detached instances
-bun run figma:export   # writes 2x PNGs of each screen to out/
+bun run figma:run        # builds the design in the open file and prints a summary
+bun run figma:audit      # flags frames without auto layout, unstyled text, raw fills, and detached instances
+bun run figma:snapshot   # writes the full generated tree to out/snapshot.json for before/after diffs
+bun run figma:export     # writes 2x PNGs of each screen to out/
 ```
+
+For refactors, take a snapshot before and after and `cmp` the two files. The output is deterministic, so an unchanged design produces byte-identical snapshots.
 
 ## Plugin API pitfalls this code works around
 
