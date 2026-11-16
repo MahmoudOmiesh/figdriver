@@ -3,7 +3,7 @@ import { COLLECTIONS, createKit, ownedStyleNames, type Kit, type Theme } from ".
 declare const IS_PLUGIN: boolean | undefined;
 
 export const PAGE = { components: "🧩 Components", screens: "📱 Screens" } as const;
-const ICONS_GROUP = "Icons";
+export const ICONS_GROUP = "Icons";
 
 export type Design<T extends Theme> = {
   /** Shown in the completion toast. */
@@ -27,12 +27,13 @@ async function removePrevious(theme: Theme) {
   for (const s of styles) if (owned.has(s.name)) s.remove();
 }
 
-function layoutComponentsPage(page: PageNode, groups: Record<string, SceneNode[]>) {
+/** Lays component groups out as stacked sections inside `parent`, icons in a compact grid and the rest in rows. */
+export function layoutComponentsPage(parent: BaseNode & ChildrenMixin, groups: Record<string, SceneNode[]>) {
   let sectionY = 0;
   for (const [title, nodes] of Object.entries(groups)) {
     const section = figma.createSection();
     section.name = title;
-    page.appendChild(section);
+    parent.appendChild(section);
     const compact = title === ICONS_GROUP;
     const gap = compact ? 40 : 120;
     const maxRow = compact ? 9 * 64 : 1600;

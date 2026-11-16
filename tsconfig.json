@@ -11,7 +11,8 @@
     "skipLibCheck": true,
     "types": [
       "@figma/plugin-typings"
-    ]
+    ],
+    "resolveJsonModule": false
   },
   "include": [
     "src",

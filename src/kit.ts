@@ -1,4 +1,4 @@
-export type TextStyleSpec = { size: number; line: number; style: string; tracking?: number };
+export type TextStyleSpec = { size: number; line: number; style: string; tracking?: number; case?: TextCase };
 export type GradientSpec<C extends string = string> = { name: string; from: C; to: C; diagonal: boolean };
 export type ElevationSpec<C extends string = string> = { name: string; color: C | RGB; alpha: number; y: number; radius: number };
 export type IconSpec<S extends string = string> = { svg: S; filled: boolean };
@@ -83,13 +83,20 @@ export function createKit<const T extends Theme>(theme: T) {
     color[name] = v;
   }
 
-  const dimCol = figma.variables.createVariableCollection(COLLECTIONS.dimension);
-  const dimMode = dimCol.modes[0].modeId;
-  dimCol.renameMode(dimMode, "Default");
+  let dimCol: VariableCollection | undefined;
+  /** Created on first use, so a theme without spacing or radii gets no empty collection. */
+  const dimensions = () => {
+    if (!dimCol) {
+      dimCol = figma.variables.createVariableCollection(COLLECTIONS.dimension);
+      dimCol.renameMode(dimCol.modes[0].modeId, "Default");
+    }
+    return dimCol;
+  };
   const dimension = (entries: Record<string, number>, scopes: VariableScope[]) =>
     Object.entries(entries).map(([name, value]) => {
-      const v = figma.variables.createVariable(name, dimCol, "FLOAT");
-      v.setValueForMode(dimMode, value);
+      const col = dimensions();
+      const v = figma.variables.createVariable(name, col, "FLOAT");
+      v.setValueForMode(col.modes[0].modeId, value);
       v.scopes = scopes;
       return [name, value, v] as const;
     });
@@ -106,6 +113,7 @@ export function createKit<const T extends Theme>(theme: T) {
     s.fontSize = t.size;
     s.lineHeight = { unit: "PIXELS", value: t.line };
     s.letterSpacing = { unit: "PERCENT", value: t.tracking ?? 0 };
+    if (t.case) s.textCase = t.case;
     text[name] = s;
   }
 
