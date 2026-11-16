@@ -711,7 +711,7 @@ async function importInto(spec: ImportSpec) {
   const anchor = others.reduce<SceneNode | undefined>((big, n) => (!big || n.width * n.height > big.width * big.height ? n : big), undefined);
   const y = anchor?.y ?? 0;
   const PAD = 80;
-  const wrap = (name: string, fill: (s: SectionNode) => void) => {
+  const wrap = (name: string, fill: (s: SectionNode) => void, at?: Vector) => {
     const s = tag(figma.createSection());
     s.name = name;
     fill(s);
@@ -721,12 +721,19 @@ async function importInto(spec: ImportSpec) {
       k.y += PAD;
     }
     s.resizeWithoutConstraints(Math.max(...kids.map((k) => k.x + k.width)) + PAD, Math.max(...kids.map((k) => k.y + k.height)) + PAD);
-    s.x = x;
-    s.y = y;
-    x += s.width + 200;
+    if (at) {
+      s.x = at.x - PAD;
+      s.y = at.y - PAD;
+    } else {
+      s.x = x;
+      s.y = y - PAD;
+      x += s.width + 200;
+    }
     return s;
   };
-  const landing = wrap("Landing Page", (s) => s.appendChild(page));
+  // The rebuilt page takes the source's place; the source stays in the file, hidden, so it can be compared or restored.
+  const landing = wrap("Landing Page", (s) => s.appendChild(page), anchor && { x: anchor.x, y: anchor.y });
+  if (anchor) anchor.visible = false;
   const sections = wrap("Sections", (s) => {
     let top = 0;
     for (const { rule } of sectionEls) {

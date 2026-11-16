@@ -6,8 +6,11 @@
   const landing = page.findOne((n) => n.type === "FRAME" && n.name === "Landing Page" && n.parent.type === "SECTION" && !!n.parent.getSharedPluginData("designtofigma", "import"));
   if (!ref || !landing) throw new Error("Need a CODE_INSTANCE and an imported Landing Page on the current page");
   const png = async (n) => figma.base64Encode(await n.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: 1 } }));
+  const wasVisible = ref.visible;
+  ref.visible = true;
+  const refPng = await png(ref).finally(() => { ref.visible = wasVisible; });
   return {
-    ref: await png(ref),
+    ref: refPng,
     ours: await png(landing),
     sections: landing.children.map((s) => ({ name: s.name, box: JSON.parse(s.getSharedPluginData("designtofigma", "box")), y: s.y, height: s.height })),
   };
