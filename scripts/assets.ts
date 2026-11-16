@@ -1,16 +1,15 @@
-// Bundles each design's assets/img (PNG) and assets/icons (SVG) into designs/<name>/assets.gen.ts.
+// Bundles each design's assets/img (PNG, JPEG) and assets/icons (SVG) into designs/<name>/assets.gen.ts.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename } from "node:path";
 
-const read = (dir: string, ext: string, encode: (file: string) => string) =>
+const read = (dir: string, ext: RegExp, encode: (file: string) => string) =>
   existsSync(dir)
-    ? Object.fromEntries(readdirSync(dir).filter((f) => f.endsWith(ext)).sort().map((f) => [basename(f, ext), encode(`${dir}/${f}`)]))
+    ? Object.fromEntries(readdirSync(dir).filter((f) => ext.test(f)).sort().map((f) => [f.replace(ext, ""), encode(`${dir}/${f}`)]))
     : {};
 
 for (const design of readdirSync("designs")) {
   const root = `designs/${design}`;
-  const images = read(`${root}/assets/img`, ".png", (f) => readFileSync(f).toString("base64"));
-  const icons = read(`${root}/assets/icons`, ".svg", (f) =>
+  const images = read(`${root}/assets/img`, /\.(png|jpe?g)$/, (f) => readFileSync(f).toString("base64"));
+  const icons = read(`${root}/assets/icons`, /\.svg$/, (f) =>
     readFileSync(f, "utf8").replace(/<!--.*?-->/s, "").replace(/\s+/g, " ").trim(),
   );
   writeFileSync(

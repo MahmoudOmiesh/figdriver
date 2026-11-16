@@ -7,6 +7,7 @@
     "typecheck": "bun scripts/assets.ts && tsc --noEmit",
     "build": "bun scripts/build.ts",
     "figma:run": "bun scripts/cdp.ts run",
+    "figma:capture": "bun scripts/cdp.ts capture",
     "figma:audit": "bun scripts/cdp.ts eval scripts/audit.js",
     "figma:snapshot": "mkdir -p out && bun scripts/cdp.ts eval scripts/snapshot.js > out/snapshot.json && echo out/snapshot.json",
     "figma:export": "mkdir -p out && bun scripts/cdp.ts export out"

@@ -1,0 +1,210 @@
+/// <reference lib="dom" />
+// Runs inside the rendered page (bundled and evaluated by `bun scripts/cdp.ts capture <design>`).
+import type { Asset, Box, Capture, El, Pseudo, Run, Style } from "./snapshot";
+
+const px = (v: string) => parseFloat(v) || 0;
+const round = (v: number) => Math.round(v * 100) / 100;
+const boxOf = (r: DOMRect): Box => [round(r.x + scrollX), round(r.y + scrollY), round(r.width), round(r.height)];
+const transparent = (c: string) => c === "transparent" || /rgba\(.*,\s*0\)$/.test(c);
+const BLOCK = /^(block|flex|grid|table|list-item|flow-root)$/;
+const PHRASING = /^(EM|STRONG|SPAN|B|I|SMALL|MARK|SUB|SUP|CODE|U|S)$/;
+
+/** Color and style of the first side that draws, since a one-sided border leaves the others at currentColor. */
+function borderPaint(cs: CSSStyleDeclaration) {
+  const side = (["Top", "Right", "Bottom", "Left"] as const).find((s) => px(cs[`border${s}Width`]) > 0) ?? "Top";
+  return { borderColor: cs[`border${side}Color`], borderStyle: cs[`border${side}Style`] };
+}
+
+function styleOf(cs: CSSStyleDeclaration, w: number, h: number): Style {
+  const corner = (v: string) => {
+    const [x, y = x] = v.split(" ");
+    return x.endsWith("%") ? (Math.min(w * px(x), h * px(y)) / 100) : px(x);
+  };
+  return {
+    display: cs.display, position: cs.position, zIndex: cs.zIndex,
+    flexDirection: cs.flexDirection, flexWrap: cs.flexWrap, justify: cs.justifyContent, align: cs.alignItems, alignSelf: cs.alignSelf, flexGrow: cs.flexGrow,
+    gap: [px(cs.rowGap), px(cs.columnGap)],
+    pad: [px(cs.paddingTop), px(cs.paddingRight), px(cs.paddingBottom), px(cs.paddingLeft)],
+    margin: [px(cs.marginTop), px(cs.marginRight), px(cs.marginBottom), px(cs.marginLeft)],
+    maxWidth: cs.maxWidth,
+    gridCols: cs.gridTemplateColumns, gridRows: cs.gridTemplateRows,
+    textAlign: cs.textAlign,
+    bg: cs.backgroundColor, bgImage: cs.backgroundImage, bgSize: cs.backgroundSize, bgPos: cs.backgroundPosition,
+    radius: [corner(cs.borderTopLeftRadius), corner(cs.borderTopRightRadius), corner(cs.borderBottomRightRadius), corner(cs.borderBottomLeftRadius)],
+    border: [px(cs.borderTopWidth), px(cs.borderRightWidth), px(cs.borderBottomWidth), px(cs.borderLeftWidth)],
+    ...borderPaint(cs),
+    shadow: cs.boxShadow, opacity: px(cs.opacity), overflow: cs.overflow, transform: cs.transform, backdrop: cs.backdropFilter, objectFit: cs.objectFit,
+  };
+}
+
+const paints = (s: Style) =>
+  !transparent(s.bg) || s.bgImage !== "none" || s.border.some((b) => b > 0) || s.shadow !== "none" || s.backdrop !== "none";
+
+function runOf(text: string, cs: CSSStyleDeclaration): Run {
+  const size = px(cs.fontSize);
+  return {
+    text, size, weight: px(cs.fontWeight),
+    lineHeight: px(cs.lineHeight) || round(size * 1.2),
+    letterSpacing: px(cs.letterSpacing),
+    color: cs.color, upper: cs.textTransform === "uppercase",
+    underline: cs.textDecorationLine.includes("underline"), italic: cs.fontStyle === "italic",
+  };
+}
+
+function pseudoOf(e: Element, which: Pseudo["which"], box: Box, host: Style): Pseudo | undefined {
+  const cs = getComputedStyle(e, `::${which}`);
+  if (cs.content === "none" || cs.content === "normal" || cs.display === "none") return;
+  const m = cs.transform.match(/^matrix\(([^,]+), [^,]+, [^,]+, ([^,]+),/);
+  if (m && (px(m[1]) === 0 || px(m[2]) === 0)) return;
+  const [w, h] = [px(cs.width), px(cs.height)];
+  const style = styleOf(cs, w, h);
+  if (!paints(style) || !w || !h) return;
+  const flow = cs.position === "static" || cs.position === "relative";
+  const [x, y, bw, bh] = box;
+  const [pt, pr, pb, pl] = host.pad.map((p, i) => p + host.border[i]);
+  const row = !host.display.includes("flex") || !host.flexDirection.startsWith("column");
+  const centered = host.align === "center";
+  let at: [number, number];
+  if (!flow) at = [x + host.border[3] + px(cs.left), y + host.border[0] + px(cs.top)];
+  else if (which === "before") at = [x + pl, centered && row ? y + pt + (bh - pt - pb - h) / 2 : y + pt];
+  else at = row ? [x + bw - pr - w, centered ? y + pt + (bh - pt - pb - h) / 2 : y + pt] : [x + pl, y + bh - pb - h];
+  return { which, flow, style, box: [round(at[0]), round(at[1]), w, h] };
+}
+
+async function capture(): Promise<Capture> {
+  for (const img of document.images) img.loading = "eager";
+  await Promise.all([...document.images].map((i) =>
+    i.complete && i.naturalWidth ? null : new Promise((r) => { i.onload = i.onerror = r; setTimeout(r, 8000); })));
+  await document.fonts.ready;
+  scrollTo(0, 0);
+
+  const tokens: Record<string, string> = {};
+  for (const sheet of document.styleSheets) {
+    for (const rule of sheet.cssRules) {
+      if (!(rule instanceof CSSStyleRule) || !rule.selectorText.startsWith(":root")) continue;
+      for (const p of rule.style) if (p.startsWith("--") && !p.startsWith("--tw")) tokens[p.slice(2)] = rule.style.getPropertyValue(p).trim();
+    }
+  }
+
+  const assetUrls = new Map<string, string>();
+  const assetName = (url: string) => {
+    const known = [...assetUrls].find(([, u]) => u === url);
+    if (known) return known[0];
+    const path = new URL(url, location.href).pathname.replace(/^\/(assets\/)?/, "").replace(/\.\w+$/, "");
+    let name = path.replace(/[^\w]+/g, "-");
+    while (assetUrls.has(name)) name += "-";
+    assetUrls.set(name, url);
+    return name;
+  };
+
+  const visible = (e: Element, cs: CSSStyleDeclaration) =>
+    cs.display !== "none" && cs.visibility !== "hidden" && px(cs.opacity) > 0 &&
+    (e.getClientRects().length > 0 || cs.position === "absolute" || cs.position === "fixed");
+
+  /**
+   * Text that paints nothing itself: plain text, <br>, and unpainted inline or phrasing elements around them.
+   * A flex or grid container only qualifies with bare text, because its element children are layout items.
+   */
+  const isTextLeaf = (e: Element): boolean => {
+    const layout = /flex|grid/.test(getComputedStyle(e).display);
+    return [...e.childNodes].every((c) => {
+      if (c.nodeType === Node.TEXT_NODE) return true;
+      if (!(c instanceof HTMLElement) || c instanceof HTMLImageElement) return false;
+      if (c.tagName === "BR") return true;
+      const cs = getComputedStyle(c);
+      if (layout || !(cs.display === "inline" || PHRASING.test(c.tagName))) return false;
+      return !paints(styleOf(cs, 0, 0)) && cs.paddingLeft === "0px" && cs.paddingTop === "0px" && isTextLeaf(c);
+    });
+  };
+
+  const runsOf = (e: Element): Run[] => {
+    const out: Run[] = [];
+    const push = (r: Run) => {
+      const prev = out[out.length - 1];
+      let text = r.text;
+      if (!prev || /\s$/.test(prev.text)) text = text.replace(/^ +/, "");
+      if (text === "\n" && prev) prev.text = prev.text.replace(/ +$/, "");
+      if (text) out.push({ ...r, text });
+    };
+    const walk = (n: Node) => {
+      if (n.nodeType === Node.TEXT_NODE) {
+        const text = (n.textContent ?? "").replace(/\s+/g, " ");
+        if (text) push(runOf(text, getComputedStyle(n.parentElement!)));
+      } else if (n instanceof HTMLElement) {
+        const block = n.tagName === "BR" || BLOCK.test(getComputedStyle(n).display);
+        if (block && out.length) push({ ...out[out.length - 1], text: "\n" });
+        if (n.tagName !== "BR") n.childNodes.forEach(walk);
+      }
+    };
+    e.childNodes.forEach(walk);
+    const last = out[out.length - 1];
+    last.text = last.text.replace(/\s+$/, "");
+    return out.filter((r) => r.text);
+  };
+
+  const textChild = (t: Text, parent: Style, cs: CSSStyleDeclaration): El => {
+    const range = document.createRange();
+    range.selectNodeContents(t);
+    return {
+      kind: "text", tag: "#text", cls: [], box: boxOf(range.getBoundingClientRect()), content: boxOf(range.getBoundingClientRect()),
+      style: { ...parent, display: "inline", position: "static", flexGrow: "0", maxWidth: "none", pad: [0, 0, 0, 0], margin: [0, 0, 0, 0],
+        bg: "rgba(0, 0, 0, 0)", bgImage: "none", border: [0, 0, 0, 0], shadow: "none", backdrop: "none", transform: "none", opacity: 1 },
+      runs: [runOf((t.textContent ?? "").trim().replace(/\s+/g, " "), cs)],
+    };
+  };
+
+  const el = (e: Element): El | undefined => {
+    const cs = getComputedStyle(e);
+    if (!visible(e, cs)) return;
+    const box = boxOf(e.getBoundingClientRect());
+    const style = styleOf(cs, box[2], box[3]);
+    const base = { tag: e.tagName.toLowerCase(), cls: [...e.classList], box, style, label: e.getAttribute("aria-label") ?? e.getAttribute("alt") ?? undefined };
+    if (e instanceof HTMLImageElement) return { ...base, kind: "image", image: assetName(e.currentSrc) };
+    if (e instanceof SVGSVGElement) {
+      const clone = e.cloneNode(true) as SVGSVGElement;
+      clone.setAttribute("width", String(box[2]));
+      clone.setAttribute("height", String(box[3]));
+      const sources = e.querySelectorAll("*");
+      clone.querySelectorAll("*").forEach((c, i) => {
+        const ccs = getComputedStyle(sources[i]);
+        for (const a of ["stroke", "fill"] as const) {
+          if (c.getAttribute(a) === "currentColor" || c.getAttribute(a) == null) c.setAttribute(a, ccs[a]);
+        }
+      });
+      return { ...base, kind: "svg", svg: clone.outerHTML.replace(/currentColor/g, cs.color) };
+    }
+    const pseudos = (["before", "after"] as const).map((w) => pseudoOf(e, w, box, style)).filter((p) => p !== undefined);
+    if (!paints(style) && !pseudos.length && style.pad.every((p) => p === 0) && e.textContent?.trim() && isTextLeaf(e)) {
+      const range = document.createRange();
+      range.selectNodeContents(e);
+      return { ...base, kind: "text", runs: runsOf(e), content: boxOf(range.getBoundingClientRect()) };
+    }
+    const children: El[] = [];
+    for (const c of e.childNodes) {
+      if (c instanceof Element) {
+        const k = el(c);
+        if (k) children.push(k);
+      } else if (c instanceof Text && c.textContent?.trim()) children.push(textChild(c, style, cs));
+    }
+    const bgImages = [...style.bgImage.matchAll(/url\("?([^")]+)"?\)/g)].map((m) => assetName(m[1]));
+    return { ...base, kind: "frame", children, pseudos, bgImages };
+  };
+
+  const root = el(document.body)!;
+  const assets: Record<string, Asset> = {};
+  const bytes: Record<string, string> = {};
+  for (const [name, url] of assetUrls) {
+    const blob = await (await fetch(url)).blob();
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    let s = "";
+    for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+    bytes[name] = btoa(s);
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    assets[name] = { url, mime: blob.type, size: [img.naturalWidth, img.naturalHeight] };
+  }
+  return { snapshot: { url: location.href, viewport: [innerWidth, document.documentElement.scrollHeight], tokens, root, assets }, bytes };
+}
+
+Object.assign(globalThis, { designCapture: capture() });

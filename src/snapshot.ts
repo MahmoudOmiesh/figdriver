@@ -1,0 +1,57 @@
+/** A rendered web page, serialized by src/capture.ts and rebuilt in Figma by src/import.ts. Coordinates are CSS px in page space. */
+export type Snapshot = {
+  url: string;
+  /** [width, scrollHeight] of the captured page. */
+  viewport: [number, number];
+  /** `:root` custom properties, without the leading `--`. These become the Color variables. */
+  tokens: Record<string, string>;
+  root: El;
+  /** Images by name. Elements reference them through `image` and `bgImages`. The bytes live in `assets/img/<name>.<ext>`. */
+  assets: Record<string, Asset>;
+};
+
+export type Asset = { url: string; mime: string; /** Natural [width, height]. */ size: [number, number] };
+
+/** What src/capture.ts resolves to in the page: the snapshot plus base64 bytes per asset name. */
+export type Capture = { snapshot: Snapshot; bytes: Record<string, string> };
+
+export type Box = [x: number, y: number, w: number, h: number];
+
+/** Computed CSS, kept as the browser reports it. The importer parses what it needs. */
+export type Style = {
+  display: string; position: string; zIndex: string;
+  flexDirection: string; flexWrap: string; justify: string; align: string; alignSelf: string; flexGrow: string;
+  /** [row, column] */
+  gap: [number, number];
+  /** [top, right, bottom, left] */
+  pad: [number, number, number, number];
+  /** [top, right, bottom, left] */
+  margin: [number, number, number, number];
+  maxWidth: string;
+  gridCols: string; gridRows: string;
+  textAlign: string;
+  bg: string; bgImage: string; bgSize: string; bgPos: string;
+  /** [topLeft, topRight, bottomRight, bottomLeft], percentages resolved to px. */
+  radius: [number, number, number, number];
+  /** [top, right, bottom, left] */
+  border: [number, number, number, number]; borderColor: string; borderStyle: string;
+  shadow: string; opacity: number; overflow: string; transform: string; backdrop: string; objectFit: string;
+};
+
+export type Run = {
+  text: string; weight: number; size: number; lineHeight: number; letterSpacing: number;
+  color: string; upper: boolean; underline: boolean; italic: boolean;
+};
+
+/** A ::before or ::after box that paints something, resolved to a box in page space. Flow pseudos sit first or last among the children. */
+export type Pseudo = { which: "before" | "after"; box: Box; style: Style; flow: boolean };
+
+type Common = { tag: string; cls: string[]; box: Box; style: Style; label?: string };
+
+export type El =
+  | (Common & { kind: "frame"; children: El[]; pseudos: Pseudo[]; bgImages: string[] })
+  | (Common & { kind: "text"; runs: Run[]; /** Bounds of the glyph lines, narrower than `box` when a block stretches. */ content: Box })
+  | (Common & { kind: "image"; image: string })
+  | (Common & { kind: "svg"; svg: string });
+
+export type FrameEl = Extract<El, { kind: "frame" }>;
