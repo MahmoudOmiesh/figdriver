@@ -31,6 +31,7 @@ type Scope = { root: El; component: boolean; library: boolean; paths: Map<string
 
 const PLUGIN_NS = "designtofigma";
 const PLUGIN_KEY = "import";
+const ANCHOR_KEY = "anchor";
 const FONT = "Inter";
 const WEIGHTS: Record<number, string> = { 100: "Thin", 200: "Extra Light", 300: "Light", 400: "Regular", 500: "Medium", 600: "Semi Bold", 700: "Bold", 800: "Extra Bold", 900: "Black" };
 const TAG_ROLES: Record<string, string> = {
@@ -195,10 +196,12 @@ async function removeOwned(name: string) {
 
 /** Replaces the previous import of this spec. A failed run removes everything it created, so the file is left as it was. */
 async function run(spec: ImportSpec) {
+  const previous = figma.currentPage.children.find((n) => ownedBy(spec.name)(n) && n.getSharedPluginData(PLUGIN_NS, ANCHOR_KEY));
+  const anchor: Vector | undefined = previous && JSON.parse(previous.getSharedPluginData(PLUGIN_NS, ANCHOR_KEY));
   await removeOwned(spec.name);
   const before = new Set(figma.currentPage.children.map((n) => n.id));
   try {
-    return await importInto(spec);
+    return await importInto(spec, anchor);
   } catch (e) {
     for (const n of figma.currentPage.children) if (!before.has(n.id)) n.remove();
     await removeOwned(spec.name);
@@ -206,7 +209,8 @@ async function run(spec: ImportSpec) {
   }
 }
 
-async function importInto(spec: ImportSpec) {
+/** `kept` is where an earlier run put the rebuilt page. Without it, the page takes the place of the largest node on the page, which is hidden. */
+async function importInto(spec: ImportSpec, kept?: Vector) {
   const owned = ownedBy(spec.name);
   const tag = <N extends { setSharedPluginData(ns: string, key: string, value: string): void }>(n: N) => {
     n.setSharedPluginData(PLUGIN_NS, PLUGIN_KEY, spec.name);
@@ -708,7 +712,8 @@ async function importInto(spec: ImportSpec) {
 
   const others = figma.currentPage.children.filter((n) => !owned(n));
   let x = Math.max(0, ...others.map((n) => n.x + n.width)) + 400;
-  const anchor = others.reduce<SceneNode | undefined>((big, n) => (!big || n.width * n.height > big.width * big.height ? n : big), undefined);
+  const source = kept ? undefined : others.reduce<SceneNode | undefined>((big, n) => (!big || n.width * n.height > big.width * big.height ? n : big), undefined);
+  const anchor = kept ?? (source && { x: source.x, y: source.y });
   const y = anchor?.y ?? 0;
   const PAD = 80;
   const wrap = (name: string, fill: (s: SectionNode) => void, at?: Vector) => {
@@ -732,8 +737,9 @@ async function importInto(spec: ImportSpec) {
     return s;
   };
   // The rebuilt page takes the source's place; the source stays in the file, hidden, so it can be compared or restored.
-  const landing = wrap("Landing Page", (s) => s.appendChild(page), anchor && { x: anchor.x, y: anchor.y });
-  if (anchor) anchor.visible = false;
+  const landing = wrap("Landing Page", (s) => s.appendChild(page), anchor);
+  if (anchor) landing.setSharedPluginData(PLUGIN_NS, ANCHOR_KEY, JSON.stringify(anchor));
+  if (source) source.visible = false;
   const sections = wrap("Sections", (s) => {
     let top = 0;
     for (const { rule } of sectionEls) {

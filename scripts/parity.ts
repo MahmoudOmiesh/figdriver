@@ -1,14 +1,15 @@
-// Compares the imported Landing Page against the Make embed it came from, one section band at a time.
-// bun scripts/parity.ts  -> out/parity/<n>-<section>.png (reference | import | diff) and a table of mismatched pixels
-import { mkdirSync } from "node:fs";
+// Compares the imported Landing Page against a 1x export of the Make embed it came from, one section band at a time.
+// bun scripts/parity.ts [design]  -> out/parity/<n>-<section>.png (reference | import | diff) and a table of mismatched pixels
+import { copyFileSync, mkdirSync } from "node:fs";
 
 type Section = { name: string; box: [number, number, number, number]; y: number; height: number };
 const OUT = "out/parity";
 const FUZZ = "10%";
 
 mkdirSync(OUT, { recursive: true });
-const exported = await Bun.$`bun scripts/cdp.ts eval scripts/parity.js`.json() as { ref: string; ours: string; sections: Section[] };
-await Bun.write(`${OUT}/reference.png`, Buffer.from(exported.ref, "base64"));
+const design = process.argv[2] ?? "takamol";
+const exported = await Bun.$`bun scripts/cdp.ts eval scripts/parity.js`.json() as { ours: string; sections: Section[] };
+copyFileSync(`designs/${design}/ref/embed.png`, `${OUT}/reference.png`);
 await Bun.write(`${OUT}/import.png`, Buffer.from(exported.ours, "base64"));
 
 const width = exported.sections[0].box[2];

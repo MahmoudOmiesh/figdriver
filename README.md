@@ -53,16 +53,16 @@ A Figma Make embed renders a live web page but has no layers. The importer turns
 
 The run creates a `Color` variable collection from the page's `:root` tokens, text styles named by role and size, and elevation effect styles from the shadows. It then builds three Figma sections:
 
-- **Landing Page** is the rebuilt page, a stack of section instances. It takes the embed's place. The embed stays in the file, hidden, so you can show it again to compare.
+- **Landing Page** is the rebuilt page, a stack of section instances. The first run puts it in the embed's place and hides the embed. Later runs keep it where it is, so the embed can be deleted.
 - **Sections** sits to the right of everything else and holds one component per page section, built from component instances.
 - **Components** comes after it and holds the icons and the components, with text and instance-swap properties and variants.
 
 Flex and grid become auto layout and grid layout. Block stacks with uneven spacing become nested stacks. Pseudo-elements, gradients, background images, borders, shadows, and blur carry over. Every top-level node, collection, and style it creates is tagged, so a rerun replaces exactly its own output. A failed run removes what it made.
 
-Check the result against the embed:
+Check the result against a 1x PNG export of the embed, saved as `designs/<design>/ref/embed.png`:
 
 ```bash
-bun run figma:parity        # exports the embed and the rebuilt page, diffs each section band into out/parity/
+bun run figma:parity        # diffs each section band of the rebuilt page against designs/<design>/ref/embed.png into out/parity/
 bun run figma:audit-import  # flags frames without auto layout, unstyled text, raw fills, and detached instances
 ```
 
