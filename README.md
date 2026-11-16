@@ -51,11 +51,11 @@ A Figma Make embed renders a live web page but has no layers. The importer turns
 3. Write `designs/<design>/index.ts`. It passes the snapshot to `importDesign()` with the designer's calls: which elements are sections, which are components and their variants, and what the icons are called. `designs/takamol` is the example.
 4. Run `bun run build <design>` and `bun run figma:run <design>`.
 
-The run creates a `Color` variable collection from the page's `:root` tokens, text styles named by role and size, and elevation effect styles from the shadows. It then builds three Figma sections to the right of everything else on the page:
+The run creates a `Color` variable collection from the page's `:root` tokens, text styles named by role and size, and elevation effect styles from the shadows. It then builds three Figma sections:
 
-- **Landing Page** is the rebuilt page, a stack of section instances.
-- **Sections** holds one component per page section, built from component instances.
-- **Components** holds the icons and the components, with text and instance-swap properties and variants.
+- **Landing Page** is the rebuilt page, a stack of section instances. It takes the embed's place. The embed stays in the file, hidden, so you can show it again to compare.
+- **Sections** sits to the right of everything else and holds one component per page section, built from component instances.
+- **Components** comes after it and holds the icons and the components, with text and instance-swap properties and variants.
 
 Flex and grid become auto layout and grid layout. Block stacks with uneven spacing become nested stacks. Pseudo-elements, gradients, background images, borders, shadows, and blur carry over. Every top-level node, collection, and style it creates is tagged, so a rerun replaces exactly its own output. A failed run removes what it made.
 
