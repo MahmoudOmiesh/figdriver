@@ -26,6 +26,8 @@ Pick one of the two routes below.
 - **`src/`** is the engine. It knows nothing about any one design.
   - `kit.ts` turns a `Theme` into variables and styles, and returns helpers bound to them: `box()` and `component()` for auto layout, `text()`, `instance()`, `variantSet()`, and `buildIcons()`.
   - `generate.ts` owns the run. It handles fonts, cleanup of earlier runs, the pages, laying out component sections, placing screens, and the summary.
+  - `snapshot.ts` types a captured web page. `capture.ts` writes one inside the page, and `import.ts` rebuilds it in Figma.
+  - `layout.ts` turns each captured element into an auto-layout spec. It has no Figma calls.
 - **`designs/<name>/`** is one design.
   - `theme.ts` holds tokens, text styles, gradients, elevations, and the icon registry.
   - `content.ts` holds the screen data.
@@ -39,6 +41,32 @@ Pick one of the two routes below.
 1. Copy `designs/swim-shop` to `designs/<new>`. Replace `ref/source.png`, the assets, and the coordinates in `extract-assets.sh`.
 2. Edit `theme.ts` and `content.ts`, then rewrite `components.ts` and `screens.ts`.
 3. Run `bun run build <new>`, which writes `dist/<new>.js`.
+
+## Import a Figma Make page
+
+A Figma Make embed renders a live web page but has no layers. The importer turns that page into a design system next to it on the same page. It never creates pages.
+
+1. Open the file with the embed in the debugging browser described below, so the Make preview runs as an iframe in the tab.
+2. Run `bun run figma:capture <design>`. It serializes the rendered page into `designs/<design>/snapshot.json` and saves its images to `designs/<design>/assets/img/`.
+3. Write `designs/<design>/index.ts`. It passes the snapshot to `importDesign()` with the designer's calls: which elements are sections, which are components and their variants, and what the icons are called. `designs/takamol` is the example.
+4. Run `bun run build <design>` and `bun run figma:run <design>`.
+
+The run creates a `Color` variable collection from the page's `:root` tokens, text styles named by role and size, and elevation effect styles from the shadows. It then builds three Figma sections to the right of everything else on the page:
+
+- **Landing Page** is the rebuilt page, a stack of section instances.
+- **Sections** holds one component per page section, built from component instances.
+- **Components** holds the icons and the components, with text and instance-swap properties and variants.
+
+Flex and grid become auto layout and grid layout. Block stacks with uneven spacing become nested stacks. Pseudo-elements, gradients, background images, borders, shadows, and blur carry over. Every top-level node, collection, and style it creates is tagged, so a rerun replaces exactly its own output. A failed run removes what it made.
+
+Check the result against the embed:
+
+```bash
+bun run figma:parity        # exports the embed and the rebuilt page, diffs each section band into out/parity/
+bun run figma:audit-import  # flags frames without auto layout, unstyled text, raw fills, and detached instances
+```
+
+Token colors with transparency stay raw paints. Figma draws a variable-bound paint at full opacity inside instances, whatever opacity the main component sets.
 
 ## Rebuild
 
@@ -70,3 +98,5 @@ For refactors, take a snapshot before and after and `cmp` the two files. The out
 - `layoutSizingHorizontal = "FILL"` only works once the node has an auto-layout parent. `box()` defers it until the node is appended.
 - Grid tracks created while the grid hugs its content default to `HUG`. The columns are switched to `FLEX` once the grid fills its width.
 - Setting `textTruncation` resets `maxLines` to 1, so set the truncation first.
+- Setting `layoutMode` makes a new frame hug. Set the sizing mode before `resize()`, or the size is lost.
+- Binding a TEXT or INSTANCE_SWAP property gives every variant the first variant's value. Overrides compare against the instance, not the source element.
