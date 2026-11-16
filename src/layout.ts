@@ -80,11 +80,11 @@ function mainAlignOf(el: FrameEl, dir: Direction) {
   return dir === "HORIZONTAL" ? TEXT_ALIGN[el.style.textAlign] ?? "MIN" : "MIN";
 }
 
-/** Where children that do not fill sit on the cross axis of a block box, by majority. */
+/** Where children narrower than the content box sit on its cross axis, by majority. Children capped by max-width vote too. */
 function looseAlign(el: FrameEl, dir: Direction): Align {
   const a: Axis = dir === "HORIZONTAL" ? "y" : "x";
   const cb = contentBox(el);
-  const votes = flowOf(el).filter((c) => !wantsFill(c, el, a)).map((c) => alignIn(c.box, cb, a));
+  const votes = flowOf(el).filter((c) => !near(size(c.box, a), size(cb, a))).map((c) => alignIn(c.box, cb, a));
   const counts = (["MIN", "CENTER", "MAX"] as const).map((v) => [v, votes.filter((x) => x === v).length] as const);
   return counts.reduce((best, c) => (c[1] > best[1] ? c : best))[0];
 }
@@ -272,10 +272,14 @@ function offsetWrapper(c: El, parent: FrameEl): El {
     { pad: [ty > 0 ? grow : 0, 0, ty < 0 ? grow : 0, 0] });
 }
 
-/** Grid cells have no margins, so a grid child's margins become the padding of a wrapper that takes its place in the cell. */
+/**
+ * Measured gaps already hold the margins of a start-aligned stack. Grid cells and centered or spread rows have no such gap,
+ * so there a child's margins become the padding of a wrapper that takes its place.
+ */
 function marginWrapper(c: El, parent: FrameEl): El {
   const [t, r, b, l] = c.style.margin;
-  if (isAbsolute(c) || directionOf(parent) !== "GRID" || [t, r, b, l].every((m) => Math.abs(m) < 0.5)) return c;
+  const dir = directionOf(parent);
+  if (isAbsolute(c) || (dir !== "GRID" && mainAlignOf(parent, dir) === "MIN") || [t, r, b, l].every((m) => Math.abs(m) < 0.5)) return c;
   const [x, y, w, h] = c.box;
   return synthetic("offset", [x - l, y - t, w + l + r, h + t + b], [{ ...c, style: { ...c.style, margin: [0, 0, 0, 0] } }], { pad: [t, r, b, l] });
 }
@@ -286,7 +290,7 @@ function alignWrappers(el: FrameEl): El[] {
   const majority = looseAlign(el, "VERTICAL");
   const cb = contentBox(el);
   return el.children.map((c) =>
-    isAbsolute(c) || wantsFill(c, el, "x") || alignIn(c.box, cb, "x") === majority ? c : synthetic("align", [cb[0], c.box[1], cb[2], c.box[3]], [c]));
+    isAbsolute(c) || near(c.box[2], cb[2]) || alignIn(c.box, cb, "x") === majority ? c : synthetic("align", [cb[0], c.box[1], cb[2], c.box[3]], [c]));
 }
 
 /** Splits a stack at its widest gaps, the way a designer groups a label with its heading apart from the body below. */
