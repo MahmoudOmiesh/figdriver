@@ -55,3 +55,16 @@ export type El =
   | (Common & { kind: "svg"; svg: string });
 
 export type FrameEl = Extract<El, { kind: "frame" }>;
+export type TextEl = Extract<El, { kind: "text" }>;
+export type SvgEl = Extract<El, { kind: "svg" }>;
+export type ImageEl = Extract<El, { kind: "image" }>;
+
+export const textOf = (el: TextEl) => el.runs.map((r) => r.text).join("");
+
+/** Visits every element, parents first. `context` is the nearest ancestor's BEM element class, or else its first class. */
+export function walk(el: El, visit: (el: El, parent: El | undefined, context: string) => void, parent?: El, context = "") {
+  visit(el, parent, context);
+  if (el.kind !== "frame") return;
+  const own = el.cls.find((c) => c.includes("__")) ?? el.cls[0];
+  for (const c of el.children) walk(c, visit, el, own ?? context);
+}

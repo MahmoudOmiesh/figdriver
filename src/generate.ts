@@ -1,12 +1,13 @@
-import { COLLECTIONS, createKit, ownedStyleNames, type Kit, type Theme } from "./kit";
+import { createKit, type Kit, type Theme } from "./kit";
+import { own, ownedBy, removeOwned } from "./owned";
 
 declare const IS_PLUGIN: boolean | undefined;
 
-export const PAGE = { components: "🧩 Components", screens: "📱 Screens" } as const;
+const PAGE = { components: "🧩 Components", screens: "📱 Screens" } as const;
 export const ICONS_GROUP = "Icons";
 
 export type Design<T extends Theme> = {
-  /** Shown in the completion toast. */
+  /** Shown in the completion toast. Owns the output: a rerun replaces what an earlier run of the same name built. */
   name: string;
   /** Name of the section that holds the screens. */
   section: string;
@@ -14,18 +15,6 @@ export type Design<T extends Theme> = {
   /** Runs on the components page. Returns component groups for that page and a builder for the screens. */
   build(kit: Kit<T>, icons: ReturnType<Kit<T>["buildIcons"]>): { components: Record<string, SceneNode[]>; screens(): FrameNode[] };
 };
-
-async function removePrevious(theme: Theme) {
-  const collections = Object.values<string>(COLLECTIONS);
-  for (const c of await figma.variables.getLocalVariableCollectionsAsync()) if (collections.includes(c.name)) c.remove();
-  const owned = ownedStyleNames(theme);
-  const styles = [
-    ...(await figma.getLocalTextStylesAsync()),
-    ...(await figma.getLocalPaintStylesAsync()),
-    ...(await figma.getLocalEffectStylesAsync()),
-  ];
-  for (const s of styles) if (owned.has(s.name)) s.remove();
-}
 
 /** Lays component groups out as stacked sections inside `parent`, icons in a compact grid and the rest in rows. */
 export function layoutComponentsPage(parent: BaseNode & ChildrenMixin, groups: Record<string, SceneNode[]>) {
@@ -71,17 +60,17 @@ function layoutScreens(screens: FrameNode[], name: string) {
   figma.viewport.scrollAndZoomIntoView([section]);
 }
 
-/** Builds a design into the open file. Safe to rerun: it replaces only its own pages, collections, and styles. */
+/** Builds a design into the open file. Safe to rerun: it replaces only the pages, collections, and styles it tagged as its own. */
 async function run<T extends Theme>(design: Design<T>) {
   const fontStyles = new Set(Object.values(design.theme.textStyles).map((t) => t.style));
   await Promise.all([...fontStyles].map((style) => figma.loadFontAsync({ family: design.theme.font, style })));
-  await removePrevious(design.theme);
-  const kit = createKit(design.theme);
+  await removeOwned(design.name);
+  const kit = createKit(design.theme, design.name);
 
-  const stale = figma.root.children.filter((p) => p.name === PAGE.components || p.name === PAGE.screens);
-  const componentsPage = figma.createPage();
+  const stale = figma.root.children.filter(ownedBy(design.name));
+  const componentsPage = own(figma.createPage(), design.name);
   componentsPage.name = PAGE.components;
-  const screensPage = figma.createPage();
+  const screensPage = own(figma.createPage(), design.name);
   screensPage.name = PAGE.screens;
   await figma.setCurrentPageAsync(componentsPage);
   for (const p of stale) p.remove();

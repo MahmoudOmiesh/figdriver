@@ -1,3 +1,6 @@
+import { rgb } from "./css";
+import { own } from "./owned";
+
 export type TextStyleSpec = { size: number; line: number; style: string; tracking?: number; case?: TextCase };
 export type GradientSpec<C extends string = string> = { name: string; from: C; to: C; diagonal: boolean };
 export type ElevationSpec<C extends string = string> = { name: string; color: C | RGB; alpha: number; y: number; radius: number };
@@ -23,29 +26,14 @@ export type Theme = {
   images: Record<string, string>;
 };
 
-export const COLLECTIONS = { color: "Color", dimension: "Dimension" } as const;
-
-export const rgb = (hex: string): RGB => ({
-  r: parseInt(hex.slice(1, 3), 16) / 255,
-  g: parseInt(hex.slice(3, 5), 16) / 255,
-  b: parseInt(hex.slice(5, 7), 16) / 255,
-});
+const COLLECTIONS = { color: "Color", dimension: "Dimension" } as const;
 
 export type Size = number | "fill" | "hug";
 export type Built<K extends string = never> = { main: ComponentNode | ComponentSetNode; props: Record<K, string> };
 export type Kit<T extends Theme> = ReturnType<typeof createKit<T>>;
 
-/** Names of every style and collection a theme owns, so a rerun can replace them. */
-export function ownedStyleNames(theme: Theme) {
-  return new Set<string>([
-    ...Object.keys(theme.textStyles),
-    ...Object.values(theme.gradients).map((g) => g.name),
-    ...Object.values(theme.elevations).map((e) => e.name),
-  ]);
-}
-
-/** Creates the theme's variables and styles, and returns helpers bound to them. Fonts must already be loaded. */
-export function createKit<const T extends Theme>(theme: T) {
+/** Creates the theme's variables and styles, tagged as `owner`'s, and returns helpers bound to them. Fonts must already be loaded. */
+export function createKit<const T extends Theme>(theme: T, owner: string) {
   type Color = keyof T["colors"] & string;
   type TextStyleName = keyof T["textStyles"] & string;
   type Radius = keyof T["radii"] & string;
@@ -73,7 +61,7 @@ export function createKit<const T extends Theme>(theme: T) {
 
   // ---------- Foundations ----------
 
-  const colorCol = figma.variables.createVariableCollection(COLLECTIONS.color);
+  const colorCol = own(figma.variables.createVariableCollection(COLLECTIONS.color), owner);
   const light = colorCol.modes[0].modeId;
   colorCol.renameMode(light, "Light");
   const color = {} as Record<Color, Variable>;
@@ -93,7 +81,7 @@ export function createKit<const T extends Theme>(theme: T) {
   /** Created on first use, so a theme without spacing or radii gets no empty collection. */
   const dimensions = () => {
     if (!dimCol) {
-      dimCol = figma.variables.createVariableCollection(COLLECTIONS.dimension);
+      dimCol = own(figma.variables.createVariableCollection(COLLECTIONS.dimension), owner);
       dimCol.renameMode(dimCol.modes[0].modeId, "Default");
     }
     return dimCol;
@@ -114,7 +102,7 @@ export function createKit<const T extends Theme>(theme: T) {
 
   const text = {} as Record<TextStyleName, TextStyle>;
   for (const [name, t] of Object.entries(theme.textStyles) as [TextStyleName, TextStyleSpec][]) {
-    const s = figma.createTextStyle();
+    const s = own(figma.createTextStyle(), owner);
     s.name = name;
     s.fontName = { family: theme.font, style: t.style };
     s.fontSize = t.size;
@@ -126,7 +114,7 @@ export function createKit<const T extends Theme>(theme: T) {
 
   const gradient = {} as Record<keyof T["gradients"], PaintStyle>;
   for (const [key, g] of Object.entries(theme.gradients) as [keyof T["gradients"], GradientSpec<Color>][]) {
-    const s = figma.createPaintStyle();
+    const s = own(figma.createPaintStyle(), owner);
     s.name = g.name;
     const stop = (position: number, token: Color): ColorStop => ({
       position,
@@ -143,7 +131,7 @@ export function createKit<const T extends Theme>(theme: T) {
 
   const elevation = {} as Record<keyof T["elevations"], EffectStyle>;
   for (const [key, e] of Object.entries(theme.elevations) as [keyof T["elevations"], ElevationSpec<Color>][]) {
-    const s = figma.createEffectStyle();
+    const s = own(figma.createEffectStyle(), owner);
     s.name = e.name;
     const base = typeof e.color === "string" ? rgb(theme.colors[e.color]) : e.color;
     s.effects = [{ type: "DROP_SHADOW", color: { ...base, a: e.alpha }, offset: { x: 0, y: e.y }, radius: e.radius, spread: 0, visible: true, blendMode: "NORMAL", showShadowBehindNode: false }];

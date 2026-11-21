@@ -1,177 +1,24 @@
+import { gradientOf, hexOf, parseColor, splitTop } from "./css";
+import { filled, fontStyle, foundationsOf, iconKey, runKey, strokeWidth, svgColor, typeKey, viewBox, type PaintUse } from "./foundations";
 import { ICONS_GROUP, layoutComponentsPage } from "./generate";
-import { createKit, rgb, type ElevationSpec, type IconSpec, type TextStyleSpec, type Theme } from "./kit";
-import { isAbsolute, layoutOf, normalize, paintOrder, SYNTHETIC_TAGS, type Container, type Layout, type Parent, type Place } from "./layout";
-import type { El, FrameEl, Run, Snapshot } from "./snapshot";
+import { createKit } from "./kit";
+import { isAbsolute, layoutOf, normalize, paintOrder, type Container, type Layout, type Parent, type Place } from "./layout";
+import { nameOf, textName } from "./naming";
+import { own, ownedBy, read, removeOwned, write } from "./owned";
+import { textOf, walk, type El, type FrameEl, type ImageEl, type Run, type SvgEl, type TextEl } from "./snapshot";
+import type { ComponentRule, ImportSpec } from "./spec";
+
+export type { ComponentRule, ImportSpec, Match } from "./spec";
 
 declare const IS_PLUGIN: boolean | undefined;
 
-/** `parent` is the parent in the normalized tree, so synthetic stacks can sit between an element and its DOM parent. */
-export type Match = (el: El, parent?: El) => boolean;
-export type ComponentRule = {
-  name: string;
-  match: Match;
-  variant?: { property: string; value: (el: El) => string };
-  description?: string;
-  /**
-   * Placeholder text for the component's TEXT properties, by property name, such as { Label: "Button" }. An instance whose text
-   * equals the default carries no override and follows the main, so a placeholder keeps real labels independent of the main.
-   */
-  text?: Record<string, string>;
-};
-export type ImportSpec = {
-  name: string;
-  snapshot: Snapshot;
-  /** Base64 bytes by asset name, from the design's assets.gen.ts. */
-  images: Record<string, string>;
-  sections: { name: string; match: Match }[];
-  components: ComponentRule[];
-  /** Icon names keyed by a fragment of their normalized SVG markup. Icons that match none are named after their context. */
-  icons?: Record<string, string>;
-  /** Font family for every text node and style. Weights map to the family's own style names. Defaults to Inter. */
-  font?: string;
-  /** Each section becomes its own top-level frame, side by side, instead of one page that stacks them. */
-  screens?: boolean;
-  /** Put the rebuilt page in place of the largest node on the page and hide that node. Defaults to true. */
-  replace?: boolean;
-  /** Dimension variables by name. Paddings and gaps bind to the spacing variable of equal value, corners to the radius of equal value. */
-  spacing?: Record<string, number>;
-  radii?: Record<string, number>;
-  /** A column layout grid on each rebuilt page or screen. */
-  grid?: { count: number; gutter: number; margin: number };
-  /** Prototype links: clicking an element with this class navigates to the screen of this name. Needs `screens`. */
-  links?: Record<string, string>;
-};
-
-type TextEl = Extract<El, { kind: "text" }>;
-type SvgEl = Extract<El, { kind: "svg" }>;
-type ImageEl = Extract<El, { kind: "image" }>;
-type RGBA = RGB & { a: number };
 type Assigned = { rule: ComponentRule; value: string };
 type Variant = { comp: ComponentNode; el: El; paths: Map<string, number[]> };
 type BuiltRule = { node: ComponentNode | ComponentSetNode; variants: Map<string, Variant> };
 /** `paths` maps each built node id to its El path from `root`, so instances can be matched to other occurrences. */
 type Scope = { root: El; component: boolean; library: boolean; paths: Map<string, number[]> };
 
-const PLUGIN_NS = "designtofigma";
-const PLUGIN_KEY = "import";
-const ANCHOR_KEY = "anchor";
-const WEIGHTS: Record<number, string> = { 100: "Thin", 200: "Extra Light", 300: "Light", 400: "Regular", 500: "Medium", 600: "Semi Bold", 700: "Bold", 800: "Extra Bold", 900: "Black" };
-const TAG_ROLES: Record<string, string> = {
-  h1: "Heading", h2: "Heading", h3: "Heading", h4: "Heading", h5: "Heading", h6: "Heading", p: "Paragraph", a: "Link", button: "Button",
-  nav: "Navigation", ul: "List", ol: "List", li: "Item", img: "Image", svg: "Icon", header: "Header", footer: "Footer", section: "Section", article: "Card", main: "Main",
-};
 const TEXT_ALIGN: Record<string, "LEFT" | "CENTER" | "RIGHT" | "JUSTIFIED"> = { center: "CENTER", right: "RIGHT", end: "RIGHT", justify: "JUSTIFIED" };
-
-// ---------- CSS parsing ----------
-
-function parseColor(css: string): RGBA | undefined {
-  const fn = css.match(/rgba?\(([^)]+)\)/);
-  if (fn) {
-    const [r, g, b, a = 1] = fn[1].split(/[\s,/]+/).filter(Boolean).map(Number);
-    return { r: r / 255, g: g / 255, b: b / 255, a };
-  }
-  const hex = css.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i)?.[1];
-  if (hex) return { ...rgb(`#${hex.length === 3 ? [...hex].map((c) => c + c).join("") : hex}`), a: 1 };
-  if (css === "transparent") return { r: 0, g: 0, b: 0, a: 0 };
-}
-
-const hexOf = (c: RGB) => `#${[c.r, c.g, c.b].map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("")}`;
-
-/** Splits on commas that are not inside parentheses. */
-function splitTop(s: string) {
-  const out: string[] = [];
-  let depth = 0, from = 0;
-  for (let i = 0; i < s.length; i++) {
-    if (s[i] === "(") depth++;
-    else if (s[i] === ")") depth--;
-    else if (s[i] === "," && depth === 0) {
-      out.push(s.slice(from, i).trim());
-      from = i + 1;
-    }
-  }
-  out.push(s.slice(from).trim());
-  return out;
-}
-
-const DIRECTIONS: Record<string, number> = { "to top": 0, "to right": 90, "to bottom": 180, "to left": 270 };
-
-function gradientOf(layer: string, w: number, h: number): GradientPaint | undefined {
-  const body = layer.match(/^linear-gradient\((.*)\)$/)?.[1];
-  if (!body) return;
-  const args = splitTop(body);
-  let angle = 180;
-  if (/deg$/.test(args[0])) angle = parseFloat(args.shift()!);
-  else if (args[0] in DIRECTIONS) angle = DIRECTIONS[args.shift()!];
-  const stops = args.map((a) => {
-    const m = a.match(/^(.*?\)|#\w+|transparent)\s*([\d.]+%)?$/)!;
-    return { color: parseColor(m[1]) ?? { r: 0, g: 0, b: 0, a: 0 }, at: m[2] ? parseFloat(m[2]) / 100 : undefined };
-  });
-  stops[0].at ??= 0;
-  stops[stops.length - 1].at ??= 1;
-  stops.forEach((s, i) => {
-    if (s.at !== undefined) return;
-    const next = stops.findIndex((n, j) => j > i && n.at !== undefined);
-    s.at = stops[i - 1].at! + (stops[next].at! - stops[i - 1].at!) / (next - i + 1);
-  });
-  // CSS fades through premultiplied color; Figma does not, so a clear stop takes its neighbor's hue instead of black.
-  const color = (i: number) => {
-    const c = stops[i].color;
-    if (c.a > 0) return c;
-    const n = stops[i - 1]?.color.a ? stops[i - 1].color : stops[i + 1]?.color ?? c;
-    return { ...n, a: 0 };
-  };
-  const t = (angle * Math.PI) / 180;
-  const length = Math.abs(w * Math.sin(t)) + Math.abs(h * Math.cos(t));
-  const a = (w * Math.sin(t)) / length, b = (-h * Math.cos(t)) / length;
-  return {
-    type: "GRADIENT_LINEAR",
-    gradientTransform: [[a, b, 0.5 - 0.5 * a - 0.5 * b], [-b, a, 0.5 + 0.5 * b - 0.5 * a]],
-    gradientStops: stops.map((s, i) => ({ position: s.at!, color: color(i) })),
-  };
-}
-
-const SHADOW = /^(rgba?\([^)]+\)) (-?[\d.]+)px (-?[\d.]+)px ([\d.]+)px(?: (-?[\d.]+)px)?$/;
-
-// ---------- Naming ----------
-
-const titleCase = (s: string) => s.split(/[-_\s]+/).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(" ");
-
-function nameOf(el: El): string {
-  if (el.tag in SYNTHETIC_TAGS) return SYNTHETIC_TAGS[el.tag as keyof typeof SYNTHETIC_TAGS];
-  if (el.tag.startsWith("::")) return "Decoration";
-  const element = el.cls.find((c) => c.includes("__"));
-  if (element) return titleCase(element.split("__")[1].split("--")[0]);
-  const block = el.cls.find((c) => !c.includes("--"));
-  if (block) return titleCase(block);
-  return TAG_ROLES[el.tag] ?? (el.kind === "text" ? "Label" : "Frame");
-}
-
-const textOf = (el: TextEl) => el.runs.map((r) => r.text).join("");
-
-/** Components name text layers by role so their properties read well; elsewhere a short text names itself. */
-function textName(el: TextEl, parent: El | undefined, library: boolean) {
-  const host = el.tag === "#text" && parent ? parent : el;
-  const role = host.cls.some((c) => c.includes("__")) ? nameOf(host) : /^h\d$/.test(host.tag) ? "Heading" : host.tag === "p" ? "Paragraph" : "Label";
-  if (library) return role;
-  const text = textOf(el).replace(/\n/g, " ");
-  return text.length <= 32 ? text : role;
-}
-
-function textRole(el: El, parent: El | undefined, r: Run) {
-  const host = el.tag === "#text" && parent ? parent : el;
-  if (/^h\d$/.test(host.tag)) return "Heading";
-  if (host.tag === "button" || host.cls.some((c) => c === "button" || c.startsWith("button--"))) return "Button";
-  if (host.tag === "p" || host.tag === "li") return "Body";
-  if (host.tag === "a") return "Link";
-  if (r.upper) return r.letterSpacing > 0 ? "Eyebrow" : "Label";
-  return "Text";
-}
-
-// ---------- Text runs and icons ----------
-
-const fontStyle = (r: Run) => (r.italic ? `${r.weight === 400 ? "" : `${WEIGHTS[r.weight]} `}Italic` : WEIGHTS[r.weight] ?? "Regular");
-const typeKey = (r: Run) => [r.weight, r.size, r.lineHeight, r.letterSpacing, r.upper, r.italic].join("|");
-const runKey = (r: Run) => `${typeKey(r)}|${r.color}|${r.underline}`;
 
 function mergeRuns(runs: Run[]) {
   const out: Run[] = [];
@@ -183,45 +30,16 @@ function mergeRuns(runs: Run[]) {
   return out;
 }
 
-const svgInner = (svg: string) => svg.replace(/^<svg[^>]*>|<\/svg>$/g, "");
-/** Markup with size and color stripped, so one icon drawn at two sizes or colors dedupes. */
-const iconKey = (el: SvgEl) => svgInner(el.svg).replace(/ (stroke|fill|style|color)="[^"]*"/g, "");
-const svgColor = (el: SvgEl) => el.svg.match(/stroke="(rgba?\([^)]+\)|#\w+)"/)?.[1] ?? el.svg.match(/fill="(rgba?\([^)]+\)|#\w+)"/)?.[1] ?? "rgb(0, 0, 0)";
-const viewBox = (el: SvgEl) => el.svg.match(/viewBox="([^"]+)"/)?.[1] ?? `0 0 ${el.box[2]} ${el.box[3]}`;
-/** Shapes painted by fill alone, such as a logo, rather than a stroked line icon. */
-const filled = (el: SvgEl) => !/stroke="(rgb|#)/.test(el.svg);
-const strokeWidth = (el: SvgEl) => parseFloat(el.svg.match(/stroke-width="([\d.]+)"/)?.[1] ?? "2");
-
-function walk(el: El, visit: (el: El, parent: El | undefined, context: string) => void, parent?: El, context = "") {
-  visit(el, parent, context);
-  if (el.kind !== "frame") return;
-  const own = el.cls.find((c) => c.includes("__")) ?? el.cls[0];
-  for (const c of el.children) walk(c, visit, el, own ?? context);
-}
-
 const at = (el: El, path: number[]) => path.reduce((e, i) => (e as FrameEl).children[i], el);
 const mainIdOf = (id: string) => id.slice(id.lastIndexOf(";") + 1);
 const signature = (el: El): string => (el.kind === "frame" ? `${el.tag}(${el.children.map(signature).join(",")})` : el.kind);
 const paintKey = (el: El) => JSON.stringify([el.style.bg, el.style.bgImage, el.kind === "frame" ? el.bgImages : el.kind === "image" ? el.image : 0]);
 const strokeKey = (el: El) => JSON.stringify([el.style.border, el.style.borderColor, el.style.borderStyle]);
 
-// ---------- Run ----------
-
-const ownedBy = (name: string) => (n: BaseNode | VariableCollection | BaseStyle) => n.getSharedPluginData(PLUGIN_NS, PLUGIN_KEY) === name;
-
-async function removeOwned(name: string) {
-  const owned = ownedBy(name);
-  for (const n of figma.currentPage.children) if (owned(n)) n.remove();
-  for (const c of await figma.variables.getLocalVariableCollectionsAsync()) if (owned(c)) c.remove();
-  for (const s of [...(await figma.getLocalTextStylesAsync()), ...(await figma.getLocalEffectStylesAsync()), ...(await figma.getLocalPaintStylesAsync())]) {
-    if (owned(s)) s.remove();
-  }
-}
-
 /** Replaces the previous import of this spec. A failed run removes everything it created, so the file is left as it was. */
 async function run(spec: ImportSpec) {
-  const previous = figma.currentPage.children.find((n) => ownedBy(spec.name)(n) && n.getSharedPluginData(PLUGIN_NS, ANCHOR_KEY));
-  const anchor: Vector | undefined = previous && JSON.parse(previous.getSharedPluginData(PLUGIN_NS, ANCHOR_KEY));
+  const previous = figma.currentPage.children.find((n) => ownedBy(spec.name)(n) && read(n, "anchor"));
+  const anchor: Vector | undefined = previous && JSON.parse(read(previous, "anchor"));
   await removeOwned(spec.name);
   const before = new Set(figma.currentPage.children.map((n) => n.id));
   try {
@@ -236,10 +54,7 @@ async function run(spec: ImportSpec) {
 /** `kept` is where an earlier run put the rebuilt page. Without it, the page takes the place of the largest node on the page, which is hidden. */
 async function importInto(spec: ImportSpec, kept?: Vector) {
   const owned = ownedBy(spec.name);
-  const tag = <N extends { setSharedPluginData(ns: string, key: string, value: string): void }>(n: N) => {
-    n.setSharedPluginData(PLUGIN_NS, PLUGIN_KEY, spec.name);
-    return n;
-  };
+  const tag = <N extends BaseNode>(n: N) => own(n, spec.name);
   const root = normalize(spec.snapshot.root);
   const font = spec.font ?? "Inter";
   const fontStyles = (await figma.listAvailableFontsAsync()).filter((f) => f.fontName.family === font).map((f) => f.fontName.style);
@@ -247,123 +62,19 @@ async function importInto(spec: ImportSpec, kept?: Vector) {
   /** The family's name for a run's style, so "Semi Bold" finds a family that spells it "SemiBold". */
   const styleOf = (r: Run) => fontStyles.find((s) => squash(s) === squash(fontStyle(r))) ?? fontStyle(r);
 
-  // ---------- Foundations ----------
-
-  // A token declared as var(--other) becomes an alias variable, and the tokens it points at are filed under palette/.
-  const tokens = spec.snapshot.tokens;
-  const targetOf = (name: string): string => {
-    const ref = tokens[name]?.match(/^var\(--([\w-]+)\)$/)?.[1];
-    return ref ? targetOf(ref) : name;
-  };
-  const aliased = new Set(Object.keys(tokens).filter((n) => targetOf(n) !== n).map(targetOf));
-  const varName = (name: string) => (aliased.has(name) ? `palette/${name}` : name);
-  const colors: Record<string, string> = {};
-  const colorAliases: Record<string, string> = {};
-  for (const name of Object.keys(tokens)) {
-    const c = parseColor(tokens[targetOf(name)]);
-    if (!c || c.a !== 1) continue;
-    colors[varName(name)] = hexOf(c);
-    if (targetOf(name) !== name) colorAliases[name] = varName(targetOf(name));
-  }
-  const tokensByHex = new Map<string, string[]>();
-  for (const [name, hex] of Object.entries(colors)) tokensByHex.set(hex, [...(tokensByHex.get(hex) ?? []), name]);
-  /**
-   * Picks among tokens that share a color by where the paint goes: text prefers a "foreground" token, strokes a "border" or
-   * "ring" token, and fills avoid both. Semantic aliases win over the palette entries they point at.
-   */
-  const tokenFor = (hex: string, use: "fill" | "text" | "stroke" = "fill") => {
-    const names = tokensByHex.get(hex);
-    if (!names) return;
-    const hint = { text: /foreground/, stroke: /border|ring/, fill: /^$/ }[use];
-    const fits = names.filter((n) => hint.test(n));
-    const pool = fits.length ? fits : use === "fill" ? names.filter((n) => !/foreground|border|ring/.test(n)) : names;
-    const candidates = pool.length ? pool : names;
-    return candidates.find((n) => n in colorAliases) ?? candidates[0];
-  };
-
-  const typeRuns = new Map<string, { run: Run; roles: Map<string, number> }>();
-  const shadows = new Map<string, ElevationSpec>();
-  const icons = new Map<string, { name: string; el: SvgEl }>();
-  const iconNames = new Set<string>();
-  walk(root, (el, parent, context) => {
-    if (el.kind === "text") {
-      for (const r of el.runs) {
-        const entry = typeRuns.get(typeKey(r)) ?? { run: r, roles: new Map() };
-        const role = textRole(el, parent, r);
-        entry.roles.set(role, (entry.roles.get(role) ?? 0) + 1);
-        typeRuns.set(typeKey(r), entry);
-      }
-    }
-    const m = el.style.shadow.match(SHADOW);
-    if (m && !shadows.has(el.style.shadow)) {
-      const c = parseColor(m[1])!;
-      shadows.set(el.style.shadow, { name: "", color: tokenFor(hexOf(c)) ?? { r: c.r, g: c.g, b: c.b }, alpha: c.a, y: parseFloat(m[3]), radius: parseFloat(m[4]) });
-    }
-    if (el.kind === "svg" && !icons.has(iconKey(el))) {
-      const key = iconKey(el);
-      const base = Object.entries(spec.icons ?? {}).find(([fragment]) => key.includes(fragment))?.[1] ?? titleCase(context.split("__").pop() ?? "Icon");
-      let name = base;
-      for (let i = 2; iconNames.has(name); i++) name = `${base} ${i}`;
-      iconNames.add(name);
-      icons.set(key, { name, el });
-    }
-  });
-
-  const ROLE_ORDER = ["Heading", "Body", "Eyebrow", "Label", "Button", "Link", "Text"];
-  const typeEntries = [...typeRuns.values()]
-    .map(({ run, roles }) => ({ run, role: [...roles].sort((a, b) => b[1] - a[1] || ROLE_ORDER.indexOf(a[0]) - ROLE_ORDER.indexOf(b[0]))[0][0] }))
-    .sort((a, b) => ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role) || b.run.size - a.run.size || a.run.weight - b.run.weight || a.run.lineHeight - b.run.lineHeight);
-  const textStyles: Record<string, TextStyleSpec> = {};
-  const styleNameByType = new Map<string, string>();
-  for (const { run, role } of typeEntries) {
-    const base = `${role}/${+run.size.toFixed(2)} ${styleOf(run)}`;
-    let name = base;
-    for (let i = 2; name in textStyles; i++) name = `${base} ${i}`;
-    textStyles[name] = { size: run.size, line: run.lineHeight, style: styleOf(run), tracking: (run.letterSpacing / run.size) * 100, case: run.upper ? "UPPER" : undefined };
-    styleNameByType.set(typeKey(run), name);
-  }
-
-  const elevations: Record<string, ElevationSpec> = {};
-  [...shadows.entries()].sort((a, b) => a[1].radius - b[1].radius).forEach(([css, e], i) => {
-    e.name = `Elevation/${i + 1}`;
-    elevations[css] = e;
-  });
-
-  const iconColorCounts = new Map<string, number>();
-  const themeIcons: Record<string, IconSpec> = {};
-  const svgs: Record<string, string> = {};
-  for (const { name, el } of icons.values()) {
-    const solid = filled(el);
-    themeIcons[name] = { svg: name, filled: solid };
-    // A filled shape keeps its own aspect ratio; a line icon is drawn on the usual 24px square.
-    const [w, h] = solid ? [el.box[2], el.box[3]] : [24, 24];
-    const paint = solid ? `fill="#000000" stroke="none"` : `fill="none" stroke="#000000"`;
-    svgs[name] = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="${viewBox(el)}" ${paint}>${svgInner(el.svg).replace(/ (stroke|fill)="(?!none)[^"]*"/g, "")}</svg>`;
-    const token = tokenFor(hexOf(parseColor(svgColor(el)) ?? { r: 0, g: 0, b: 0 }), "text");
-    if (token) iconColorCounts.set(token, (iconColorCounts.get(token) ?? 0) + 1);
-  }
-  const iconColor = [...iconColorCounts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? Object.keys(colors)[0];
-
-  const theme: Theme = {
-    font, colors, colorAliases, colorScopes: {}, spacing: spec.spacing ?? {}, radii: spec.radii ?? {}, textStyles, gradients: {}, elevations,
-    icons: themeIcons, iconColor, iconLibrary: spec.name, svgs, images: spec.images,
-  };
-  await Promise.all([...new Set(Object.values(textStyles).map((t) => t.style))].map((style) => figma.loadFontAsync({ family: font, style })));
-  const kit = createKit(theme);
-  const firstVariable = Object.values(kit.color)[0];
-  if (firstVariable) tag((await figma.variables.getVariableCollectionByIdAsync(firstVariable.variableCollectionId))!);
-  Object.values(kit.textStyles).forEach(tag);
-  Object.values(kit.elevation).forEach(tag);
-  const textStyleIds = new Map([...styleNameByType].map(([key, name]) => [key, kit.textStyles[name].id]));
+  const { theme, tokenFor, textStyleNames, iconNames } = foundationsOf(spec, root, font, styleOf);
+  await Promise.all([...new Set(Object.values(theme.textStyles).map((t) => t.style))].map((style) => figma.loadFontAsync({ family: font, style })));
+  const kit = createKit(theme, spec.name);
+  const textStyleIds = new Map([...textStyleNames].map(([key, name]) => [key, kit.textStyles[name].id]));
 
   const iconSet = kit.buildIcons();
   Object.values(iconSet.components).forEach(tag);
-  const iconComps = new Map([...icons].map(([key, { name }]) => [key, iconSet.components[name]]));
+  const iconComps = new Map([...iconNames].map(([key, name]) => [key, iconSet.components[name]]));
   const iconOf = new Map<string, ComponentNode>();
 
   // ---------- Paints ----------
 
-  function solidOf(css: string, use?: "fill" | "text" | "stroke"): SolidPaint | undefined {
+  function solidOf(css: string, use?: PaintUse): SolidPaint | undefined {
     const c = parseColor(css);
     if (!c || c.a === 0) return;
     const token = tokenFor(hexOf(c), use);
@@ -636,9 +347,8 @@ async function importInto(spec: ImportSpec, kept?: Vector) {
         if (!dest) continue;
         const node = await figma.getNodeByIdAsync(id);
         if (!node || !("setReactionsAsync" in node)) continue;
-        // The DOM lib that src/capture.ts references declares its own `Navigation`, which shadows Figma's string union here.
-        const navigate = { type: "NODE", destinationId: dest.id, navigation: "NAVIGATE",
-          transition: { type: "DISSOLVE", easing: { type: "EASE_OUT" }, duration: 0.2 }, resetScrollPosition: true } as unknown as Action;
+        const navigate: Action = { type: "NODE", destinationId: dest.id, navigation: "NAVIGATE",
+          transition: { type: "DISSOLVE", easing: { type: "EASE_OUT" }, duration: 0.2 }, resetScrollPosition: true };
         await node.setReactionsAsync([{ trigger: { type: "ON_CLICK" }, actions: [navigate] }]);
       }
     }
@@ -787,7 +497,7 @@ async function importInto(spec: ImportSpec, kept?: Vector) {
     page.resize(width, spec.snapshot.viewport[1]);
     for (const { el, rule } of els) {
       const inst = resolved.get(rule)!.variants.get("")!.comp.createInstance();
-      inst.setSharedPluginData(PLUGIN_NS, "box", JSON.stringify(el.box));
+      write(inst, "box", JSON.stringify(el.box));
       page.appendChild(inst);
       inst.layoutSizingHorizontal = "FILL";
     }
@@ -865,7 +575,7 @@ async function importInto(spec: ImportSpec, kept?: Vector) {
       top += Math.max(...row.map((p) => p.height)) + 240;
     }
   }, anchor);
-  if (anchor) landing.setSharedPluginData(PLUGIN_NS, ANCHOR_KEY, JSON.stringify(anchor));
+  if (anchor) write(landing, "anchor", JSON.stringify(anchor));
   if (source) source.visible = false;
   const sections = wrap("Sections", (s) => {
     let top = 0;

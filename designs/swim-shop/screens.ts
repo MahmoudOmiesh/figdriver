@@ -1,4 +1,5 @@
-import { rgb, type Size } from "../../src/kit";
+import { rgb } from "../../src/css";
+import type { Size } from "../../src/kit";
 import { type Lib, SCREEN, type SwimIcons, type SwimKit } from "./components";
 import { categories, featured, filterChips, goggles, homeChips, type Product } from "./content";
 import { theme } from "./theme";

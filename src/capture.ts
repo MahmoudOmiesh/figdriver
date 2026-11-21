@@ -1,5 +1,4 @@
-/// <reference lib="dom" />
-// Runs inside the rendered page (bundled and evaluated by `bun scripts/cdp.ts capture <design> [url]`).
+// Serializes the rendered page it runs in. `bun d2f capture` bundles this file and evaluates it in the page.
 import type { Asset, Box, Capture, El, Pseudo, Run, Style } from "./snapshot";
 
 const px = (v: string) => parseFloat(v) || 0;
