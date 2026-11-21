@@ -2,6 +2,8 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
+import { delimiter, isAbsolute, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 /** A failure the user can act on. Printed as one message, without a stack. */
 export class Problem extends Error {}
@@ -10,11 +12,19 @@ const PORT = process.env.CDP_PORT ?? "9333";
 /** Loopback only: the debugging port drives the logged-in Figma session. */
 const BASE = `http://127.0.0.1:${PORT}`;
 /** Holds the Figma login, apart from the user's everyday browser profile. */
-const PROFILE = `${homedir()}/.cache/design-to-figma-profile`;
+const PROFILE = join(homedir(), ".cache", "design-to-figma-profile");
+/** Names looked up on the PATH, then the default install locations on macOS and Windows. */
 const BROWSERS = [
   "helium-browser", "chromium", "chromium-browser", "google-chrome-stable", "google-chrome", "brave-browser", "microsoft-edge",
-  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium",
+  ...["Google Chrome", "Chromium", "Microsoft Edge", "Brave Browser"].map((app) => `/Applications/${app}.app/Contents/MacOS/${app}`),
+  ...[process.env.PROGRAMFILES, process.env["PROGRAMFILES(X86)"], process.env.LOCALAPPDATA].flatMap((root) =>
+    root
+      ? ["Google/Chrome/Application/chrome.exe", "Chromium/Application/chrome.exe", "Microsoft/Edge/Application/msedge.exe", "BraveSoftware/Brave-Browser/Application/brave.exe"]
+          .map((path) => join(root, path))
+      : [],
+  ),
 ];
+const onPath = (name: string) => (process.env.PATH ?? "").split(delimiter).some((dir) => dir && existsSync(join(dir, name)));
 const FIGMA_HOSTS = new Set(["www.figma.com", "figma.com"]);
 const FIGMA_FILE_PATH = /^\/(design|file|board|slides|make)\//;
 
@@ -43,18 +53,26 @@ export async function running() {
 }
 
 export async function launch(url: string) {
-  const browser = process.env.D2F_BROWSER ?? BROWSERS.find((b) => (b.startsWith("/") ? existsSync(b) : Bun.which(b)));
-  if (!browser) throw new Problem("No Chromium-based browser found. Set D2F_BROWSER to the path of one.");
-  spawn(browser, [`--user-data-dir=${PROFILE}`, "--remote-debugging-address=127.0.0.1", `--remote-debugging-port=${PORT}`, url], { detached: true, stdio: "ignore" }).unref();
-  for (let i = 0; i < 60; i++) {
+  const browser = process.env.D2F_BROWSER ?? BROWSERS.find((b) => (isAbsolute(b) ? existsSync(b) : onPath(b)));
+  const fix = "Set D2F_BROWSER to the path of a Chromium-based browser, such as Chrome, Edge, Brave, or Chromium.";
+  if (!browser) throw new Problem(`No Chromium-based browser found on the PATH or in the usual install folders. ${fix}`);
+  const child = spawn(browser, [`--user-data-dir=${PROFILE}`, "--remote-debugging-address=127.0.0.1", `--remote-debugging-port=${PORT}`, url], { detached: true, stdio: "ignore" });
+  let failed: string | undefined;
+  child.once("error", (e) => (failed = e.message));
+  child.once("exit", (code, signal) => (failed = `it exited with ${signal ?? `code ${code}`} before opening the debugging port`));
+  child.unref();
+  for (let i = 0; i < 60 && !failed; i++) {
     if (await running()) return browser;
-    await Bun.sleep(500);
+    await sleep(500);
   }
-  throw new Problem(`${browser} started, but nothing answers on port ${PORT}.`);
+  if (failed) {
+    throw new Problem(`Could not start ${browser}: ${failed}. If that browser is already open with the profile at ${PROFILE}, close it and retry. Otherwise: ${fix}`);
+  }
+  throw new Problem(`${browser} started, but nothing answers on port ${PORT}. ${fix}`);
 }
 
 export async function targets(): Promise<Target[]> {
-  if (!(await running())) throw new Problem(`No debugging browser on port ${PORT}. Start it with: bun d2f browser`);
+  if (!(await running())) throw new Problem(`No debugging browser on port ${PORT}. Start it with: d2f browser`);
   return (await fetch(`${BASE}/json`)).json() as Promise<Target[]>;
 }
 
@@ -155,11 +173,11 @@ export async function figma() {
   await session.front();
   for (let i = 0; i < 40; i++) {
     if ((await session.evaluate("typeof figma")) === "object") return session;
-    await Bun.sleep(500);
+    await sleep(500);
   }
   session.close();
   throw new Problem(
     "The Figma tab has no plugin API: `figma` is undefined. Either the file is still loading, or this account can only view it. " +
-    "Building needs edit access. `bun d2f shot out/tab.png` shows which: a view-only file says so in a banner.",
+    "Building needs edit access. `d2f shot out/tab.png` shows which: a view-only file says so in a banner.",
   );
 }

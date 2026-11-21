@@ -1,10 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { PNG } from "pngjs";
 import { isFigmaFile, isMakePreview } from "../cli/cdp";
 import { lint } from "../cli/lint";
 import { outline } from "../cli/outline";
+import { compareSection } from "../cli/parity";
 import { nameOf, textName } from "../src/naming";
 import { block, icon, page, words } from "./fixture";
 
@@ -89,23 +88,48 @@ describe("layer names", () => {
   });
 });
 
-describe("the published package", () => {
-  test("builds a design in the user's own folder and writes only there", async () => {
-    const repo = resolve(import.meta.dir, "..");
-    const user = mkdtempSync(join(tmpdir(), "d2f-"));
-    try {
-      const packed = await Bun.$`bun pm pack --destination ${user} --quiet`.cwd(repo).text();
-      await Bun.$`bun init -y && bun add ${join(user, packed.trim().split("/").pop()!)}`.cwd(user).quiet();
-      cpSync(`${repo}/examples/lumen`, `${user}/lumen`, { recursive: true, filter: (src) => !/[/\\](out|assets\.gen\.ts)$/.test(src) });
+describe("parity", () => {
+  const page = new PNG({ width: 40, height: 30 });
+  for (let o = 0; o < page.data.length; o += 4) page.data.set([(o / 4) % 40 * 6, 120, 200, 255], o);
+  /** The section at (10, 5), 20×20, as the rebuild exported it. */
+  const rebuild = (edit = (_img: PNG) => {}) => {
+    const img = new PNG({ width: 20, height: 20 });
+    PNG.bitblt(page, img, 10, 5, 20, 20, 0, 0);
+    edit(img);
+    return img;
+  };
+  const pixel = (sheet: Buffer, x: number, y: number) => {
+    const img = PNG.sync.read(sheet);
+    return [...img.data.subarray(4 * (y * img.width + x), 4 * (y * img.width + x) + 3)];
+  };
 
-      await Bun.$`node_modules/.bin/d2f build ./lumen`.cwd(user).quiet();
-      for (const file of ["lumen.js", "plugin/code.js", "plugin/manifest.json"]) expect(existsSync(`${user}/lumen/out/${file}`)).toBe(true);
-      expect(await Bun.file(`${user}/lumen/out/lumen.js`).text()).toContain("designToFigma");
-      expect(readdirSync(`${user}/node_modules/design-to-figma`).sort()).toEqual(["LICENSE", "README.md", "cli", "docs", "package.json", "src"]);
-    } finally {
-      rmSync(user, { recursive: true, force: true });
-    }
-  }, 60_000);
+  test("finds no mismatch when the rebuild matches the source, and lays out source | rebuilt | diff", () => {
+    const { sheet, mismatch } = compareSection(page, [10, 5, 20, 20], rebuild());
+    expect(mismatch).toBe(0);
+    const img = PNG.sync.read(sheet);
+    expect([img.width, img.height]).toEqual([60, 20]);
+    expect(pixel(sheet, 0, 0)).toEqual(pixel(sheet, 20, 0));
+  });
+
+  test("counts the pixels that differ by more than 10% and marks them red in the diff", () => {
+    const { sheet, mismatch } = compareSection(page, [10, 5, 20, 20], rebuild((img) => {
+      for (let y = 2; y < 7; y++) for (let x = 3; x < 11; x++) img.data.set([0, 0, 0, 255], 4 * (y * 20 + x));
+      img.data.set([page.data[4 * (15 * 40 + 25)] + 20, 120, 200, 255], 4 * (10 * 20 + 15));
+    }));
+    expect(mismatch).toBe(40 / 400);
+    const [r, g] = pixel(sheet, 40 + 5, 4);
+    expect(r).toBeGreaterThan(150);
+    expect(g).toBeLessThan(80);
+    expect(pixel(sheet, 40 + 15, 10).every((c) => c > 150)).toBe(true);
+  });
+
+  test("pads a rebuild smaller than the source's box with white, which counts as mismatch", () => {
+    const small = new PNG({ width: 20, height: 10 });
+    PNG.bitblt(page, small, 10, 5, 20, 10, 0, 0);
+    const { sheet, mismatch } = compareSection(page, [10, 5, 20, 20], small);
+    expect(mismatch).toBe(0.5);
+    expect(pixel(sheet, 20, 15)).toEqual([255, 255, 255]);
+  });
 });
 
 describe("Figma tab matching", () => {

@@ -12,7 +12,7 @@
   "keywords": ["figma", "figma-plugin", "design-system", "html-to-figma", "coding-agent", "cli"],
   "type": "module",
   "bin": {
-    "d2f": "cli/main.ts"
+    "d2f": "dist/cli.js"
   },
   "exports": {
     ".": {
@@ -21,19 +21,27 @@
     }
   },
   "types": "./src/import.ts",
-  "files": ["cli/main.ts", "cli/cdp.ts", "cli/lint.ts", "cli/outline.ts", "src", "docs/figma-api.md", "LICENSE"],
+  "files": ["dist/cli.js", "src", "docs/figma-api.md", "LICENSE"],
   "engines": {
-    "bun": ">=1.3"
+    "node": ">=22.1"
   },
   "scripts": {
     "d2f": "bun cli/main.ts",
-    "typecheck": "bun cli/main.ts build examples/lumen && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.page.json && tsc --noEmit -p tsconfig.cli.json",
+    "typecheck": "bun cli/main.ts build examples/lumen && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.page.json && tsc --noEmit -p tsconfig.cli.json && tsc --noEmit -p tsconfig.dev.json",
     "check": "bun run typecheck && bun test",
-    "pin": "bun cli/pin.ts"
+    "pin": "bun cli/pin.ts",
+    "prepack": "esbuild cli/main.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=dist/cli.js",
+    "smoke": "bun scripts/smoke.ts"
+  },
+  "dependencies": {
+    "esbuild-wasm": "^0.28.2",
+    "pngjs": "^7.0.0"
   },
   "devDependencies": {
     "@figma/plugin-typings": "^1.142.0",
     "@types/bun": "^1.4.5",
+    "@types/node": "^22",
+    "@types/pngjs": "^6.0.5",
     "typescript": "^7.0.2"
   }
 }
