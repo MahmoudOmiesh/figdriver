@@ -66,6 +66,27 @@ bun run figma:parity        # diffs each section band of the rebuilt page agains
 bun run figma:audit-import  # flags frames without auto layout, unstyled text, raw fills, and detached instances
 ```
 
+### Import any web page
+
+The same importer rebuilds a page you serve yourself. `designs/creova` is the example: `source/index.html` holds two auth screens, and its `#capture` view lays them side by side at 1440x1024.
+
+1. Serve the page and open it in the debugging browser, for example `python3 -m http.server 4873 -d designs/creova/source` and `http://localhost:4873/#capture`.
+2. Run `bun run figma:capture creova localhost:4873`. The last argument picks the tab whose URL contains it.
+3. Run `bun run build creova` and `bun run figma:run creova`.
+
+Some spec options suit a set of screens rather than a Make embed:
+
+- `font` sets the family. Weights map to that family's own style names.
+- `screens: true` makes each section its own frame in a **Screens** section. Name sections `Flow/Screen` and each flow gets its own row.
+- `replace: false` leaves the largest existing node visible and places the import to the right of everything on the page.
+- `spacing` and `radii` create a `Dimension` variable collection. Paddings and gaps bind to the spacing variable of equal value, corners to the radius of equal value.
+- `grid` puts a column layout grid on every screen.
+- `links` maps a class to a screen name. Clicking that element in the prototype navigates to the screen, and the first screen starts a flow named after the spec.
+
+Text inside a sentence, such as a link in a paragraph, merges into its paragraph and cannot carry a link. Shadows import only when they have a single layer.
+
+Text fields capture their value or placeholder as text. Auto layout has no negative spacing, so lay out offsets with positive padding or absolute positioning rather than negative margins. A tab in the background is throttled, so keep the tab being captured or imported in front.
+
 Token colors with transparency stay raw paints. Figma draws a variable-bound paint at full opacity inside instances, whatever opacity the main component sets.
 
 ## Rebuild

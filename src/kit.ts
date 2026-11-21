@@ -7,6 +7,8 @@ export type IconSpec<S extends string = string> = { svg: S; filled: boolean };
 export type Theme = {
   font: string;
   colors: Record<string, string>;
+  /** Colors that point at another color variable, by name. Their hex in `colors` is the target's. */
+  colorAliases?: Record<string, string>;
   /** Variable scopes by token-name prefix; unmatched tokens keep Figma's default (all scopes). */
   colorScopes: Record<string, VariableScope[]>;
   spacing: Record<string, number>;
@@ -75,9 +77,13 @@ export function createKit<const T extends Theme>(theme: T) {
   const light = colorCol.modes[0].modeId;
   colorCol.renameMode(light, "Light");
   const color = {} as Record<Color, Variable>;
-  for (const [name, hex] of Object.entries(theme.colors) as [Color, string][]) {
+  const aliases = theme.colorAliases ?? {};
+  // Aliases go last, after the variables they point at exist.
+  const colorEntries = (Object.entries(theme.colors) as [Color, string][]).sort(([a], [b]) => Number(a in aliases) - Number(b in aliases));
+  for (const [name, hex] of colorEntries) {
     const v = figma.variables.createVariable(name, colorCol, "COLOR");
-    v.setValueForMode(light, { ...rgb(hex), a: 1 });
+    const target = aliases[name] as Color | undefined;
+    v.setValueForMode(light, target ? figma.variables.createVariableAlias(color[target]) : { ...rgb(hex), a: 1 });
     const scoped = Object.entries(theme.colorScopes).find(([prefix]) => name.startsWith(prefix));
     if (scoped) v.scopes = scoped[1];
     color[name] = v;
@@ -104,6 +110,7 @@ export function createKit<const T extends Theme>(theme: T) {
   const radiusVars = dimension(theme.radii, ["CORNER_RADIUS"]);
   const spaceByValue = new Map(spaceVars.map(([, value, v]) => [value, v]));
   const radiusByName = new Map(radiusVars.map(([name, , v]) => [name, v]));
+  const radiusByValue = new Map(radiusVars.map(([, value, v]) => [value, v]));
 
   const text = {} as Record<TextStyleName, TextStyle>;
   for (const [name, t] of Object.entries(theme.textStyles) as [TextStyleName, TextStyleSpec][]) {
@@ -182,6 +189,14 @@ export function createKit<const T extends Theme>(theme: T) {
   function bindSpace(node: FrameNode | ComponentNode, field: VariableBindableNodeField, value: number) {
     const v = spaceByValue.get(value);
     if (v) node.setBoundVariable(field, v);
+  }
+
+  /** Binds each corner to the radius variable whose value it already has. */
+  function bindRadius(node: FrameNode | ComponentNode | RectangleNode) {
+    for (const corner of ["topLeftRadius", "topRightRadius", "bottomLeftRadius", "bottomRightRadius"] as const) {
+      const v = radiusByValue.get(node[corner]);
+      if (v) node.setBoundVariable(corner, v);
+    }
   }
 
   function setFill(node: MinimalFillsMixin, fill: Fill | undefined) {
@@ -321,7 +336,7 @@ export function createKit<const T extends Theme>(theme: T) {
       const vector = figma.flatten(svg.children as SceneNode[], svg);
       vector.name = "Vector";
       vector.constraints = { horizontal: "SCALE", vertical: "SCALE" };
-      vector.strokes = [solid(theme.iconColor as Color)];
+      vector.strokes = def.filled ? [] : [solid(theme.iconColor as Color)];
       vector.fills = def.filled ? [solid(theme.iconColor as Color)] : [];
       const c = figma.createComponentFromNode(svg);
       c.name = `Icon/${name}`;
@@ -344,7 +359,7 @@ export function createKit<const T extends Theme>(theme: T) {
   return {
     theme, color, textStyles: text, gradient, elevation,
     solid, imagePaint, size, append, box, component, text: textNode, float,
-    instance, nested, tint, variantSet, buildIcons,
+    instance, nested, tint, variantSet, buildIcons, bindSpace, bindRadius,
     variableCount: Object.keys(color).length + spaceVars.length + radiusVars.length,
     textStyleCount: Object.keys(text).length,
     flush: () => Promise.all(styleWrites),

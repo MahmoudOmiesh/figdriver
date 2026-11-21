@@ -5,7 +5,7 @@
 // bun scripts/cdp.ts eval <file.js|-e expr>   -> evaluate in the page, await the result, print JSON
 // bun scripts/cdp.ts export <dir>            -> export every screen at 2x via scripts/export.js
 // bun scripts/cdp.ts shot <out.png>           -> screenshot the tab
-// bun scripts/cdp.ts capture <design>         -> serialize the Make preview into designs/<design>/snapshot.json and assets/img/
+// bun scripts/cdp.ts capture <design> [url]   -> serialize the Make preview, or the tab open at [url], into designs/<design>/snapshot.json and assets/img/
 import { mkdirSync, rmSync } from "node:fs";
 import type { Capture } from "../src/snapshot";
 
@@ -54,8 +54,8 @@ async function bundle(entry: string) {
 const EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg" };
 
 if (cmd === "capture") {
-  if (!arg) throw new Error("Usage: capture <design>");
-  const frame = await connect(target("iframe", "figma.site"));
+  if (!arg) throw new Error("Usage: capture <design> [url]");
+  const frame = await connect(arg2 ? target("page", arg2) : target("iframe", "figma.site"));
   await frame.evaluate(await bundle("src/capture.ts"));
   const { snapshot, bytes } = (await frame.evaluate("designCapture")) as Capture;
   frame.close();

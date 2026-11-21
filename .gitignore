@@ -4,3 +4,4 @@ out/
 plugin/code.js
 designs/*/assets.gen.ts
 designs/*/assets/raw/
+designs/*/source/shots/

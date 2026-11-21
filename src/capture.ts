@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-// Runs inside the rendered page (bundled and evaluated by `bun scripts/cdp.ts capture <design>`).
+// Runs inside the rendered page (bundled and evaluated by `bun scripts/cdp.ts capture <design> [url]`).
 import type { Asset, Box, Capture, El, Pseudo, Run, Style } from "./snapshot";
 
 const px = (v: string) => parseFloat(v) || 0;
@@ -80,7 +80,13 @@ async function capture(): Promise<Capture> {
 
   const tokens: Record<string, string> = {};
   for (const sheet of document.styleSheets) {
-    for (const rule of sheet.cssRules) {
+    let rules: CSSRuleList;
+    try {
+      rules = sheet.cssRules;
+    } catch {
+      continue; // Cross-origin sheets, such as web font CSS, refuse reads and hold no tokens of the page's own.
+    }
+    for (const rule of rules) {
       if (!(rule instanceof CSSStyleRule) || !rule.selectorText.startsWith(":root")) continue;
       for (const p of rule.style) if (p.startsWith("--") && !p.startsWith("--tw")) tokens[p.slice(2)] = rule.style.getPropertyValue(p).trim();
     }
@@ -142,15 +148,41 @@ async function capture(): Promise<Capture> {
     return out.filter((r) => r.text);
   };
 
+  const inlineStyle = (parent: Style): Style => ({ ...parent, display: "inline", position: "static", flexGrow: "0", maxWidth: "none",
+    pad: [0, 0, 0, 0], margin: [0, 0, 0, 0], bg: "rgba(0, 0, 0, 0)", bgImage: "none", border: [0, 0, 0, 0], shadow: "none", backdrop: "none",
+    transform: "none", opacity: 1 });
+
   const textChild = (t: Text, parent: Style, cs: CSSStyleDeclaration): El => {
     const range = document.createRange();
     range.selectNodeContents(t);
     return {
       kind: "text", tag: "#text", cls: [], box: boxOf(range.getBoundingClientRect()), content: boxOf(range.getBoundingClientRect()),
-      style: { ...parent, display: "inline", position: "static", flexGrow: "0", maxWidth: "none", pad: [0, 0, 0, 0], margin: [0, 0, 0, 0],
-        bg: "rgba(0, 0, 0, 0)", bgImage: "none", border: [0, 0, 0, 0], shadow: "none", backdrop: "none", transform: "none", opacity: 1 },
-      runs: [runOf((t.textContent ?? "").trim().replace(/\s+/g, " "), cs)],
+      style: inlineStyle(parent), runs: [runOf((t.textContent ?? "").trim().replace(/\s+/g, " "), cs)],
     };
+  };
+
+  /** A text field paints its value or placeholder without DOM text, so the shown string becomes a text child on the field's centerline. */
+  const fieldText = (e: HTMLInputElement | HTMLTextAreaElement, box: Box, style: Style, cs: CSSStyleDeclaration): El[] => {
+    const shown = e.value ? (e.type === "password" ? "•".repeat(e.value.length) : e.value) : e.placeholder;
+    if (!shown) return [];
+    const runCs = e.value ? cs : getComputedStyle(e, "::placeholder");
+    const run = runOf(shown, runCs);
+    const left = px(cs.paddingLeft) + px(cs.borderLeftWidth);
+    const right = px(cs.paddingRight) + px(cs.borderRightWidth);
+    const width = box[2] - left - right;
+    let content: Box = [round(box[0] + left), round(box[1] + (box[3] - run.lineHeight) / 2), round(width), run.lineHeight];
+    if (e instanceof HTMLTextAreaElement) {
+      // A textarea wraps from its top padding, so measure the wrapped height in a hidden copy at the same width and font.
+      const mirror = document.createElement("div");
+      Object.assign(mirror.style, { position: "absolute", visibility: "hidden", whiteSpace: "pre-wrap", width: `${width}px`,
+        font: runCs.font, lineHeight: runCs.lineHeight, letterSpacing: runCs.letterSpacing });
+      mirror.textContent = shown;
+      document.body.append(mirror);
+      const height = mirror.getBoundingClientRect().height;
+      mirror.remove();
+      content = [round(box[0] + left), round(box[1] + px(cs.paddingTop) + px(cs.borderTopWidth)), round(width), round(height)];
+    }
+    return [{ kind: "text", tag: "#text", cls: [], box: content, content, style: inlineStyle(style), runs: [run] }];
   };
 
   const el = (e: Element): El | undefined => {
@@ -172,6 +204,9 @@ async function capture(): Promise<Capture> {
         }
       });
       return { ...base, kind: "svg", svg: clone.outerHTML.replace(/currentColor/g, cs.color) };
+    }
+    if (e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement) {
+      return { ...base, kind: "frame", children: fieldText(e, box, style, cs), pseudos: [], bgImages: [] };
     }
     const pseudos = (["before", "after"] as const).map((w) => pseudoOf(e, w, box, style)).filter((p) => p !== undefined);
     if (!paints(style) && !pseudos.length && style.pad.every((p) => p === 0) && e.textContent?.trim() && isTextLeaf(e)) {
