@@ -15,6 +15,8 @@ export type ComponentRule = {
   /**
    * Placeholder text for the component's TEXT properties, by property name, such as { Label: "Button" }. An instance whose text
    * equals the default carries no override and follows the main, so a placeholder keeps real labels independent of the main.
+   * A property is named after its text layer: the BEM element of its class ("card__title" gives "Title"), or else Heading,
+   * Paragraph or Label. A second layer of the same name gets " 2". A run reports placeholders that name no layer.
    */
   text?: Record<string, string>;
 };

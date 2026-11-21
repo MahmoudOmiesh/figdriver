@@ -13,7 +13,7 @@ Read this before writing a `bun d2f eval` script or changing the code that build
 
 **Access**
 
-- `figma` is undefined until the file has loaded, and stays undefined when the account can only view the file. The commands wait for it and say which it is.
+- `figma` is undefined until the file has loaded, and stays undefined when the account can only view the file. The commands wait 20 seconds for it. When it never appears, `bun d2f shot out/tab.png` shows which case it is: a view-only file says so in a banner.
 - FigJam boards work the same way. `figma.editorType` is `"figjam"` there.
 
 **Results**
@@ -66,5 +66,5 @@ Read this before writing a `bun d2f eval` script or changing the code that build
 
 - Export the node you changed and open the image: `bun d2f shot out/check.png <node-id> --scale 0.5`.
 - After regenerating content, search the file for strings you had already fixed. A regeneration from an older script brings them back.
-- Remove one import's output by name:
+- Remove one import's nodes from the current page by name. Its variables and styles stay until the next run of that name replaces them:
   `bun d2f eval -e '(() => { for (const n of figma.currentPage.children) if (n.getSharedPluginData("designtofigma", "import") === "Acme") n.remove(); })()'`

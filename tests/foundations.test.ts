@@ -104,3 +104,14 @@ test("shadows become elevations numbered from the tightest blur, colored by toke
   expect(elevations[soft]).toMatchObject({ name: "Elevation/2", color: { r: 0, g: 0, b: 0 }, alpha: 0.1 });
   expect(Object.keys(elevations)).toHaveLength(2);
 });
+
+describe("colorTokens with references it cannot resolve", () => {
+  test("a reference to a token the page never declares gets no variable, and the rest still do", () => {
+    const { colors } = colorTokens({ primary: "var(--missing)", background: "#ffffff" });
+    expect(colors).toEqual({ background: "#ffffff" });
+  });
+
+  test("two tokens that point at each other get no variable", () => {
+    expect(colorTokens({ a: "var(--b)", b: "var(--a)", ink: "#000000" }).colors).toEqual({ ink: "#000000" });
+  });
+});

@@ -18,6 +18,13 @@ describe("outline", () => {
     expect(text).not.toContain("Two");
   });
 
+  test("prints every icon, even in cards that are otherwise alike", () => {
+    const withIcon = (path: string) => block("article.card", [words("h3.card__title", "Title"), icon(path)]);
+    const text = outline(page(block("main", [withIcon("M5 12h14"), withIcon("M1 1h2")])));
+    expect(text).toContain("M5 12h14");
+    expect(text).toContain("M1 1h2");
+  });
+
   test("keeps siblings that differ in class apart, since those are the variants", () => {
     const text = outline(page(block("main", [block("a.button"), block("a.button.button--ghost")])));
     expect(text).toContain("a.button.button--ghost");

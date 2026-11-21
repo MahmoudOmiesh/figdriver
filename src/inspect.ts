@@ -1,6 +1,6 @@
 // Read-only reports on the open file. `bun d2f` bundles this file into the Figma tab and calls `d2f.<name>()`.
 import { hexOf } from "./css";
-import { ownerOf, read } from "./owned";
+import { designOf, ownerOf, read } from "./owned";
 
 const ARTWORK = new Set(["VECTOR", "BOOLEAN_OPERATION", "ELLIPSE", "RECTANGLE", "LINE", "POLYGON", "STAR", "GROUP"]);
 
@@ -15,14 +15,17 @@ const pathOf = (n: BaseNode) => {
   return parts.join(" › ");
 };
 
-/** The top-level nodes runs have built: everything on a page a run owns, and the owned nodes on every other page. */
-async function ownedRoots() {
+/**
+ * The top-level nodes runs have built: everything on a page a run owns, and the owned nodes on every other page.
+ * `design` narrows them to what one folder under designs/ built.
+ */
+async function ownedRoots(design: string | null) {
   const roots: SceneNode[] = [];
   for (const page of figma.root.children) {
     await page.loadAsync();
     roots.push(...(ownerOf(page) ? page.children : page.children.filter(ownerOf)));
   }
-  return roots;
+  return design ? roots.filter((r) => (designOf(r) || (r.parent ? designOf(r.parent) : "")) === design) : roots;
 }
 
 /** A root is owned itself, or sits on a page that is. */
@@ -32,11 +35,7 @@ const png = async (n: SceneNode, scale: number) => figma.base64Encode(await n.ex
 
 /** Which file a command is about to touch, who else is in it, and whose output it already holds. */
 async function status() {
-  const owners: Record<string, number> = {};
-  for (const n of [...figma.root.children, ...figma.currentPage.children]) {
-    const owner = ownerOf(n);
-    if (owner) owners[owner] = (owners[owner] ?? 0) + 1;
-  }
+  const owners = [...new Set((await ownedRoots(null)).map(rootOwner))];
   return { file: figma.root.name, editor: figma.editorType, page: figma.currentPage.name, users: figma.activeUsers.map((u) => u.name), owners };
 }
 
@@ -44,8 +43,8 @@ async function status() {
  * Checks built output against what a designer would hand over. `problems` should all be empty. `rawPaints` is context:
  * translucent token colors stay raw by design, and off-token colors are colors the source page never named.
  */
-async function audit() {
-  const roots = await ownedRoots();
+async function audit(design: string | null) {
+  const roots = await ownedRoots(design);
   // Section backgrounds and the variant-set outline are page chrome, not design paints.
   const nodes = roots.flatMap((r) => [r, ...("findAll" in r ? r.findAll() : [])]).filter((n) => !insideInstance(n) && n.type !== "SECTION" && n.type !== "COMPONENT_SET");
   const tokens = new Set<string>();
@@ -72,7 +71,6 @@ async function audit() {
       }
     }
   }
-  const rawText = texts.flatMap((t) => t.getStyledTextSegments(["fills"]).flatMap((s) => s.fills)).filter((p) => p.type === "SOLID" && !p.boundVariables?.color);
   const offToken = raw.filter((r) => !tokens.has(r.hex));
 
   return {
@@ -90,17 +88,16 @@ async function audit() {
       translucentTokenColors: raw.filter((r) => tokens.has(r.hex) && r.opacity < 1).length,
       offToken: offToken.length,
       offTokenColors: [...new Set(offToken.map((r) => r.hex))],
-      textRanges: rawText.length,
     },
   };
 }
 
-/** Every screen a run built, as base64 PNG by name: the frames that sit directly in a section. */
-async function screens(scale: number) {
+/** Every screen built, as base64 PNG by name: the frames that sit directly in a section. Across designs, the owner leads the name. */
+async function screens(design: string | null, scale: number) {
   const out: Record<string, string> = {};
-  for (const root of await ownedRoots()) {
+  for (const root of await ownedRoots(design)) {
     if (root.type !== "SECTION") continue;
-    for (const frame of root.children) if (frame.type === "FRAME") out[frame.name] = await png(frame, scale);
+    for (const frame of root.children) if (frame.type === "FRAME") out[design ? frame.name : `${rootOwner(root)} ${frame.name}`] = await png(frame, scale);
   }
   return out;
 }
@@ -111,13 +108,13 @@ async function node(id: string, scale: number) {
   return png(n, scale);
 }
 
-/** Each rebuilt section at 1x beside the box it had in the source page, for a pixel comparison. */
-async function sections() {
-  const out: { owner: string; name: string; box: [number, number, number, number]; size: [number, number]; png: string }[] = [];
-  for (const root of await ownedRoots()) {
+/** Each section a design rebuilt, at 1x, beside the box it had in the source page, for a pixel comparison. */
+async function sections(design: string) {
+  const out: { name: string; box: [number, number, number, number]; size: [number, number]; png: string }[] = [];
+  for (const root of await ownedRoots(design)) {
     if (!("findAll" in root)) continue;
     for (const n of root.findAll((d) => d.type === "INSTANCE" && !!read(d, "box"))) {
-      out.push({ owner: rootOwner(root), name: n.name, box: JSON.parse(read(n, "box")), size: [n.width, n.height], png: await png(n, 1) });
+      out.push({ name: n.name, box: JSON.parse(read(n, "box")), size: [n.width, n.height], png: await png(n, 1) });
     }
   }
   return out;
@@ -200,7 +197,7 @@ async function tree() {
   const value = (v: VariableValue) =>
     typeof v !== "object" ? v : "id" in v ? `-> ${varName.get(v.id)}` : "r" in v ? ["a" in v ? round(v.a) : 1, hexOf(v)] : v;
   const nodes: Record<string, unknown>[] = [];
-  for (const root of await ownedRoots()) nodes.push({ page: root.parent?.name, ...(await walk(root)) });
+  for (const root of await ownedRoots(null)) nodes.push({ page: root.parent?.name, ...(await walk(root)) });
   return {
     variables: variables.map((v) => [v.name, v.resolvedType, v.scopes, Object.values(v.valuesByMode).map(value)] as const).sort(([a], [b]) => (a < b ? -1 : 1)),
     textStyles: (await figma.getLocalTextStylesAsync()).map((s) => [s.name, s.fontName, s.fontSize, s.lineHeight, s.letterSpacing, s.textCase]),

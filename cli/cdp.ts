@@ -16,7 +16,7 @@ const BROWSERS = [
 ];
 const FIGMA_FILE = /figma\.com\/(design|file|board|slides|make)\//;
 
-export type Target = { id: string; type: string; title: string; url: string; webSocketDebuggerUrl: string };
+export type Target = { id: string; parentId?: string; type: string; title: string; url: string; webSocketDebuggerUrl: string };
 export type Session = Awaited<ReturnType<typeof connect>>;
 
 export async function running() {
@@ -77,6 +77,9 @@ export async function connect(t: Target) {
     const msg = JSON.parse(String(e.data));
     pending.get(msg.id)?.(msg);
   });
+  ws.addEventListener("close", () => {
+    for (const settle of pending.values()) settle({ error: { message: `The tab at ${t.url} closed or navigated away before it answered.` } });
+  });
 
   function send<T>(method: string, params: object = {}, seconds = 30): Promise<T> {
     const id = ++seq;
@@ -89,7 +92,7 @@ export async function connect(t: Target) {
       pending.set(id, (m) => {
         clearTimeout(timer);
         pending.delete(id);
-        if (m.error) reject(new Error(m.error.message));
+        if (m.error) reject(new Problem(m.error.message));
         else resolve(m.result as T);
       });
     });
@@ -129,6 +132,6 @@ export async function figma() {
   session.close();
   throw new Problem(
     "The Figma tab has no plugin API: `figma` is undefined. Either the file is still loading, or this account can only view it. " +
-    "Building needs edit access. `bun d2f shot out/tab.png` shows what the tab looks like.",
+    "Building needs edit access. `bun d2f shot out/tab.png` shows which: a view-only file says so in a banner.",
   );
 }

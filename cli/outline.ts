@@ -1,12 +1,12 @@
 // A captured page as an indented tree of tags and classes: what a spec's `match` rules and `icons` keys are written against.
 import { iconKey } from "../src/foundations";
-import { textOf, type El, type Snapshot } from "../src/snapshot";
+import { selectorOf, textOf, type El, type Snapshot } from "../src/snapshot";
 
 const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}…` : s);
-const selector = (el: El) => el.tag + el.cls.map((c) => `.${c}`).join("");
 
-/** Siblings with the same shape print once. Text content is left out of the shape, so cards that differ only in copy collapse. */
-const shape = (el: El): string => (el.kind === "frame" ? `${selector(el)}(${el.children.map(shape).join(",")})` : el.kind === "text" ? "text" : selector(el));
+/** Siblings with the same shape print once. Text is left out of the shape, so cards that differ only in copy collapse. Icons are kept in, so every icon prints. */
+const shape = (el: El): string =>
+  el.kind === "frame" ? `${selectorOf(el)}(${el.children.map(shape).join(",")})` : el.kind === "text" ? "text" : el.kind === "svg" ? iconKey(el) : selectorOf(el);
 
 function detail(el: El) {
   if (el.kind === "text") return `"${clip(textOf(el).replace(/\n/g, " "), 48)}"  ${el.runs[0].size}px/${el.runs[0].weight}`;
@@ -21,7 +21,7 @@ export function outline(snapshot: Snapshot, maxDepth = Infinity) {
   const lines: string[] = [];
   const visit = (el: El, depth: number) => {
     const pad = "  ".repeat(depth);
-    lines.push(`${pad}${el.kind === "text" && el.tag === "#text" ? "" : `${selector(el)}  `}${Math.round(el.box[2])}×${Math.round(el.box[3])}  ${detail(el)}`.trimEnd());
+    lines.push(`${pad}${el.kind === "text" && el.tag === "#text" ? "" : `${selectorOf(el)}  `}${Math.round(el.box[2])}×${Math.round(el.box[3])}  ${detail(el)}`.trimEnd());
     if (el.kind !== "frame" || !el.children.length) return;
     if (depth >= maxDepth) {
       lines.push(`${pad}  … ${descendants(el)} more inside`);

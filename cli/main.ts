@@ -8,20 +8,23 @@ import { closeTab, connect, figma, figmaTarget, launch, openTab, Problem, runnin
 import { lint } from "./lint";
 import { outline } from "./outline";
 
+/** Paths the user types are theirs, relative to where they stand. Everything else is relative to the repo. */
+const CWD = process.cwd();
 process.chdir(resolve(import.meta.dir, ".."));
+const designs = () => readdirSync("designs", { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
 
 type Flags = { viewport: string; scale: string; depth?: string; expression?: string };
 type Command = { args: string; about: string; run(args: string[], flags: Flags): Promise<void> };
 type Audit = Awaited<ReturnType<Api["audit"]>>;
 /** What a design bundle resolves to. Imports report fallbacks: elements that matched a component but could not be an instance of it. */
-type Summary = Record<string, unknown> & { fallbacks?: number; fallbackRules?: string[] };
+type Summary = Record<string, unknown> & { fallbacks?: number; fallbackRules?: string[]; unknownTextProperties?: string[] };
 
 const SERVE_PORT = 4873;
 const IMAGE_EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg" };
 const slug = (name: string) => name.replace(/[^\w]+/g, "-").replace(/^-|-$/g, "").toLowerCase();
 
 function designDir(design: string | undefined) {
-  if (!design) throw new Problem(`Name a design. Existing ones: ${readdirSync("designs").join(", ")}`);
+  if (!design) throw new Problem(`Name a design. Existing ones: ${designs().join(", ")}`);
   return `designs/${design}`;
 }
 
@@ -53,8 +56,9 @@ async function build(design: string | undefined) {
   const entry = `${designDir(design)}/index.ts`;
   if (!existsSync(entry)) throw new Problem(`No ${entry}. A design needs one: see "Write the spec" in the README.`);
   writeAssets(design!);
-  await Bun.write(`dist/${design}.js`, await bundle(entry, { IS_PLUGIN: "false" }));
-  await Bun.write("plugin/code.js", await bundle(entry, { IS_PLUGIN: "true" }));
+  const define = { DESIGN: JSON.stringify(design) };
+  await Bun.write(`dist/${design}.js`, await bundle(entry, { ...define, IS_PLUGIN: "false" }));
+  await Bun.write("plugin/code.js", await bundle(entry, { ...define, IS_PLUGIN: "true" }));
 }
 
 // ---------- The Figma tab ----------
@@ -67,7 +71,7 @@ async function inspect<K extends keyof Api>(s: Session, name: K, ...args: Parame
 /** Prints the audit and returns how many kinds of problem it found. */
 function report(a: Audit) {
   if (!a.owners.length) {
-    console.log("audit: nothing in this file was built by d2f");
+    console.log("audit: found nothing built by d2f");
     return 0;
   }
   console.log(`audit: ${a.frames} frames, ${a.texts} texts, ${a.instances} instances, built by ${a.owners.join(", ")}`);
@@ -83,9 +87,8 @@ function report(a: Audit) {
   return problems.length;
 }
 
-async function exportScreens(s: Session, dir: string, scale: number) {
-  const shots = await inspect(s, "screens", scale);
-  rmSync(dir, { recursive: true, force: true });
+async function exportScreens(s: Session, dir: string, design: string | null, scale: number) {
+  const shots = await inspect(s, "screens", design, scale);
   mkdirSync(dir, { recursive: true });
   for (const [name, png] of Object.entries(shots)) {
     await Bun.write(`${dir}/${slug(name)}.png`, Buffer.from(png, "base64"));
@@ -105,7 +108,8 @@ function explain(e: unknown): never {
 
 /** Serves the folder of a local page, so its relative assets load. A fixed port keeps the URLs in the snapshot stable between captures. */
 function serve(source: string) {
-  const [path, hash] = source.split("#");
+  const [typed, hash] = source.split("#");
+  const path = resolve(CWD, typed);
   if (!existsSync(path)) throw new Problem(`No file or folder at ${path}`);
   const isDir = statSync(path).isDirectory();
   const root = resolve(isDir ? path : dirname(path));
@@ -147,8 +151,9 @@ async function capture(design: string | undefined, source: string | undefined, v
       await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
       await navigate(page, server?.url ?? source);
     } else {
-      (await figma()).close();
-      const embed = (await targets()).find((t) => t.type === "iframe" && t.url.includes("figma.site"));
+      const file = await figma();
+      file.close();
+      const embed = (await targets()).find((t) => t.type === "iframe" && t.url.includes("figma.site") && (!t.parentId || t.parentId === file.target.id));
       if (!embed) throw new Problem("No Figma Make preview is running in the open file. Open the file that holds the Make embed, or pass a URL or an HTML file to capture.");
       page = await connect(embed);
     }
@@ -163,6 +168,7 @@ async function capture(design: string | undefined, source: string | undefined, v
       await Bun.write(`${dir}/assets/img/${name}.${ext}`, Buffer.from(bytes[name], "base64"));
     }
     await Bun.write(`${dir}/snapshot.json`, JSON.stringify(snapshot));
+    writeAssets(design!);
     console.log(`${dir}/snapshot.json  ${snapshot.viewport.join("×")}, ${Object.keys(snapshot.assets).length} images, ${Object.keys(snapshot.tokens).length} tokens`);
 
     if (tab) {
@@ -183,17 +189,13 @@ async function capture(design: string | undefined, source: string | undefined, v
 
 // ---------- Parity ----------
 
-async function parity(design: string | undefined, owner: string | undefined) {
+async function parity(design: string | undefined) {
   const reference = `${designDir(design)}/ref/page.png`;
   if (!existsSync(reference)) throw new Problem(`No ${reference}. \`bun d2f capture\` saves one from a URL or file. For a Figma Make embed, export it as docs/figma-api.md describes.`);
   if (!Bun.which("magick")) throw new Problem("parity needs ImageMagick: no `magick` on the PATH.");
   const s = await figma();
-  const built = await inspect(s, "sections").finally(s.close);
-  const owners = [...new Set(built.map((b) => b.owner))];
-  if (!owners.length) throw new Problem("The file holds no imported sections to compare.");
-  if (owners.length > 1 && !owner) throw new Problem(`The file holds imports named ${owners.map((o) => `"${o}"`).join(" and ")}. Say which one ${design} is: bun d2f parity ${design} "${owners[0]}"`);
-  const sections = built.filter((b) => b.owner === (owner ?? owners[0]));
-  if (!sections.length) throw new Problem(`No import named "${owner}" in the file. It holds ${owners.join(", ")}.`);
+  const sections = await inspect(s, "sections", design!).finally(s.close);
+  if (!sections.length) throw new Problem(`The open file holds no sections built from ${designDir(design)}. Build it first: bun d2f run ${design}`);
 
   const out = "out/parity";
   rmSync(out, { recursive: true, force: true });
@@ -207,7 +209,7 @@ async function parity(design: string | undefined, owner: string | undefined) {
     await Bun.$`magick png:- -background white -extent ${w}x${h} ${rebuilt} < ${Buffer.from(section.png, "base64")}`.quiet();
     const compared = await Bun.$`magick compare -metric AE -fuzz 10% ${source} ${rebuilt} ${diff}`.nothrow().quiet();
     const file = `${out}/${i + 1}-${name}.png`;
-    await Bun.$`magick ${source} ${rebuilt} ${diff} +append ${file}`.quiet();
+    await Bun.$`magick ${source} ${rebuilt} ${diff} +append +repage ${file}`.quiet();
     rows.push({
       section: section.name, source: `${w}×${h}`, rebuilt: section.size.map(Math.round).join("×"),
       mismatch: `${((100 * parseFloat(compared.stderr.toString())) / (w * h)).toFixed(2)}%`, file,
@@ -243,7 +245,7 @@ const COMMANDS: Record<string, Command> = {
       console.log(`✓ file     "${status.file}" (${status.editor}), page "${status.page}"`);
       console.log("✓ access   the plugin API is up, so this account can edit the file");
       if (status.users.length > 1) console.log(`! people   ${status.users.join(", ")} are in the file. Their edits can collide with a run.`);
-      const owners = Object.keys(status.owners);
+      const { owners } = status;
       console.log(owners.length ? `· built    ${owners.join(", ")}. A run of the same name replaces that output, hand edits included.` : "· built    nothing from d2f yet");
       if (!Bun.which("magick")) console.log("! parity   ImageMagick is not installed. Only `bun d2f parity` needs it.");
     },
@@ -279,35 +281,37 @@ const COMMANDS: Record<string, Command> = {
         if (summary.fallbacks) {
           console.log(`  ✗ ${summary.fallbacks} fallbacks in ${summary.fallbackRules?.join(", ")}: these elements match a component rule but are built differently from its main, so they became plain frames. Give them their own variant, or narrow the rule's match.`);
         }
-        const problems = report(await inspect(s, "audit"));
+        for (const unknown of summary.unknownTextProperties ?? []) console.log(`  ✗ text placeholder: ${unknown}`);
+        const problems = report(await inspect(s, "audit", design!));
         console.log("screens:");
-        await exportScreens(s, `out/${design}`, 1);
-        if (problems || summary.fallbacks) process.exitCode = 1;
+        rmSync(`out/${design}`, { recursive: true, force: true });
+        await exportScreens(s, `out/${design}`, design!, 1);
+        if (problems || summary.fallbacks || summary.unknownTextProperties?.length) process.exitCode = 1;
       } finally {
         s.close();
       }
     },
   },
   audit: {
-    args: "",
-    about: "Check everything d2f built in the open file: auto layout, text styles, instances, variable-bound colors.",
-    async run() {
+    args: "[design]",
+    about: "Check what d2f built in the open file, or one design of it: auto layout, text styles, instances, variable-bound colors.",
+    async run([design = null]) {
       const s = await figma();
-      if (report(await inspect(s, "audit").finally(s.close))) process.exitCode = 1;
+      if (report(await inspect(s, "audit", design).finally(s.close))) process.exitCode = 1;
     },
   },
   export: {
     args: "[dir] [--scale 1]",
-    about: "Save every built screen as a PNG. Defaults to out/screens/.",
+    about: "Save every built screen of every design as a PNG. Defaults to out/screens/.",
     async run([dir = "out/screens"], flags) {
       const s = await figma();
-      await exportScreens(s, dir, Number(flags.scale)).finally(s.close);
+      await exportScreens(s, resolve(CWD, dir), null, Number(flags.scale)).finally(s.close);
     },
   },
   parity: {
-    args: "<design> [import-name]",
+    args: "<design>",
     about: "Diff each rebuilt section against the source page, into out/parity/. Needs ImageMagick.",
-    run: ([design, owner]) => parity(design, owner),
+    run: ([design]) => parity(design),
   },
   shot: {
     args: "<out.png> [node-id] [--scale 1]",
@@ -318,7 +322,7 @@ const COMMANDS: Record<string, Command> = {
       try {
         if (!id) await s.front();
         const png = id ? await inspect(s, "node", id, Number(flags.scale)) : (await s.send<{ data: string }>("Page.captureScreenshot", { format: "png" })).data;
-        await Bun.write(out, Buffer.from(png, "base64"));
+        await Bun.write(resolve(CWD, out), Buffer.from(png, "base64"));
         console.log(out);
       } finally {
         s.close();
@@ -329,7 +333,7 @@ const COMMANDS: Record<string, Command> = {
     args: "<file.js> | -e '<code>'",
     about: "Run Plugin API code in the open file and print its result as JSON. Promises are awaited.",
     async run([file], flags) {
-      const code = flags.expression ?? (file ? await Bun.file(file).text() : undefined);
+      const code = flags.expression ?? (file ? await Bun.file(resolve(CWD, file)).text() : undefined);
       if (!code) throw new Problem("Pass a script file, or code with -e.");
       const s = await figma();
       console.log(JSON.stringify(await s.evaluate(code, 600).finally(s.close), null, 2));
@@ -348,7 +352,7 @@ const COMMANDS: Record<string, Command> = {
     about: "Bundle a design to dist/<design>.js and plugin/code.js without running it. With no design, only regenerates every assets.gen.ts.",
     async run([design]) {
       if (design) return build(design);
-      for (const d of readdirSync("designs")) writeAssets(d);
+      for (const d of designs()) writeAssets(d);
     },
   },
 };
@@ -356,21 +360,31 @@ const COMMANDS: Record<string, Command> = {
 const usage = () =>
   ["Usage: bun d2f <command>", "", ...Object.entries(COMMANDS).flatMap(([name, c]) => [`  ${`${name} ${c.args}`.trimEnd()}`, `      ${c.about}`])].join("\n");
 
-const { values, positionals } = parseArgs({
-  args: Bun.argv.slice(2),
-  allowPositionals: true,
-  options: {
-    viewport: { type: "string", default: "1440x900" },
-    scale: { type: "string", default: "1" },
-    depth: { type: "string" },
-    expression: { type: "string", short: "e" },
-  },
-});
+function parse() {
+  try {
+    return parseArgs({
+      args: Bun.argv.slice(2),
+      allowPositionals: true,
+      options: {
+        viewport: { type: "string", default: "1440x900" },
+        scale: { type: "string", default: "1" },
+        depth: { type: "string" },
+        expression: { type: "string", short: "e" },
+        help: { type: "boolean", short: "h" },
+      },
+    });
+  } catch (e) {
+    console.error(`error: ${e instanceof Error ? e.message : e}\n\n${usage()}`);
+    process.exit(1);
+  }
+}
+
+const { values, positionals } = parse();
 const [name, ...args] = positionals;
-const command = COMMANDS[name];
+const command = values.help ? undefined : COMMANDS[name];
 if (!command) {
   console.log(usage());
-  process.exit(name ? 1 : 0);
+  process.exit(name && !values.help ? 1 : 0);
 }
 try {
   await command.run(args, values);

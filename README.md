@@ -35,13 +35,13 @@ bun d2f doctor     # done when it prints three ✓ lines
 
 ## Rebuild a page
 
-Each design lives in `designs/<design>/`. `designs/creova` (a set of app screens) and `designs/takamol` (one long landing page) are complete examples.
+Each design lives in `designs/<design>/`. `designs/lumen` is a complete example: its source page, its spec, and its capture.
 
-1. **Capture the page.** `bun d2f capture <design> <url | file.html[#hash]>` renders it at 1440x900 and writes `snapshot.json`, the images, and `ref/page.png`. Lines that start with `!` name things the importer cannot carry over. If the page is yours, fix them and capture again.
+1. **Capture the page.** `bun d2f capture <design> <url | file.html[#hash]>` renders it at 1440x900 and writes `snapshot.json`, the images, `assets.gen.ts`, and `ref/page.png`. Lines that start with `!` name things the importer cannot carry over. If the page is yours, fix them and capture again.
 2. **Read the page's structure.** `bun d2f outline <design>` prints its tags and classes as a tree, with each icon's path data and the page's color tokens.
 3. **Write the spec**, `designs/<design>/index.ts`. See [Write the spec](#write-the-spec).
 4. **Build it.** `bun d2f run <design>` builds the design in the open Figma file, audits it, and exports every screen to `out/<design>/`. It exits 0 only when there are no fallbacks and the audit is clean. Fix the spec and rerun until it does.
-5. **Compare it with the source.** `bun d2f parity <design>` writes one image per section to `out/parity/`: source, rebuild, diff. Open every image. Done when the diffs show only the faint outlines of text. Figma draws glyphs slightly wider than Chrome, so 1 to 2% mismatch is the floor on text-heavy sections, and a low number can still hide a block that moved.
+5. **Compare it with the source.** `bun d2f parity <design>` writes one image per section to `out/parity/`, each showing source, rebuild, and diff side by side. Open every image. Done when the diffs show only the faint outlines of text. Figma draws glyphs slightly wider than Chrome, so 1 to 2% mismatch is the floor on text-heavy sections, and a low number can still hide a block that moved.
 6. **Show the person** the PNGs in `out/<design>/` and the parity images.
 
 A run replaces whatever an earlier run of the same spec `name` built, hand edits included. `bun d2f doctor` lists what the file already holds. Before rerunning over a file a person has worked in, ask them.
@@ -77,7 +77,7 @@ importDesign({
 - **Options.** `src/spec.ts` documents every option, including `screens`, `font`, `spacing`, `radii`, `grid`, and `links`.
 - **Sections** are the page's top-level parts, in order. With `screens: true` each one becomes its own frame. Name them `Flow/Screen` and each flow gets a row.
 - **Components.** Every element a rule matches becomes an instance. Elements with the same variant value must have the same structure, or the run reports a fallback: give the odd ones their own variant value, or narrow the match.
-- **Text properties.** Give each one a placeholder in `text`. An instance whose text equals the component's default follows the main component, so without a placeholder, editing the main rewrites those instances.
+- **Text properties.** Each text layer in a component becomes a text property named after the layer: `card__title` gives "Title", and a layer with no BEM element class is "Heading", "Paragraph", or "Label". Give each one a placeholder in `text`. An instance whose text equals the component's default follows the main component, so without a placeholder, editing the main rewrites those instances. A run fails on a placeholder that names no layer.
 - **Icons** are keyed by a fragment of the path data that `outline` prints. Unnamed icons take the name of the element that holds them.
 - **Fonts.** Set `font` to the page's family. It must be one Figma offers in the browser, such as a Google Font.
 
@@ -85,12 +85,12 @@ importDesign({
 
 When you write the source page yourself, these choices decide the quality of the Figma file:
 
-- **Class names become layer names.** Use BEM: `card__title` names its layer "Title", and `button--ghost` gives a rule its variant.
+- **Class names become layer names.** Use BEM: `card__media` names its frame "Media", and `button--ghost` gives a rule its variant. A short text layer outside a component is named by its own text.
 - **`:root` custom properties become color variables.** A token declared as `var(--other)` becomes an alias. Colors the page never names stay raw paints, and the audit counts them.
 - **Flex and grid become auto layout.** Use them for all layout. Replace negative margins with padding or absolute positioning, since auto layout rejects negative padding.
 - **One outer shadow per element.** Shadows with several layers, and inset shadows, are dropped.
 - **Give a link its own element** when it must navigate in the prototype. Text inside a sentence merges into its paragraph.
-- **For screens, lay them side by side in one view** and capture that view, as `designs/creova/source/index.html#capture` does.
+- **For screens, lay them side by side in one view**, one element per screen, and capture that view with `screens: true` in the spec.
 
 ## What lands in the file
 
@@ -101,7 +101,6 @@ When you write the source page yourself, these choices decide the quality of the
 ## Other uses
 
 - **Figma Make embeds.** `bun d2f capture <design>` with no source captures the Make preview running in the open file, which has no layers of its own.
-- **Hand-built designs.** `designs/swim-shop` builds a file from code with the kit in `src/kit.ts`, with no source page. Its result is in `docs/screens.png`.
 - **Scripting any Figma or FigJam file.** `bun d2f eval -e '<code>'` runs Plugin API code and prints its result. Read [docs/figma-api.md](docs/figma-api.md) first.
 - **Without the debugging browser.** `bun d2f build <design>` writes `dist/<design>.js`, which you can paste into the browser console of a Figma file, and `plugin/code.js`, which loads as a development plugin through `plugin/manifest.json`.
 

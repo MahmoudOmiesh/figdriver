@@ -4,7 +4,7 @@ import { ICONS_GROUP, layoutComponentsPage } from "./generate";
 import { createKit } from "./kit";
 import { isAbsolute, layoutOf, normalize, paintOrder, type Container, type Layout, type Parent, type Place } from "./layout";
 import { nameOf, textName } from "./naming";
-import { own, ownedBy, read, removeOwned, write } from "./owned";
+import { own, ownedBy, ownerOf, read, removeOwned, write } from "./owned";
 import { textOf, walk, type El, type FrameEl, type ImageEl, type Run, type SvgEl, type TextEl } from "./snapshot";
 import type { ComponentRule, ImportSpec } from "./spec";
 
@@ -36,7 +36,7 @@ const signature = (el: El): string => (el.kind === "frame" ? `${el.tag}(${el.chi
 const paintKey = (el: El) => JSON.stringify([el.style.bg, el.style.bgImage, el.kind === "frame" ? el.bgImages : el.kind === "image" ? el.image : 0]);
 const strokeKey = (el: El) => JSON.stringify([el.style.border, el.style.borderColor, el.style.borderStyle]);
 
-/** Replaces the previous import of this spec. A failed run removes everything it created, so the file is left as it was. */
+/** Replaces the previous import of this spec. A failed run removes everything it created. The previous import is gone by then. */
 async function run(spec: ImportSpec) {
   const previous = figma.currentPage.children.find((n) => ownedBy(spec.name)(n) && read(n, "anchor"));
   const anchor: Vector | undefined = previous && JSON.parse(read(previous, "anchor"));
@@ -318,6 +318,8 @@ async function importInto(spec: ImportSpec, kept?: Vector) {
   };
   const variantOf = async (a: Assigned) => (await ensureRule(a.rule)).variants.get(a.value)!;
   const fallbacks: string[] = [];
+  /** Placeholders in a rule's `text` that name no text layer of its component. */
+  const unknownTextProperties: string[] = [];
 
   async function buildMain(el: El, scope: Scope): Promise<ComponentNode> {
     const layout = layoutOf(el);
@@ -370,7 +372,7 @@ async function importInto(spec: ImportSpec, kept?: Vector) {
     const comps = [...variants.values()].map((v) => v.comp);
     const node = rule.variant ? tag(kit.variantSet(rule.name, comps, rule.description ?? "")) : comps[0];
     if (!rule.variant && rule.description) node.description = rule.description;
-    if (library) exposeProperties(node, comps, rule.text ?? {});
+    if (library) exposeProperties(rule, node, comps);
     return { node, variants };
   }
 
@@ -378,7 +380,8 @@ async function importInto(spec: ImportSpec, kept?: Vector) {
    * TEXT properties for text layers and INSTANCE_SWAP for icons, named by layer and shared across variants.
    * A shared INSTANCE_SWAP property shows one icon in every variant, so an icon layer whose icon differs between variants stays unbound.
    */
-  function exposeProperties(owner: ComponentNode | ComponentSetNode, comps: ComponentNode[], text: Record<string, string>) {
+  function exposeProperties(rule: ComponentRule, owner: ComponentNode | ComponentSetNode, comps: ComponentNode[]) {
+    const text = rule.text ?? {};
     const keys = new Map<string, string>();
     const preferredValues = [...iconComps.values()].map((c) => ({ type: "COMPONENT" as const, key: c.key }));
     const layers = comps.flatMap((comp) => {
@@ -413,6 +416,10 @@ async function importInto(spec: ImportSpec, kept?: Vector) {
         n.componentPropertyReferences = { mainComponent: key };
         keys.set(id, key);
       }
+    }
+    const textLayers = new Set(layers.filter((l) => l.n.type === "TEXT").map((l) => l.name));
+    for (const name of Object.keys(text)) {
+      if (!textLayers.has(name)) unknownTextProperties.push(`${rule.name} has no text layer "${name}". Its text layers: ${[...textLayers].join(", ")}`);
     }
   }
 
@@ -534,9 +541,10 @@ async function importInto(spec: ImportSpec, kept?: Vector) {
 
   const others = figma.currentPage.children.filter((n) => !owned(n));
   let x = Math.max(0, ...others.map((n) => n.x + n.width)) + 400;
-  // A Make embed is the source of its own rebuild, so the rebuild takes its place. Any other page lands beside what the file holds.
+  // A Make embed is the source of its own rebuild, so the rebuild takes its place: the largest node no run built.
+  // Any other page lands beside what the file holds.
   const replace = spec.replace ?? spec.snapshot.url.includes(".figma.site");
-  const source = kept || !replace ? undefined : others.reduce<SceneNode | undefined>((big, n) => (!big || n.width * n.height > big.width * big.height ? n : big), undefined);
+  const source = kept || !replace ? undefined : others.filter((n) => !ownerOf(n)).reduce<SceneNode | undefined>((big, n) => (!big || n.width * n.height > big.width * big.height ? n : big), undefined);
   const anchor = kept ?? (source && { x: source.x, y: source.y });
   const y = anchor?.y ?? 0;
   const PAD = 80;
@@ -621,6 +629,7 @@ async function importInto(spec: ImportSpec, kept?: Vector) {
     instances: all.filter((n) => n.type === "INSTANCE" && !insideInstance(n)).length,
     fallbacks: fallbacks.length,
     fallbackRules: [...new Set(fallbacks)],
+    unknownTextProperties,
   };
   figma.notify(`${spec.name} imported: ${summary.components} components, ${summary.instances} instances`);
   return summary;

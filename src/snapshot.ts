@@ -59,6 +59,8 @@ export type TextEl = Extract<El, { kind: "text" }>;
 export type SvgEl = Extract<El, { kind: "svg" }>;
 export type ImageEl = Extract<El, { kind: "image" }>;
 
+/** An element as a CSS selector would name it: `a.button.button--ghost`. */
+export const selectorOf = (el: El) => el.tag + el.cls.map((c) => `.${c}`).join("");
 export const textOf = (el: TextEl) => el.runs.map((r) => r.text).join("");
 
 /** Visits every element, parents first. `context` is the nearest ancestor's BEM element class, or else its first class. */

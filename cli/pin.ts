@@ -3,18 +3,20 @@
 // Identical input gives identical bytes. Open an empty Figma file first: each design is built into an emptied file,
 // and the run refuses a file that holds anything d2f did not build.
 import { mkdirSync, readdirSync } from "node:fs";
+import { resolve } from "node:path";
 
-const dir = Bun.argv[2];
-if (!dir) {
+if (!Bun.argv[2]) {
   console.error("Usage: bun run pin <dir>");
   process.exit(1);
 }
+const dir = resolve(Bun.argv[2]);
+process.chdir(resolve(import.meta.dir, ".."));
 mkdirSync(dir, { recursive: true });
 const d2f = (...args: string[]) => Bun.$`bun cli/main.ts ${args}`.quiet();
 const wipe = await Bun.build({ entrypoints: ["src/scratch.ts"], format: "iife", target: "browser" });
 await Bun.write("dist/scratch.js", wipe.outputs[0]);
 
-for (const design of readdirSync("designs")) {
+for (const design of readdirSync("designs", { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name)) {
   await d2f("eval", "dist/scratch.js");
   await d2f("eval", "-e", "d2fWipe");
   // A run that fails its audit still builds, and that output is what gets recorded.

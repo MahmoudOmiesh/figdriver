@@ -31,11 +31,12 @@ export type PaintUse = "fill" | "text" | "stroke";
  * aliases point at are filed under palette/. Tokens with transparency get no variable.
  */
 export function colorTokens(tokens: Record<string, string>) {
-  const targetOf = (name: string): string => {
+  /** Follows var() references to the token that holds a color. A reference to an undeclared token, or a loop, ends the chain. */
+  const targetOf = (name: string, seen = new Set<string>()): string => {
     const ref = tokens[name]?.match(/^var\(--([\w-]+)\)$/)?.[1];
-    return ref ? targetOf(ref) : name;
+    return ref && ref in tokens && !seen.has(ref) ? targetOf(ref, seen.add(name)) : name;
   };
-  const aliased = new Set(Object.keys(tokens).filter((n) => targetOf(n) !== n).map(targetOf));
+  const aliased = new Set(Object.keys(tokens).filter((n) => targetOf(n) !== n).map((n) => targetOf(n)));
   const varName = (name: string) => (aliased.has(name) ? `palette/${name}` : name);
   const colors: Record<string, string> = {};
   const colorAliases: Record<string, string> = {};
