@@ -16,12 +16,12 @@
   },
   "exports": {
     ".": {
-      "types": "./src/import.ts",
-      "default": "./src/import.ts"
+      "types": "./index.d.ts",
+      "default": "./index.js"
     }
   },
-  "types": "./src/import.ts",
-  "files": ["dist/cli.js", "src", "docs/figma-api.md", "LICENSE"],
+  "types": "./index.d.ts",
+  "files": ["dist/cli.js", "index.js", "index.d.ts", "src", "examples/lumen", "!examples/lumen/out", "!examples/lumen/assets.gen.ts", "docs/figma-api.md", "LICENSE"],
   "engines": {
     "node": ">=22.1"
   },

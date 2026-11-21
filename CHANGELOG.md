@@ -9,3 +9,4 @@ First release.
 - `d2f parity` compares each section of the rebuild with the source page.
 - `d2f build` writes the design as a console script and as a development plugin, for use without the debugging browser.
 - `d2f eval` runs Plugin API code in any open Figma or FigJam file.
+- `d2f example` copies a captured example page and its spec into a folder, for a first build.

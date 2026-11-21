@@ -1,7 +1,8 @@
-// Packs the package and builds examples/lumen with it the ways a user can: installed by npm, pnpm, yarn, or bun, and run without
-// an install through npx, pnpm dlx, or yarn dlx. A package manager that is not on this machine is skipped, except on CI.
+// Packs the package, copies its example into an empty folder and builds it the ways a user can: installed by npm, pnpm, yarn, or bun,
+// and run without an install through npx, pnpm dlx, or yarn dlx. A package manager that is not on this machine is skipped, except on
+// CI. The npm install also type-checks the example's spec as a fresh TypeScript project would, and imports the package in Node.
 import { execSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -18,6 +19,14 @@ const versionOf = (pm: string) => {
 };
 
 type Case = { pm: string; how: string; install?: string; run: string; berry?: boolean };
+
+/** `bun init`'s compiler options, where JSON imports resolve by default, and with the package's own declarations checked too. */
+const consumerTsconfig = {
+  compilerOptions: {
+    lib: ["ESNext"], target: "ESNext", module: "Preserve", moduleDetection: "force", moduleResolution: "bundler", verbatimModuleSyntax: true,
+    noEmit: true, strict: true, noUncheckedIndexedAccess: true, resolveJsonModule: true, skipLibCheck: false,
+  },
+};
 
 let failed = 0;
 try {
@@ -44,21 +53,33 @@ try {
     }
     const app = join(root, `${i}-${pm}`);
     mkdirSync(app);
-    cpSync(join(repo, "examples/lumen"), join(app, "lumen"), { recursive: true, filter: (src) => !/[/\\](out|assets\.gen\.ts)$/.test(src) });
     const started = Date.now();
     try {
       if (install) {
         writeFileSync(join(app, "package.json"), JSON.stringify({ name: "app", version: "0.0.0", private: true }));
         sh(install, app);
       }
+      sh(`${run} example ./lumen`, app);
       sh(`${run} build ./lumen`, app);
       for (const file of ["lumen.js", "plugin/code.js", "plugin/manifest.json"]) {
         if (!existsSync(join(app, "lumen/out", file))) throw new Error(`no lumen/out/${file}`);
       }
       if (!readFileSync(join(app, "lumen/out/lumen.js"), "utf8").includes("designToFigma")) throw new Error("lumen.js does not define designToFigma");
       const installed = join(app, "node_modules/design-to-figma");
-      if (pm === "npm" && install && readdirSync(installed).sort().join() !== "LICENSE,README.md,dist,docs,package.json,src") {
-        throw new Error(`the package ships ${readdirSync(installed).sort().join(", ")}`);
+      if (pm === "npm" && install) {
+        const shipped = readdirSync(installed).sort().join();
+        if (shipped !== "LICENSE,README.md,dist,docs,examples,index.d.ts,index.js,package.json,src") throw new Error(`the package ships ${shipped}`);
+        writeFileSync(join(app, "tsconfig.json"), JSON.stringify(consumerTsconfig));
+        sh("npm install typescript", app);
+        sh("npx tsc --noEmit", app);
+        const imported = (() => {
+          try {
+            return sh(`node --input-type=module -e "await import('design-to-figma')"`, app);
+          } catch (e) {
+            return (e as { stderr: string }).stderr;
+          }
+        })();
+        if (!imported.includes("runs inside a Figma file")) throw new Error(`importing the package in Node did not explain itself:\n${imported}`);
       }
       console.log(`✓ ${how} (${pm} ${version}): built lumen in ${((Date.now() - started) / 1000).toFixed(1)}s`);
     } catch (e) {

@@ -4,7 +4,7 @@ Rebuild a web page in Figma the way a designer would hand it over: components wi
 
 It runs Figma's Plugin API inside a logged-in browser tab, so it needs no Figma MCP server, no API token, and no paid plan.
 
-![A source page, its rebuild in Figma, and the pixel diff between them](docs/parity.png)
+![A source page, its rebuild in Figma, and the pixel diff between them](https://github.com/MahmoudOmiesh/design-to-figma/blob/main/docs/parity.png?raw=true)
 
 *Left: the page in the browser. Middle: the Figma rebuild. Right: where they differ.*
 
@@ -31,13 +31,15 @@ npx d2f browser    # a separate browser profile: the person logs in to Figma the
 npx d2f doctor     # done when it prints three ✓ lines
 ```
 
-`doctor`, `capture`, `run`, `audit`, `export`, `parity`, `shot`, `eval`, and `build` take `--json`: they then print one JSON object on stdout (the types are in `cli/result.ts`), send the lines meant for people to stderr, and exit 0 only when the object says `"ok": true`.
+For a first build, `npx d2f example ./lumen` copies a captured landing page and its spec into `./lumen`, and `npx d2f run ./lumen` builds it in the open file and exports its screens to `./lumen/out/screens/`.
+
+`doctor`, `capture`, `run`, `audit`, `export`, `parity`, `shot`, `eval`, `build`, and `example` take `--json`: they then print one JSON object on stdout (the types are in [cli/result.ts](https://github.com/MahmoudOmiesh/design-to-figma/blob/main/cli/result.ts)), send the lines meant for people to stderr, and exit 0 only when the object says `"ok": true`.
 
 Without an install, `npx design-to-figma <command>` (or `pnpm dlx`, `yarn dlx`, `bunx`) runs the same commands. `npx d2f` with no arguments lists every command. Keep the browser window visible while commands run: a background tab is throttled, and commands time out.
 
 ## Rebuild a page
 
-Each design is a folder you name, relative to where you run the command, such as `./landing`. Everything a command writes for a design lands inside its folder. `examples/lumen` is a complete example: its source page, its spec, and its capture.
+Each design is a folder you name, relative to where you run the command, such as `./landing`. Everything a command writes for a design lands inside its folder. `npx d2f example <dir>` copies a complete one: its source page, its spec, and its capture.
 
 1. **Capture the page.** `npx d2f capture <dir> <url | file.html[#hash]>` renders it at 1440x900 and writes `snapshot.json`, the images, `assets.gen.ts`, `ref/page.png`, and a starter `index.ts` when the folder has none. SVG, WebP, AVIF, and GIF images become PNG. An image that cannot be read is left out with a warning. A capture that fails leaves the previous one in place. Lines that start with `!` name things the importer cannot carry over. If the page is yours, fix them and capture again.
 2. **Read the page's structure.** `npx d2f outline <dir>` prints its tags and classes as a tree, with each icon's path data and the page's color tokens.
@@ -129,6 +131,6 @@ When you write the source page yourself, these choices decide the quality of the
 
 ## Contributing
 
-Report bugs and propose changes through [GitHub issues](https://github.com/MahmoudOmiesh/design-to-figma/issues) and pull requests. A pull request must pass `bun run check`. Report security problems as [SECURITY.md](SECURITY.md) describes.
+Report bugs and propose changes through [GitHub issues](https://github.com/MahmoudOmiesh/design-to-figma/issues) and pull requests. A pull request must pass `bun run check`. Report security problems as [SECURITY.md](https://github.com/MahmoudOmiesh/design-to-figma/blob/main/SECURITY.md) describes.
 
 Released under the [MIT license](LICENSE).

@@ -6,7 +6,7 @@ const has = (cls: string): Match => (el) => el.cls.includes(cls);
 /** The BEM modifier of `block` on `el`, in Title Case. */
 const modifier = (block: string, fallback: string) => (el: El) => {
   const mod = el.cls.find((c) => c.startsWith(`${block}--`))?.slice(block.length + 2);
-  return mod ? mod[0].toUpperCase() + mod.slice(1) : fallback;
+  return mod ? mod.charAt(0).toUpperCase() + mod.slice(1) : fallback;
 };
 
 importDesign({

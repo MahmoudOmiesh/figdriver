@@ -1,19 +1,19 @@
 # Working in Figma through the Plugin API
 
-Read this before writing a `bun d2f eval` script or changing the code that builds nodes. Each item cost an earlier session at least one failed attempt.
+Read this before writing a `npx d2f eval` script or changing the code that builds nodes. Each item cost an earlier session at least one failed attempt.
 
 ## Before you edit a file a person owns
 
-- **Save a restore point.** `bun d2f eval -e 'figma.saveVersionHistoryAsync("Before d2f")'`.
+- **Save a restore point.** `npx d2f eval -e 'figma.saveVersionHistoryAsync("Before d2f")'`.
 - **Record what you do not own.** List the top-level nodes with their ids, positions, and sizes before you start. It is the only way to put things back if someone asks.
-  `bun d2f eval -e 'figma.currentPage.children.map((n) => [n.id, n.type, n.name, n.x, n.y, n.width, n.height, n.visible])'`
-- **Check who else is in the file** with `bun d2f doctor` before you blame your own code for a change. Collaborators and other tools edit the same file.
+  `npx d2f eval -e 'figma.currentPage.children.map((n) => [n.id, n.type, n.name, n.x, n.y, n.width, n.height, n.visible])'`
+- **Check who else is in the file** with `npx d2f doctor` before you blame your own code for a change. Collaborators and other tools edit the same file.
 
 ## Behaviours that surprise
 
 **Access**
 
-- `figma` is undefined until the file has loaded, and stays undefined when the account can only view the file. The commands wait 20 seconds for it. When it never appears, `bun d2f shot out/tab.png` shows which case it is: a view-only file says so in a banner.
+- `figma` is undefined until the file has loaded, and stays undefined when the account can only view the file. The commands wait 20 seconds for it. When it never appears, `npx d2f shot out/tab.png` shows which case it is: a view-only file says so in a banner.
 - FigJam boards work the same way. `figma.editorType` is `"figjam"` there.
 
 **Plugin data**
@@ -22,7 +22,7 @@ Read this before writing a `bun d2f eval` script or changing the code that build
 
 **Results**
 
-- `figma.mixed` is a Symbol. `bun d2f eval` returns it as `"MIXED"`.
+- `figma.mixed` is a Symbol. `npx d2f eval` returns it as `"MIXED"`.
 - An eval result must be data. Return ids and fields, not nodes.
 - Some nodes have no `name` or no `characters`. Guard before calling string methods on them.
 
@@ -30,7 +30,7 @@ Read this before writing a `bun d2f eval` script or changing the code that build
 
 - Load a font before setting `characters` or `fontName`: `await figma.loadFontAsync(node.fontName)`. For mixed text, load every font from `node.getRangeAllFontNames(0, node.characters.length)`.
 - Families spell their styles differently: "Semi Bold" in Inter, "SemiBold" in Readex Pro. List a family's styles with
-  `bun d2f eval -e '(async () => (await figma.listAvailableFontsAsync()).filter((f) => f.fontName.family === "Readex Pro").map((f) => f.fontName.style))()'`
+  `npx d2f eval -e '(async () => (await figma.listAvailableFontsAsync()).filter((f) => f.fontName.family === "Readex Pro").map((f) => f.fontName.style))()'`
 - To change text and keep its styling, use `insertCharacters(index, text, "BEFORE")` and `deleteCharacters`. Setting `characters` resets mixed styles.
 - Setting `textTruncation` resets `maxLines` to 1, so set the truncation first.
 - Figma draws glyphs slightly wider and lines about 1px taller than Chrome. Single-line text must hug its content, or it wraps.
@@ -59,16 +59,16 @@ Read this before writing a `bun d2f eval` script or changing the code that build
 **Figma Make embeds**
 
 - The embed is a `CODE_INSTANCE` node. It has no `resize`, and a screenshot of its iframe fails, but `exportAsync` works.
-- To get the reference image that `bun d2f parity` needs, export the embed before the first run hides it:
+- To get the reference image that `npx d2f parity` needs, export the embed before the first run hides it:
 
   ```bash
-  bun d2f eval -e 'figma.currentPage.findOne((n) => n.type === "CODE_INSTANCE").id'
-  bun d2f shot <dir>/ref/page.png <id>
+  npx d2f eval -e 'figma.currentPage.findOne((n) => n.type === "CODE_INSTANCE").id'
+  npx d2f shot <dir>/ref/page.png <id>
   ```
 
 ## Checking a change
 
-- Export the node you changed and open the image: `bun d2f shot out/check.png <node-id> --scale 0.5`.
+- Export the node you changed and open the image: `npx d2f shot out/check.png <node-id> --scale 0.5`.
 - After regenerating content, search the file for strings you had already fixed. A regeneration from an older script brings them back.
 - Remove one import's nodes from the current page by name. Its variables and styles stay until the next run of that name replaces them:
-  `bun d2f eval -e '(() => { for (const n of figma.currentPage.children) if (n.getSharedPluginData("designtofigma", "import") === "Acme") n.remove(); })()'`
+  `npx d2f eval -e '(() => { for (const n of figma.currentPage.children) if (n.getSharedPluginData("designtofigma", "import") === "Acme") n.remove(); })()'`

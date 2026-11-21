@@ -51,9 +51,10 @@ export type ParityResult = Common & { command: "parity"; design: string; file: F
 export type ShotResult = Common & { command: "shot"; file: FileRef; node: string | null };
 export type EvalResult = Common & { command: "eval"; file: FileRef; page: PageRef; result: unknown };
 export type BuildResult = Common & { command: "build"; design: string };
+export type ExampleResult = Common & { command: "example"; dir: string };
 export type ErrorResult = { command: string; ok: false; error: string };
 
-export type Result = DoctorResult | CaptureResult | RunResult | AuditResult | ExportResult | ParityResult | ShotResult | EvalResult | BuildResult;
+export type Result = DoctorResult | CaptureResult | RunResult | AuditResult | ExportResult | ParityResult | ShotResult | EvalResult | BuildResult | ExampleResult;
 
 /** A design named but absent from the file is an error, so an empty audit never reads as a clean one. */
 export function auditReport(audit: Audit, design: string | null): AuditReport {

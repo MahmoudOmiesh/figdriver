@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-import { build as esbuild, type Plugin } from "esbuild-wasm";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import esbuild, { type Loader, type Plugin } from "esbuild-wasm/lib/browser.js";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { basename, dirname, extname, join, relative, resolve } from "node:path";
+import { createRequire } from "node:module";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { PNG } from "pngjs";
@@ -15,7 +16,7 @@ import { outline } from "./outline";
 import { compareSection } from "./parity";
 import {
   auditReport, screenFiles, slug, type AuditReport, type AuditResult, type BuildResult, type CaptureResult, type DoctorResult, type ErrorResult,
-  type EvalResult, type ExportResult, type FileRef, type Imported, type ParityResult, type ParitySection, type Result, type RunResult, type Screen,
+  type EvalResult, type ExampleResult, type ExportResult, type FileRef, type Imported, type ParityResult, type ParitySection, type Result, type RunResult, type Screen,
   type ShotResult,
 } from "./result";
 import { starter } from "./starter";
@@ -47,27 +48,61 @@ type Design = ReturnType<typeof designOf>;
 
 // ---------- Building ----------
 
-/** Specs import the engine as "design-to-figma", which resolves to this copy of it with or without a local install. */
-const engine: Plugin = {
-  name: "design-to-figma",
+const require = createRequire(import.meta.url);
+const EXTENSIONS = [".tsx", ".ts", ".jsx", ".js", ".css", ".json"];
+const LOADERS: Record<string, Loader> = { ".ts": "ts", ".mts": "ts", ".cts": "ts", ".tsx": "tsx", ".jsx": "jsx", ".json": "json", ".css": "css", ".txt": "text" };
+const isFile = (path: string) => statSync(path, { throwIfNoEntry: false })?.isFile();
+
+/**
+ * esbuild's browser build has no file system, so this resolves and loads every file the way esbuild does by default. Specs import
+ * the engine as "design-to-figma", which resolves to this copy of it with or without a local install.
+ */
+const files: Plugin = {
+  name: "files",
   setup(b) {
     b.onResolve({ filter: /^design-to-figma$/ }, () => ({ path: join(SRC, "import.ts") }));
+    b.onResolve({ filter: /.*/ }, ({ path, resolveDir, kind }) => {
+      if (kind !== "entry-point" && !path.startsWith(".") && !isAbsolute(path)) return { path: require.resolve(path, { paths: [resolveDir] }) };
+      const base = resolve(resolveDir, path);
+      const found = [base, base.replace(/\.([mc]?)js(x?)$/, ".$1ts$2"), ...EXTENSIONS.map((ext) => base + ext), ...EXTENSIONS.map((ext) => join(base, `index${ext}`))]
+        .find(isFile);
+      return found ? { path: found } : { errors: [{ text: `Could not resolve "${path}"` }] };
+    });
+    b.onLoad({ filter: /.*/ }, ({ path }) => ({ contents: readFileSync(path), loader: LOADERS[extname(path)] ?? "js", resolveDir: dirname(path) }));
   },
 };
 
-/** esbuild-wasm runs in a child process, and where that process cannot start, the build waits forever without a timeout. */
+declare global {
+  /** @types/node 22 leaves out the WebAssembly global. esbuild-wasm declares only its Module type. */
+  namespace WebAssembly {
+    function compile(bytes: Uint8Array): Promise<Module>;
+  }
+}
+
+let started: Promise<void> | undefined;
+/** The browser build runs esbuild's WebAssembly in this process, so bundling starts no child process. It reads `self`, which Node lacks. */
+async function start() {
+  if (!("self" in globalThis)) Object.assign(globalThis, { self: globalThis });
+  const wasmModule = await WebAssembly.compile(readFileSync(require.resolve("esbuild-wasm/esbuild.wasm")));
+  await esbuild.initialize({ wasmModule, worker: false });
+}
+
 async function bundle(entry: string, define: Record<string, string> = {}) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const stalled = new Promise<never>((_, fail) => {
     timer = setTimeout(() => fail(new Problem(
-      `Bundling ${entry} did not finish in ${BUNDLE_SECONDS}s: esbuild-wasm's child process did not answer. ` +
-      "Check that `node node_modules/esbuild-wasm/bin/esbuild --version` prints a version, reinstall the package, or run d2f with another Node release (22 or later).",
+      `Bundling ${entry} did not finish in ${BUNDLE_SECONDS}s: esbuild-wasm did not answer. ` +
+      "Reinstall design-to-figma so node_modules/esbuild-wasm/esbuild.wasm is whole, or run d2f with another Node release (22 or later).",
     )), BUNDLE_SECONDS * 1000);
   });
-  const result = await Promise.race([
-    esbuild({ entryPoints: [entry], bundle: true, write: false, format: "iife", platform: "browser", define, plugins: [engine], tsconfigRaw: {}, logLevel: "silent" }),
-    stalled,
-  ]).finally(() => clearTimeout(timer));
+  const run = async () => {
+    await (started ??= start());
+    return esbuild.build({
+      entryPoints: [entry], absWorkingDir: process.cwd(), bundle: true, write: false, format: "iife", platform: "browser", define, plugins: [files],
+      tsconfigRaw: {}, logLevel: "silent",
+    });
+  };
+  const result = await Promise.race([run(), stalled]).finally(() => clearTimeout(timer));
   return result.outputFiles[0].text;
 }
 
@@ -460,6 +495,18 @@ const COMMANDS: Record<string, Command> = {
     async run() {
       const s = await figma();
       console.log(JSON.stringify(await inspect(s, "tree").finally(s.close), null, 1));
+    },
+  },
+  example: {
+    args: "<dir>",
+    about: "Copy the Lumen example, a captured landing page with its spec and source, into a new folder. Then: d2f run <dir>",
+    async run([typed]): Promise<ExampleResult> {
+      const { dir } = designOf(typed);
+      if (existsSync(dir) && readdirSync(dir).length) throw new Problem(`${dir} is not empty. Name a new folder for the example.`);
+      cpSync(resolve(import.meta.dirname, "../examples/lumen"), dir, { recursive: true, filter: (src) => !/[/\\](out|assets\.gen\.ts)$/.test(src) });
+      const files = readdirSync(dir, { recursive: true, encoding: "utf8" }).map((f) => join(dir, f)).filter(isFile).sort();
+      say(`Copied the Lumen example to ${dir}. Next: d2f run ${dir}, with a Figma file open in the debugging browser (d2f browser).`);
+      return { command: "example", ok: true, dir, warnings: [], files };
     },
   },
   build: {
