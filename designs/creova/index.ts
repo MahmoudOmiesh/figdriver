@@ -17,7 +17,6 @@ importDesign({
   images,
   font: "Readex Pro",
   screens: true,
-  replace: false,
   grid: { count: 12, gutter: 24, margin: 12 },
   spacing: Object.fromEntries([2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 28, 32, 40, 48, 56, 64].map((v) => [`space/${v}`, v])),
   radii: { "radius/12": 12, "radius/16": 16, "radius/20": 20, "radius/24": 24, "radius/32": 32, "radius/full": 999 },

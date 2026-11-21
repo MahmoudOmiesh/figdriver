@@ -27,7 +27,7 @@ export type ImportSpec = {
   images: Record<string, string>;
   /** The page's top-level parts, in order. Each becomes a component under "Section/", and the rebuilt page stacks their instances. */
   sections: { name: string; match: Match }[];
-  /** Reusable parts. List a component before the components it contains. */
+  /** Reusable parts. When two rules match one element, the first listed wins, and every rule here wins over `sections`. */
   components: ComponentRule[];
   /** Icon names keyed by a fragment of their normalized SVG markup. Icons that match none are named after their context. */
   icons?: Record<string, string>;
@@ -35,7 +35,10 @@ export type ImportSpec = {
   font?: string;
   /** Each section becomes its own top-level frame, side by side, instead of one page that stacks them. */
   screens?: boolean;
-  /** Put the rebuilt page in place of the largest node on the page and hide that node. Defaults to true. */
+  /**
+   * Put the rebuilt page in place of the largest node on the page and hide that node. Defaults to true for a capture of a
+   * Figma Make embed, which is that node, and to false for any other page.
+   */
   replace?: boolean;
   /** Dimension variables by name. Paddings and gaps bind to the spacing variable of equal value, corners to the radius of equal value. */
   spacing?: Record<string, number>;

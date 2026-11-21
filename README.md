@@ -96,7 +96,7 @@ When you write the source page yourself, these choices decide the quality of the
 
 - A `Color` variable collection, a `Dimension` collection when the spec gives `spacing` or `radii`, text styles named by role and size, and one effect style per shadow.
 - Three sections on the current page: the rebuilt page or screens, a **Sections** section with one component per page section, and a **Components** section with the icons and components.
-- The first run puts the rebuilt page in place of the largest node on the page and hides that node. Set `replace: false` to place it to the right of everything.
+- The output lands to the right of everything already on the page. A rebuild of a Figma Make embed instead takes the embed's place and hides it, so the embed can be compared or deleted later.
 
 ## Other uses
 

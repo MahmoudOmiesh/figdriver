@@ -534,7 +534,9 @@ async function importInto(spec: ImportSpec, kept?: Vector) {
 
   const others = figma.currentPage.children.filter((n) => !owned(n));
   let x = Math.max(0, ...others.map((n) => n.x + n.width)) + 400;
-  const source = kept || spec.replace === false ? undefined : others.reduce<SceneNode | undefined>((big, n) => (!big || n.width * n.height > big.width * big.height ? n : big), undefined);
+  // A Make embed is the source of its own rebuild, so the rebuild takes its place. Any other page lands beside what the file holds.
+  const replace = spec.replace ?? spec.snapshot.url.includes(".figma.site");
+  const source = kept || !replace ? undefined : others.reduce<SceneNode | undefined>((big, n) => (!big || n.width * n.height > big.width * big.height ? n : big), undefined);
   const anchor = kept ?? (source && { x: source.x, y: source.y });
   const y = anchor?.y ?? 0;
   const PAD = 80;
