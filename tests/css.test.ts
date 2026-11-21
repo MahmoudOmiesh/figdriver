@@ -1,0 +1,68 @@
+import { describe, expect, test } from "bun:test";
+import { gradientOf, hexOf, parseColor, shadowOf, splitTop } from "../src/css";
+
+describe("parseColor", () => {
+  test("reads the forms a browser reports", () => {
+    expect(parseColor("rgb(255, 0, 0)")).toEqual({ r: 1, g: 0, b: 0, a: 1 });
+    expect(parseColor("rgba(0, 0, 255, 0.5)")).toEqual({ r: 0, g: 0, b: 1, a: 0.5 });
+    expect(parseColor("rgb(0 255 0 / 0.25)")).toEqual({ r: 0, g: 1, b: 0, a: 0.25 });
+    expect(parseColor("transparent")).toEqual({ r: 0, g: 0, b: 0, a: 0 });
+  });
+
+  test("reads the hex forms a stylesheet declares", () => {
+    expect(hexOf(parseColor("#0B1b2B")!)).toBe("#0b1b2b");
+    expect(hexOf(parseColor("#fa0")!)).toBe("#ffaa00");
+  });
+
+  test("gives nothing for a value that is not a color", () => {
+    expect(parseColor("var(--navy)")).toBeUndefined();
+    expect(parseColor("none")).toBeUndefined();
+  });
+});
+
+test("splitTop keeps the commas inside functions", () => {
+  expect(splitTop("linear-gradient(90deg, rgb(1, 2, 3), red), url(a.png)")).toEqual(["linear-gradient(90deg, rgb(1, 2, 3), red)", "url(a.png)"]);
+});
+
+describe("gradientOf", () => {
+  const stops = (css: string) => gradientOf(css, 200, 100)!.gradientStops;
+
+  test("runs left to right at 90deg and top to bottom by default", () => {
+    const matrix = (css: string) => gradientOf(css, 200, 100)!.gradientTransform.flat();
+    matrix("linear-gradient(90deg, rgb(255, 0, 0), rgb(0, 0, 255))").forEach((v, i) => expect(v).toBeCloseTo([1, 0, 0, 0, 1, 0][i]));
+    matrix("linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255))").forEach((v, i) => expect(v).toBeCloseTo([0, 1, 0, -1, 0, 1][i]));
+  });
+
+  test("a direction keyword is the same as its angle", () => {
+    const css = (direction: string) => gradientOf(`linear-gradient(${direction}, rgb(255, 0, 0), rgb(0, 0, 255))`, 200, 100)!.gradientTransform;
+    expect(css("to right")).toEqual(css("90deg"));
+  });
+
+  test("spreads stops that have no position evenly between the ones that do", () => {
+    expect(stops("linear-gradient(rgb(255, 0, 0), rgb(0, 255, 0), rgb(0, 0, 255))").map((s) => s.position)).toEqual([0, 0.5, 1]);
+    expect(stops("linear-gradient(rgb(255, 0, 0) 20%, rgb(0, 255, 0), rgb(0, 0, 255) 60%)").map((s) => s.position)).toEqual([0.2, 0.4, 0.6]);
+  });
+
+  test("a clear stop fades out its neighbor's hue instead of passing through black", () => {
+    const [solid, clear] = stops("linear-gradient(rgb(255, 0, 0), transparent)");
+    expect(solid.color).toEqual({ r: 1, g: 0, b: 0, a: 1 });
+    expect(clear.color).toEqual({ r: 1, g: 0, b: 0, a: 0 });
+  });
+
+  test("gives nothing for a layer that is not a linear gradient", () => {
+    expect(gradientOf("radial-gradient(red, blue)", 200, 100)).toBeUndefined();
+    expect(gradientOf('url("a.png")', 200, 100)).toBeUndefined();
+  });
+});
+
+describe("shadowOf", () => {
+  test("reads a single outer shadow", () => {
+    expect(shadowOf("rgba(0, 0, 0, 0.1) 0px 4px 12px 0px")).toEqual({ color: { r: 0, g: 0, b: 0, a: 0.1 }, y: 4, radius: 12 });
+  });
+
+  test("gives nothing for the shadows Figma's effect style cannot hold", () => {
+    expect(shadowOf("none")).toBeUndefined();
+    expect(shadowOf("rgba(0, 0, 0, 0.1) 0px 1px 2px 0px, rgba(0, 0, 0, 0.2) 0px 4px 8px 0px")).toBeUndefined();
+    expect(shadowOf("rgba(0, 0, 0, 0.1) 0px 1px 2px 0px inset")).toBeUndefined();
+  });
+});

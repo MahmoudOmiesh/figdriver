@@ -1,16 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { isAbsolute, layoutOf, normalize, paintOrder, type Parent } from "../src/layout";
-import type { Box, El, FrameEl, Pseudo, Style } from "../src/snapshot";
-
-const STYLE: Style = {
-  display: "block", position: "static", zIndex: "auto", flexDirection: "row", flexWrap: "nowrap", justify: "normal", align: "normal", alignSelf: "auto", flexGrow: "0",
-  gap: [0, 0], pad: [0, 0, 0, 0], margin: [0, 0, 0, 0], maxWidth: "none", gridCols: "none", gridRows: "none", textAlign: "start",
-  bg: "rgba(0, 0, 0, 0)", bgImage: "none", bgSize: "auto", bgPos: "0% 0%", radius: [0, 0, 0, 0], border: [0, 0, 0, 0],
-  borderColor: "rgba(0, 0, 0, 0)", borderStyle: "none", shadow: "none", opacity: 1, overflow: "visible", transform: "none", backdrop: "none", objectFit: "fill",
-};
-
-const frame = (tag: string, box: Box, style: Partial<Style> = {}, children: El[] = [], pseudos: Pseudo[] = []): FrameEl =>
-  ({ kind: "frame", tag, cls: [], box, style: { ...STYLE, ...style }, children, pseudos, bgImages: [] });
+import type { Box, El, FrameEl, Pseudo } from "../src/snapshot";
+import { frame, STYLE } from "./fixture";
 
 /** Text whose lines are 20px tall: a 20px box is one line, a taller one wraps. */
 const text = (box: Box): El => ({

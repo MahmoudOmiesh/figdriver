@@ -1,0 +1,79 @@
+import { describe, expect, test } from "bun:test";
+import { lint } from "../cli/lint";
+import { outline } from "../cli/outline";
+import { nameOf, textName } from "../src/naming";
+import { block, icon, page, words } from "./fixture";
+
+describe("outline", () => {
+  const card = (title: string) => block("article.card", [words("h3.card__title", title), icon("M5 12h14")]);
+
+  test("prints tags with their classes, nested by depth, with each icon's path", () => {
+    const text = outline(page(block("main.grid", [card("One")])));
+    expect(text).toContain("main.grid  100×100\n  article.card  100×100\n    h3.card__title  100×24  \"One\"  16px/400\n    svg.icon  24×24  icon=\"M5 12h14\"");
+  });
+
+  test("collapses siblings that differ only in their text", () => {
+    const text = outline(page(block("main", [card("One"), card("Two"), card("Three")])));
+    expect(text).toContain("× 2 more like it");
+    expect(text).not.toContain("Two");
+  });
+
+  test("keeps siblings that differ in class apart, since those are the variants", () => {
+    const text = outline(page(block("main", [block("a.button"), block("a.button.button--ghost")])));
+    expect(text).toContain("a.button.button--ghost");
+    expect(text).not.toContain("more like it");
+  });
+
+  test("stops at the depth asked for and says how much it left out", () => {
+    const text = outline(page(block("main", [card("One")])), 1);
+    expect(text).toContain("… 2 more inside");
+    expect(text).not.toContain("card__title");
+  });
+
+  test("lists the page's tokens", () => {
+    expect(outline(page(block("main"), { primary: "#ff0000" }))).toContain("tokens (1)\n  --primary: #ff0000");
+  });
+});
+
+describe("lint", () => {
+  const tokens = { primary: "#ff0000" };
+
+  test("says nothing about a page the importer can carry over whole", () => {
+    expect(lint(page(block("main", [block("div.card", [], { shadow: "rgba(0, 0, 0, 0.1) 0px 4px 12px 0px", margin: [8, 0, 8, 0] })]), tokens))).toEqual([]);
+  });
+
+  test("names the elements with a negative margin", () => {
+    const [warning] = lint(page(block("main", [block("div.hero__art", [], { margin: [-180, 0, 0, 0] })]), tokens));
+    expect(warning).toContain("Negative margin");
+    expect(warning).toContain("div.hero__art");
+  });
+
+  test("names the elements whose shadow will be dropped", () => {
+    const [warning] = lint(page(block("main", [block("div.card", [], { shadow: "rgba(0, 0, 0, 0.1) 0px 1px 2px 0px, rgba(0, 0, 0, 0.2) 0px 4px 8px 0px" })]), tokens));
+    expect(warning).toContain("Shadow");
+    expect(warning).toContain("div.card");
+  });
+
+  test("warns when the page declares no tokens", () => {
+    expect(lint(page(block("main")))).toHaveLength(1);
+  });
+});
+
+describe("layer names", () => {
+  test("come from the BEM element, then the block, then the tag's role", () => {
+    expect(nameOf(block("div.card__media-frame.card__media-frame--wide"))).toBe("Media Frame");
+    expect(nameOf(block("div.button--ghost.button"))).toBe("Button");
+    expect(nameOf(block("nav"))).toBe("Navigation");
+    expect(nameOf(block("div"))).toBe("Frame");
+  });
+
+  test("a text layer in a component is named by its role, so its property reads well", () => {
+    expect(textName(words("span.button__label", "Sign in"), undefined, true)).toBe("Label");
+    expect(textName(words("h2", "Set up your brand"), undefined, true)).toBe("Heading");
+  });
+
+  test("a short text elsewhere names itself, and a long one falls back to its role", () => {
+    expect(textName(words("p", "Sign in"), undefined, false)).toBe("Sign in");
+    expect(textName(words("p", "A sentence that runs well past the thirty-two characters a layer name shows"), undefined, false)).toBe("Paragraph");
+  });
+});

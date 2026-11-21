@@ -93,7 +93,7 @@ export function foundationsOf(spec: ImportSpec, root: El, font: string, styleOf:
     }
     if (el.kind === "svg" && !icons.has(iconKey(el))) {
       const key = iconKey(el);
-      const base = Object.entries(spec.icons ?? {}).find(([fragment]) => key.includes(fragment))?.[1] ?? titleCase(context.split("__").pop() ?? "Icon");
+      const base = Object.entries(spec.icons ?? {}).find(([fragment]) => key.includes(fragment))?.[1] ?? (titleCase(context.split("__").pop()!) || "Icon");
       let name = base;
       for (let i = 2; iconNames.has(name); i++) name = `${base} ${i}`;
       iconNames.add(name);

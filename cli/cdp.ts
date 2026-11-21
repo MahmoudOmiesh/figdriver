@@ -1,0 +1,134 @@
+// The debugging browser: launching it, finding its tabs, and evaluating code in them over the Chrome DevTools Protocol.
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+
+/** A failure the user can act on. Printed as one message, without a stack. */
+export class Problem extends Error {}
+
+const PORT = process.env.CDP_PORT ?? "9333";
+const BASE = `http://localhost:${PORT}`;
+/** Holds the Figma login, apart from the user's everyday browser profile. */
+const PROFILE = `${homedir()}/.cache/design-to-figma-profile`;
+const BROWSERS = [
+  "helium-browser", "chromium", "chromium-browser", "google-chrome-stable", "google-chrome", "brave-browser", "microsoft-edge",
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium",
+];
+const FIGMA_FILE = /figma\.com\/(design|file|board|slides|make)\//;
+
+export type Target = { id: string; type: string; title: string; url: string; webSocketDebuggerUrl: string };
+export type Session = Awaited<ReturnType<typeof connect>>;
+
+export async function running() {
+  try {
+    await fetch(`${BASE}/json/version`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function launch(url: string) {
+  const browser = process.env.D2F_BROWSER ?? BROWSERS.find((b) => (b.startsWith("/") ? existsSync(b) : Bun.which(b)));
+  if (!browser) throw new Problem("No Chromium-based browser found. Set D2F_BROWSER to the path of one.");
+  spawn(browser, [`--user-data-dir=${PROFILE}`, `--remote-debugging-port=${PORT}`, url], { detached: true, stdio: "ignore" }).unref();
+  for (let i = 0; i < 60; i++) {
+    if (await running()) return browser;
+    await Bun.sleep(500);
+  }
+  throw new Problem(`${browser} started, but nothing answers on port ${PORT}.`);
+}
+
+export async function targets(): Promise<Target[]> {
+  if (!(await running())) throw new Problem(`No debugging browser on port ${PORT}. Start it with: bun d2f browser`);
+  return (await fetch(`${BASE}/json`)).json() as Promise<Target[]>;
+}
+
+export async function openTab(): Promise<Target> {
+  await targets();
+  return (await fetch(`${BASE}/json/new?about:blank`, { method: "PUT" })).json() as Promise<Target>;
+}
+
+export const closeTab = (t: Target) => fetch(`${BASE}/json/close/${t.id}`);
+
+/** The open Figma file. With several open, D2F_FILE picks one by a part of its URL, so a run never lands in the wrong file. */
+export async function figmaTarget() {
+  const files = (await targets()).filter((t) => t.type === "page" && FIGMA_FILE.test(t.url));
+  const wanted = process.env.D2F_FILE;
+  const matches = wanted ? files.filter((t) => t.url.includes(wanted)) : files;
+  if (matches.length === 1) return matches[0];
+  if (!matches.length) {
+    throw new Problem(wanted ? `No open Figma file has "${wanted}" in its URL.` : "No Figma file is open in the debugging browser. Open the file to work on there.");
+  }
+  throw new Problem(`Several Figma files are open. Pick one with D2F_FILE=<part of its URL>:\n${matches.map((t) => `  ${t.title}\n    ${t.url}`).join("\n")}`);
+}
+
+type Evaluated = { result: { value?: unknown; objectId?: string }; exceptionDetails?: { exception?: { description?: string }; text: string } };
+
+export async function connect(t: Target) {
+  const ws = new WebSocket(t.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.addEventListener("open", resolve, { once: true });
+    ws.addEventListener("error", () => reject(new Problem(`Could not attach to the tab at ${t.url}`)), { once: true });
+  });
+  let seq = 0;
+  const pending = new Map<number, (msg: { result?: unknown; error?: { message: string } }) => void>();
+  ws.addEventListener("message", (e) => {
+    const msg = JSON.parse(String(e.data));
+    pending.get(msg.id)?.(msg);
+  });
+
+  function send<T>(method: string, params: object = {}, seconds = 30): Promise<T> {
+    const id = ++seq;
+    ws.send(JSON.stringify({ id, method, params }));
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Problem(`The tab did not answer ${method} within ${seconds}s. A tab in the background is throttled: keep the browser window visible and rerun.`));
+      }, seconds * 1000);
+      pending.set(id, (m) => {
+        clearTimeout(timer);
+        pending.delete(id);
+        if (m.error) reject(new Error(m.error.message));
+        else resolve(m.result as T);
+      });
+    });
+  }
+
+  const thrown = (r: Evaluated) => r.exceptionDetails && new Problem(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+
+  /**
+   * Evaluates code in the tab, awaits its result, and returns it as JSON data. Symbols, such as figma.mixed, come back as "MIXED",
+   * since CDP cannot return them by value.
+   */
+  async function evaluate(expression: string, seconds = 120): Promise<unknown> {
+    const r = await send<Evaluated>("Runtime.evaluate", { expression, awaitPromise: true, userGesture: true }, seconds);
+    const error = thrown(r);
+    if (error) throw error;
+    if (!r.result.objectId) return r.result.value;
+    const json = await send<Evaluated>("Runtime.callFunctionOn", {
+      objectId: r.result.objectId, returnByValue: true,
+      functionDeclaration: `function () { "use strict"; return JSON.stringify(this, (key, value) => (typeof value === "symbol" ? "MIXED" : value)); }`,
+    }, seconds);
+    const failed = thrown(json);
+    if (failed) throw failed;
+    return typeof json.result.value === "string" ? JSON.parse(json.result.value) : undefined;
+  }
+
+  return { target: t, send, evaluate, front: () => send("Page.bringToFront"), close: () => ws.close() };
+}
+
+/** Attaches to the open Figma file, in front, once its plugin API is up. */
+export async function figma() {
+  const session = await connect(await figmaTarget());
+  await session.front();
+  for (let i = 0; i < 40; i++) {
+    if ((await session.evaluate("typeof figma")) === "object") return session;
+    await Bun.sleep(500);
+  }
+  session.close();
+  throw new Problem(
+    "The Figma tab has no plugin API: `figma` is undefined. Either the file is still loading, or this account can only view it. " +
+    "Building needs edit access. `bun d2f shot out/tab.png` shows what the tab looks like.",
+  );
+}

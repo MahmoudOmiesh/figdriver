@@ -1,0 +1,106 @@
+import { describe, expect, test } from "bun:test";
+import { colorTokens, fontStyle, foundationsOf } from "../src/foundations";
+import type { El } from "../src/snapshot";
+import type { ImportSpec } from "../src/spec";
+import { block, icon, page, words } from "./fixture";
+
+const derive = (root: El, spec: Partial<ImportSpec> = {}, tokens: Record<string, string> = {}) =>
+  foundationsOf({ name: "Test", snapshot: page(root, tokens), images: {}, sections: [], components: [], ...spec }, root, "Inter", fontStyle);
+
+describe("colorTokens", () => {
+  const { colors, colorAliases, tokenFor } = colorTokens({
+    navy: "#0b1b2b", foreground: "var(--navy)", background: "#ffffff", "primary-foreground": "#ffffff", border: "#e2e6ea", input: "#e2e6ea", veil: "rgba(0, 0, 0, 0.4)",
+  });
+
+  test("a token declared as var() aliases its target, which moves under palette/", () => {
+    expect(colors["palette/navy"]).toBe("#0b1b2b");
+    expect(colors.foreground).toBe("#0b1b2b");
+    expect(colorAliases).toEqual({ foreground: "palette/navy" });
+    expect(colors).not.toHaveProperty("navy");
+  });
+
+  test("a translucent token gets no variable", () => {
+    expect(colors).not.toHaveProperty("veil");
+  });
+
+  test("tokens that share a color are told apart by where the paint goes", () => {
+    expect(tokenFor("#ffffff", "text")).toBe("primary-foreground");
+    expect(tokenFor("#ffffff", "fill")).toBe("background");
+    expect(tokenFor("#e2e6ea", "stroke")).toBe("border");
+    expect(tokenFor("#e2e6ea", "fill")).toBe("input");
+  });
+
+  test("a semantic alias wins over the palette entry it points at", () => {
+    expect(tokenFor("#0b1b2b", "text")).toBe("foreground");
+  });
+
+  test("a color no token names has no token", () => {
+    expect(tokenFor("#123456")).toBeUndefined();
+  });
+});
+
+describe("text styles", () => {
+  test("are named by role, size and weight, one per distinct type setting", () => {
+    const root = block("main", [
+      words("h1", "Title", { size: 32, lineHeight: 40, weight: 700 }),
+      words("p", "One"),
+      words("p", "Two, in another color", { color: "rgb(255, 0, 0)" }),
+    ]);
+    expect(Object.keys(derive(root).theme.textStyles)).toEqual(["Heading/32 Bold", "Body/16 Regular"]);
+  });
+
+  test("take the role most of their runs play", () => {
+    const root = block("main", [words("a", "Link"), words("p", "One"), words("p", "Two")]);
+    expect(Object.keys(derive(root).theme.textStyles)).toEqual(["Body/16 Regular"]);
+  });
+
+  test("carry tracking as a percentage of the size, and uppercase as a case", () => {
+    const root = block("main", [words("span", "NEW", { size: 10, letterSpacing: 1, upper: true })]);
+    expect(derive(root).theme.textStyles).toEqual({ "Eyebrow/10 Regular": { size: 10, line: 24, style: "Regular", tracking: 10, case: "UPPER" } });
+  });
+
+  test("two settings that would share a name stay two styles", () => {
+    const root = block("main", [words("p", "Tight", { lineHeight: 20 }), words("p", "Loose", { lineHeight: 28 })]);
+    expect(Object.keys(derive(root).theme.textStyles)).toEqual(["Body/16 Regular", "Body/16 Regular 2"]);
+  });
+});
+
+describe("icons", () => {
+  test("take the name the spec gives a fragment of their markup", () => {
+    const root = block("nav", [icon("M5 12h14"), icon("m9 18 6-6-6-6")]);
+    expect(Object.keys(derive(root, { icons: { "M5 12h14": "Arrow Right" } }).theme.icons)).toContain("Arrow Right");
+  });
+
+  test("are otherwise named after the element that holds them", () => {
+    const root = block("div.card", [block("span.card__badge", [icon("M1 1h2")])]);
+    expect(Object.keys(derive(root).theme.icons)).toEqual(["Badge"]);
+  });
+
+  test("one drawing at two sizes or colors is one icon", () => {
+    const root = block("nav", [icon("M5 12h14", "rgb(0, 0, 0)", 24), icon("M5 12h14", "rgb(255, 0, 0)", 16)]);
+    expect(Object.keys(derive(root).theme.icons)).toHaveLength(1);
+  });
+
+  test("two drawings in one place get distinct names", () => {
+    const root = block("nav.toolbar", [icon("M5 12h14"), icon("M1 1h2")]);
+    expect(Object.keys(derive(root).theme.icons)).toEqual(["Toolbar", "Toolbar 2"]);
+  });
+
+  test("with no class above them they are still named", () => {
+    expect(Object.keys(derive(block("nav", [icon("M5 12h14")])).theme.icons)).toEqual(["Icon"]);
+  });
+
+  test("default to the token most of them are drawn in", () => {
+    const root = block("nav", [icon("M5 12h14", "rgb(11, 27, 43)"), icon("M1 1h2", "rgb(11, 27, 43)"), icon("M2 2h2", "rgb(255, 255, 255)")]);
+    expect(derive(root, {}, { foreground: "#0b1b2b", "primary-foreground": "#ffffff" }).theme.iconColor).toBe("foreground");
+  });
+});
+
+test("shadows become elevations numbered from the tightest blur, colored by token when one matches", () => {
+  const soft = "rgba(0, 0, 0, 0.1) 0px 8px 24px 0px", tight = "rgba(11, 27, 43, 0.2) 0px 1px 2px 0px";
+  const root = block("main", [block("div.a", [], { shadow: soft }), block("div.b", [], { shadow: tight }), block("div.c", [], { shadow: soft })]);
+  const { elevations } = derive(root, {}, { foreground: "#0b1b2b" }).theme;
+  expect(elevations[tight]).toEqual({ name: "Elevation/1", color: "foreground", alpha: 0.2, y: 1, radius: 2 });
+  expect(elevations[soft]).toMatchObject({ name: "Elevation/2", color: { r: 0, g: 0, b: 0 }, alpha: 0.1 });
+  expect(Object.keys(elevations)).toHaveLength(2);
+});

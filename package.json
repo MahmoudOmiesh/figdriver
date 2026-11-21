@@ -3,20 +3,16 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "assets": "bun scripts/assets.ts",
-    "typecheck": "bun scripts/assets.ts && tsc --noEmit",
-    "build": "bun scripts/build.ts",
-    "figma:run": "bun scripts/cdp.ts run",
-    "figma:capture": "bun scripts/cdp.ts capture",
-    "figma:parity": "bun scripts/parity.ts",
-    "figma:audit": "bun scripts/cdp.ts eval scripts/audit.js",
-    "figma:audit-import": "bun scripts/cdp.ts eval scripts/audit-import.js",
-    "figma:snapshot": "mkdir -p out && bun scripts/cdp.ts eval scripts/snapshot.js > out/snapshot.json && echo out/snapshot.json",
-    "figma:export": "mkdir -p out && bun scripts/cdp.ts export out"
+    "d2f": "bun cli/main.ts",
+    "typecheck": "bun cli/main.ts build && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.page.json && tsc --noEmit -p tsconfig.cli.json",
+    "check": "bun run typecheck && bun test"
   },
   "devDependencies": {
     "@figma/plugin-typings": "^1.142.0",
     "@types/bun": "^1.4.5",
     "typescript": "^7.0.2"
+  },
+  "bin": {
+    "d2f": "cli/main.ts"
   }
 }
