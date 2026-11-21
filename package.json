@@ -2,6 +2,13 @@
   "name": "design-to-figma",
   "version": "0.1.0",
   "description": "Rebuild a web page in Figma as a design system, driven by a coding agent through the Plugin API.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MahmoudOmiesh/design-to-figma.git"
+  },
+  "homepage": "https://github.com/MahmoudOmiesh/design-to-figma#readme",
+  "bugs": "https://github.com/MahmoudOmiesh/design-to-figma/issues",
   "keywords": ["figma", "figma-plugin", "design-system", "html-to-figma", "coding-agent", "cli"],
   "type": "module",
   "bin": {
@@ -14,7 +21,7 @@
     }
   },
   "types": "./src/import.ts",
-  "files": ["cli/main.ts", "cli/cdp.ts", "cli/lint.ts", "cli/outline.ts", "src", "docs/figma-api.md"],
+  "files": ["cli/main.ts", "cli/cdp.ts", "cli/lint.ts", "cli/outline.ts", "src", "docs/figma-api.md", "LICENSE"],
   "engines": {
     "bun": ">=1.3"
   },

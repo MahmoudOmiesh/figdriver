@@ -116,3 +116,9 @@ When you write the source page yourself, these choices decide the quality of the
 - Only PNG and JPEG images import.
 - Translucent token colors stay raw paints: Figma draws a variable-bound paint at full opacity inside instances.
 - A text field's value or placeholder is captured as text.
+
+## Contributing
+
+Report bugs and propose changes through [GitHub issues](https://github.com/MahmoudOmiesh/design-to-figma/issues) and pull requests. A pull request must pass `bun run check`. Report security problems as [SECURITY.md](SECURITY.md) describes.
+
+Released under the [MIT license](LICENSE).

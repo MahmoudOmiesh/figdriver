@@ -100,7 +100,7 @@ describe("the published package", () => {
       await Bun.$`node_modules/.bin/d2f build ./lumen`.cwd(user).quiet();
       for (const file of ["lumen.js", "plugin/code.js", "plugin/manifest.json"]) expect(existsSync(`${user}/lumen/out/${file}`)).toBe(true);
       expect(await Bun.file(`${user}/lumen/out/lumen.js`).text()).toContain("designToFigma");
-      expect(readdirSync(`${user}/node_modules/design-to-figma`).sort()).toEqual(["README.md", "cli", "docs", "package.json", "src"]);
+      expect(readdirSync(`${user}/node_modules/design-to-figma`).sort()).toEqual(["LICENSE", "README.md", "cli", "docs", "package.json", "src"]);
     } finally {
       rmSync(user, { recursive: true, force: true });
     }
