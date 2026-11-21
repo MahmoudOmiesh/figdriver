@@ -2,7 +2,7 @@
 
 Rebuild a web page in Figma the way a designer would hand it over: components with variants and properties, color and spacing variables, text and effect styles, auto layout on every frame. A coding agent drives it from the command line.
 
-It runs Figma's Plugin API inside a logged-in browser tab, so it needs no Figma MCP server, no API token, and no paid plan.
+It runs Figma's Plugin API inside a logged-in browser tab, so it needs no Figma MCP server, no API token, and no paid plan. The same connection reads any Figma file as JSON, exports its variables as CSS, and edits it: see [Other jobs](#other-jobs).
 
 ![A source page, its rebuild in Figma, and the pixel diff between them](https://github.com/MahmoudOmiesh/design-to-figma/blob/main/docs/parity.png?raw=true)
 
@@ -33,7 +33,7 @@ npx d2f doctor     # done when it prints three ✓ lines
 
 For a first build, `npx d2f example ./lumen` copies a captured landing page and its spec into `./lumen`, and `npx d2f run ./lumen` builds it in the open file and exports its screens to `./lumen/out/screens/`.
 
-`doctor`, `capture`, `run`, `audit`, `export`, `parity`, `shot`, `eval`, `build`, and `example` take `--json`: they then print one JSON object on stdout (the types are in [cli/result.ts](https://github.com/MahmoudOmiesh/design-to-figma/blob/main/cli/result.ts)), send the lines meant for people to stderr, and exit 0 only when the object says `"ok": true`.
+`doctor`, `capture`, `run`, `audit`, `export`, `parity`, `shot`, `eval`, `inspect`, `build`, and `example` take `--json`: they then print one JSON object on stdout (the types are in [cli/result.ts](https://github.com/MahmoudOmiesh/design-to-figma/blob/main/cli/result.ts)), send the lines meant for people to stderr, and exit 0 only when the object says `"ok": true`.
 
 Without an install, `npx design-to-figma <command>` (or `pnpm dlx`, `yarn dlx`, `bunx`) runs the same commands. `npx d2f` with no arguments lists every command. Keep the browser window visible while commands run: a background tab is throttled, and commands time out.
 
@@ -102,10 +102,13 @@ When you write the source page yourself, these choices decide the quality of the
 - Three sections on the current page: the rebuilt page or screens, a **Sections** section with one component per page section, and a **Components** section with the icons and components.
 - The output lands to the right of everything already on the page. A rebuild of a Figma Make embed instead takes the embed's place and hides it, so the embed can be compared or deleted later.
 
-## Other uses
+## Other jobs
 
+- **Read a file and extract its design system.** `npx d2f inspect` prints any Figma file as JSON: its pages, variables with each mode's value, styles, and components with their property keys and ids. `--node <id>` or `--selection` prints layers as a tree. `--css tokens.css` writes the color and number variables as CSS custom properties.
+- **Edit a file.** [docs/recipes.md](docs/recipes.md) holds tested `npx d2f eval` scripts that change a text, swap a variant, bind a fill to a variable, place an instance, and build a new screen from the file's own components and variables. Read [docs/figma-api.md](docs/figma-api.md) before you write your own.
+- **Design something new.** Write the design as an HTML page that follows [Prepare the page](#prepare-the-page). Then capture it, write the spec, and run it as in [Rebuild a page](#rebuild-a-page). `npx d2f example <dir>` copies a complete design to start from.
 - **Figma Make embeds.** `npx d2f capture <dir>` with no source captures the Make preview running in the open file, which has no layers of its own.
-- **Scripting any Figma or FigJam file.** `npx d2f eval -e '<code>' [--page <name>]` runs Plugin API code and prints its result. Read [docs/figma-api.md](docs/figma-api.md) first.
+- **Scripting any Figma or FigJam file.** `npx d2f eval <file.js> | -e '<code>' [--page <name>]` runs Plugin API code and prints its result.
 - **Without the debugging browser.** `npx d2f build <dir>` writes `<dir>/out/<name>.js`, which you can paste into the browser console of a Figma file, and `<dir>/out/plugin/`, which loads as a development plugin through its `manifest.json`.
 
 ## Trust and safety

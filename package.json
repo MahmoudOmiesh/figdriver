@@ -21,7 +21,7 @@
     }
   },
   "types": "./index.d.ts",
-  "files": ["dist/cli.js", "index.js", "index.d.ts", "src", "examples/lumen", "!examples/lumen/out", "!examples/lumen/assets.gen.ts", "docs/figma-api.md", "LICENSE"],
+  "files": ["dist/cli.js", "index.js", "index.d.ts", "src", "examples/lumen", "!examples/lumen/out", "!examples/lumen/assets.gen.ts", "docs/figma-api.md", "docs/recipes.md", "LICENSE"],
   "engines": {
     "node": ">=22.1"
   },

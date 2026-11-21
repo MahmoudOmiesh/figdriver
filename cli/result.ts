@@ -50,11 +50,13 @@ export type ExportResult = Common & { command: "export"; file: FileRef; screens:
 export type ParityResult = Common & { command: "parity"; design: string; file: FileRef; sections: ParitySection[] };
 export type ShotResult = Common & { command: "shot"; file: FileRef; node: string | null };
 export type EvalResult = Common & { command: "eval"; file: FileRef; page: PageRef; result: unknown };
+/** `result` is what `d2f inspect` prints without --json: the file's inventory, or the layers named with --node or --selection. */
+export type InspectResult = Common & { command: "inspect"; file: FileRef; result: Awaited<ReturnType<Api["inventory"]>> | Awaited<ReturnType<Api["layers"]>> };
 export type BuildResult = Common & { command: "build"; design: string };
 export type ExampleResult = Common & { command: "example"; dir: string };
 export type ErrorResult = { command: string; ok: false; error: string };
 
-export type Result = DoctorResult | CaptureResult | RunResult | AuditResult | ExportResult | ParityResult | ShotResult | EvalResult | BuildResult | ExampleResult;
+export type Result = DoctorResult | CaptureResult | RunResult | AuditResult | ExportResult | ParityResult | ShotResult | EvalResult | InspectResult | BuildResult | ExampleResult;
 
 /** A design named but absent from the file is an error, so an empty audit never reads as a clean one. */
 export function auditReport(audit: Audit, design: string | null): AuditReport {

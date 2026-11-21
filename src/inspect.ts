@@ -1,5 +1,6 @@
-// Read-only reports on the open file. `bun d2f` bundles this file into the Figma tab and calls `d2f.<name>()`.
+// Read-only reports on the open file: what d2f built, and through ./read any file. `bun d2f` bundles this file into the Figma tab and calls `d2f.<name>()`.
 import { designOf, ownerOf, read } from "./owned";
+import { inventory, layers } from "./read";
 import { auditOf, treeOf } from "./review";
 
 /** The top-level nodes runs have built, on every page. `design` narrows them to what one folder under designs/ built. */
@@ -79,6 +80,6 @@ async function sections(design: string) {
 /** Everything runs have built. Compare a tree taken before an engine change with one taken after. */
 const tree = async () => treeOf(await ownedRoots(null));
 
-const api = { status, audit, screens, node, sections, tree };
+const api = { status, audit, screens, node, sections, tree, inventory, layers };
 export type Api = typeof api;
 Object.assign(globalThis, { d2f: api });

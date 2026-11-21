@@ -16,15 +16,19 @@ import { outline } from "./outline";
 import { compareSection } from "./parity";
 import {
   auditReport, screenFiles, slug, type AuditReport, type AuditResult, type BuildResult, type CaptureResult, type DoctorResult, type ErrorResult,
-  type EvalResult, type ExampleResult, type ExportResult, type FileRef, type Imported, type ParityResult, type ParitySection, type Result, type RunResult, type Screen,
+  type EvalResult, type ExampleResult, type ExportResult, type FileRef, type Imported, type InspectResult, type ParityResult, type ParitySection, type Result, type RunResult, type Screen,
   type ShotResult,
 } from "./result";
 import { starter } from "./starter";
+import { cssOf } from "./tokens";
 
 /** The engine's own files. Every path the user types is relative to where they stand. */
 const SRC = resolve(import.meta.dirname, "../src");
 
-type Flags = { viewport: string; scale: string; depth?: string; expression?: string; page?: string; json?: boolean; force?: boolean };
+type Flags = {
+  viewport: string; scale: string; depth?: string; expression?: string; page?: string; json?: boolean; force?: boolean; node?: string[]; selection?: boolean;
+  css?: string;
+};
 type Command = { args: string; about: string; run(args: string[], flags: Flags): Promise<Result | void> };
 
 const SERVE_PORT = 4873;
@@ -490,6 +494,27 @@ const COMMANDS: Record<string, Command> = {
       }
     },
   },
+  inspect: {
+    args: "[--node id]... [--selection] [--depth 3] [--css file]",
+    about:
+      "Read any Figma file as JSON: its pages, variables with each mode's value, text, paint and effect styles, and components with their properties and ids. " +
+      "--node (repeatable) or --selection prints those layers as a tree instead, --depth levels deep. --css writes the color and number variables to a file as CSS custom properties.",
+    async run(_, flags): Promise<InspectResult | void> {
+      if (flags.css) {
+        if (flags.node || flags.selection) throw new Problem("--css reads the whole file. Leave out --node and --selection.");
+        const [file, result] = await withFigma(async (s, file) => [file, await inspect(s, "inventory")] as const);
+        const { css, warnings } = cssOf(result.collections);
+        write(flags.css, css);
+        say(`${flags.css}  ${css.split("\n").filter((l) => l.startsWith("  --")).length} custom properties`);
+        for (const warning of warnings) say(`! ${warning}`);
+        return { command: "inspect", ok: true, file, result, warnings, files: [flags.css] };
+      }
+      const [file, result] = await withFigma(async (s, file) =>
+        [file, flags.node || flags.selection ? await inspect(s, "layers", flags.node ?? [], !!flags.selection, Number(flags.depth ?? 3)) : await inspect(s, "inventory")] as const);
+      if (!flags.json) return console.log(JSON.stringify(result, null, 1));
+      return { command: "inspect", ok: true, file, result, warnings: [], files: [] };
+    },
+  },
   tree: {
     args: "",
     about: "Print everything d2f built as stable JSON, to diff the output of two engine versions.",
@@ -549,6 +574,9 @@ function parse() {
         page: { type: "string" },
         json: { type: "boolean" },
         force: { type: "boolean" },
+        node: { type: "string", multiple: true },
+        selection: { type: "boolean" },
+        css: { type: "string" },
         help: { type: "boolean", short: "h" },
       },
     });
