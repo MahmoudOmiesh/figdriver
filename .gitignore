@@ -1,7 +1,6 @@
 node_modules/
 dist/
 out/
-plugin/code.js
-designs/*/assets.gen.ts
-designs/*/assets/raw/
-designs/*/source/shots/
+examples/*/assets.gen.ts
+examples/*/assets/raw/
+examples/*/source/shots/

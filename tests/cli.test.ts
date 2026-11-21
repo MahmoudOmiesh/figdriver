@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { cpSync, existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { lint } from "../cli/lint";
 import { outline } from "../cli/outline";
 import { nameOf, textName } from "../src/naming";
@@ -83,4 +86,23 @@ describe("layer names", () => {
     expect(textName(words("p", "Sign in"), undefined, false)).toBe("Sign in");
     expect(textName(words("p", "A sentence that runs well past the thirty-two characters a layer name shows"), undefined, false)).toBe("Paragraph");
   });
+});
+
+describe("the published package", () => {
+  test("builds a design in the user's own folder and writes only there", async () => {
+    const repo = resolve(import.meta.dir, "..");
+    const user = mkdtempSync(join(tmpdir(), "d2f-"));
+    try {
+      const packed = await Bun.$`bun pm pack --destination ${user} --quiet`.cwd(repo).text();
+      await Bun.$`bun init -y && bun add ${join(user, packed.trim().split("/").pop()!)}`.cwd(user).quiet();
+      cpSync(`${repo}/examples/lumen`, `${user}/lumen`, { recursive: true, filter: (src) => !/[/\\](out|assets\.gen\.ts)$/.test(src) });
+
+      await Bun.$`node_modules/.bin/d2f build ./lumen`.cwd(user).quiet();
+      for (const file of ["lumen.js", "plugin/code.js", "plugin/manifest.json"]) expect(existsSync(`${user}/lumen/out/${file}`)).toBe(true);
+      expect(await Bun.file(`${user}/lumen/out/lumen.js`).text()).toContain("designToFigma");
+      expect(readdirSync(`${user}/node_modules/design-to-figma`).sort()).toEqual(["README.md", "cli", "docs", "package.json", "src"]);
+    } finally {
+      rmSync(user, { recursive: true, force: true });
+    }
+  }, 60_000);
 });

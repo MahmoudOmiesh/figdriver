@@ -8,6 +8,7 @@ import { textOf, walk, type El, type FrameEl, type ImageEl, type Run, type SvgEl
 import type { ComponentRule, ImportSpec } from "./spec";
 
 export type { ComponentRule, ImportSpec, Match } from "./spec";
+export type { El } from "./snapshot";
 
 declare const IS_PLUGIN: boolean | undefined;
 

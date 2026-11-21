@@ -59,7 +59,7 @@ Read this before writing a `bun d2f eval` script or changing the code that build
 
   ```bash
   bun d2f eval -e 'figma.currentPage.findOne((n) => n.type === "CODE_INSTANCE").id'
-  bun d2f shot designs/<design>/ref/page.png <id>
+  bun d2f shot <dir>/ref/page.png <id>
   ```
 
 ## Checking a change

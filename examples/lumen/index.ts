@@ -1,5 +1,4 @@
-import { importDesign, type Match } from "../../src/import";
-import type { El } from "../../src/snapshot";
+import { importDesign, type El, type Match } from "design-to-figma";
 import { images } from "./assets.gen";
 import snapshot from "./snapshot.json";
 

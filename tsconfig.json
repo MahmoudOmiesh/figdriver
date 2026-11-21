@@ -10,6 +10,6 @@
     "types": ["@figma/plugin-typings"],
     "resolveJsonModule": false
   },
-  "include": ["src", "designs"],
+  "include": ["src", "examples"],
   "exclude": ["src/capture.ts"]
 }

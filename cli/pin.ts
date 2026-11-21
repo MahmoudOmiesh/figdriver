@@ -16,11 +16,11 @@ const d2f = (...args: string[]) => Bun.$`bun cli/main.ts ${args}`.quiet();
 const wipe = await Bun.build({ entrypoints: ["src/scratch.ts"], format: "iife", target: "browser" });
 await Bun.write("dist/scratch.js", wipe.outputs[0]);
 
-for (const design of readdirSync("designs", { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name)) {
+for (const design of readdirSync("examples", { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name)) {
   await d2f("eval", "dist/scratch.js");
   await d2f("eval", "-e", "d2fWipe");
   // A run that fails its audit still builds, and that output is what gets recorded.
-  const run = await d2f("run", design).nothrow();
+  const run = await d2f("run", `examples/${design}`).nothrow();
   await Bun.write(`${dir}/${design}.json`, (await d2f("tree")).stdout);
-  console.log(`${dir}/${design}.json${run.exitCode ? "  (run exited 1: see `bun d2f run " + design + "`)" : ""}`);
+  console.log(`${dir}/${design}.json${run.exitCode ? "  (run exited 1: see `bun d2f run examples/" + design + "`)" : ""}`);
 }

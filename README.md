@@ -35,14 +35,14 @@ bun d2f doctor     # done when it prints three ✓ lines
 
 ## Rebuild a page
 
-Each design lives in `designs/<design>/`. `designs/lumen` is a complete example: its source page, its spec, and its capture.
+Each design is a folder you name, relative to where you run the command, such as `./landing`. Everything a command writes for a design lands inside its folder. `examples/lumen` is a complete example: its source page, its spec, and its capture.
 
-1. **Capture the page.** `bun d2f capture <design> <url | file.html[#hash]>` renders it at 1440x900 and writes `snapshot.json`, the images, `assets.gen.ts`, and `ref/page.png`. Lines that start with `!` name things the importer cannot carry over. If the page is yours, fix them and capture again.
-2. **Read the page's structure.** `bun d2f outline <design>` prints its tags and classes as a tree, with each icon's path data and the page's color tokens.
-3. **Write the spec**, `designs/<design>/index.ts`. See [Write the spec](#write-the-spec).
-4. **Build it.** `bun d2f run <design>` builds the design in the open Figma file, audits it, and exports every screen to `out/<design>/`. It exits 0 only when there are no fallbacks and the audit is clean. Fix the spec and rerun until it does.
-5. **Compare it with the source.** `bun d2f parity <design>` writes one image per section to `out/parity/`, each showing source, rebuild, and diff side by side. Open every image. Done when the diffs show only the faint outlines of text. Figma draws glyphs slightly wider than Chrome, so 1 to 2% mismatch is the floor on text-heavy sections, and a low number can still hide a block that moved.
-6. **Show the person** the PNGs in `out/<design>/` and the parity images.
+1. **Capture the page.** `bun d2f capture <dir> <url | file.html[#hash]>` renders it at 1440x900 and writes `snapshot.json`, the images, `assets.gen.ts`, `ref/page.png`, and a starter `index.ts` when the folder has none. Lines that start with `!` name things the importer cannot carry over. If the page is yours, fix them and capture again.
+2. **Read the page's structure.** `bun d2f outline <dir>` prints its tags and classes as a tree, with each icon's path data and the page's color tokens.
+3. **Write the spec**, `<dir>/index.ts`. See [Write the spec](#write-the-spec).
+4. **Build it.** `bun d2f run <dir>` builds the design in the open Figma file, audits it, and exports every screen to `<dir>/out/screens/`. It exits 0 only when there are no fallbacks and the audit is clean. Fix the spec and rerun until it does.
+5. **Compare it with the source.** `bun d2f parity <dir>` writes one image per section to `<dir>/out/parity/`, each showing source, rebuild, and diff side by side. Open every image. Done when the diffs show only the faint outlines of text. Figma draws glyphs slightly wider than Chrome, so 1 to 2% mismatch is the floor on text-heavy sections, and a low number can still hide a block that moved.
+6. **Show the person** the PNGs in `<dir>/out/screens/` and the parity images.
 
 A run replaces whatever an earlier run of the same spec `name` built, hand edits included. `bun d2f doctor` lists what the file already holds. Before rerunning over a file a person has worked in, ask them.
 
@@ -51,7 +51,7 @@ A run replaces whatever an earlier run of the same spec `name` built, hand edits
 The importer infers layout, styles, and tokens. The spec holds the calls only a designer can make: which elements are the page's sections, which are components, what their variants are, and what the icons are called.
 
 ```ts
-import { importDesign, type Match } from "../../src/import";
+import { importDesign, type Match } from "design-to-figma";
 import { images } from "./assets.gen";
 import snapshot from "./snapshot.json";
 
@@ -100,9 +100,9 @@ When you write the source page yourself, these choices decide the quality of the
 
 ## Other uses
 
-- **Figma Make embeds.** `bun d2f capture <design>` with no source captures the Make preview running in the open file, which has no layers of its own.
+- **Figma Make embeds.** `bun d2f capture <dir>` with no source captures the Make preview running in the open file, which has no layers of its own.
 - **Scripting any Figma or FigJam file.** `bun d2f eval -e '<code>'` runs Plugin API code and prints its result. Read [docs/figma-api.md](docs/figma-api.md) first.
-- **Without the debugging browser.** `bun d2f build <design>` writes `dist/<design>.js`, which you can paste into the browser console of a Figma file, and `plugin/code.js`, which loads as a development plugin through `plugin/manifest.json`.
+- **Without the debugging browser.** `bun d2f build <dir>` writes `<dir>/out/<name>.js`, which you can paste into the browser console of a Figma file, and `<dir>/out/plugin/`, which loads as a development plugin through its `manifest.json`.
 
 ## Environment
 
