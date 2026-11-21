@@ -53,3 +53,20 @@ export function hash(text: string) {
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
   return (h >>> 0).toString(16);
 }
+
+export type Path = (string | number)[];
+
+/** Every variable alias inside `value`, with the path that leads to it. */
+export function aliasesIn(value: unknown, path: Path = []): { path: Path; id: string }[] {
+  if (!value || typeof value !== "object") return [];
+  if ("type" in value && value.type === "VARIABLE_ALIAS" && "id" in value && typeof value.id === "string") return [{ path, id: value.id }];
+  return Object.entries(value).flatMap(([key, v]) => aliasesIn(v, [...path, Array.isArray(value) ? Number(key) : key]));
+}
+
+const MOVABLE_ALIASES = [/^valuesByMode\/[^/]+$/, /^boundVariables\/\w+$/, /^paints\/\d+\/boundVariables\/color$/, /^(effects|layoutGrids)\/\d+\/boundVariables\/\w+$/];
+
+/**
+ * Whether an alias at `path`, inside a variable's `valuesByMode`, a text style's `boundVariables`, or a paint, effect or grid style's
+ * own list, can be pointed at another variable.
+ */
+export const movableAlias = (path: Path) => MOVABLE_ALIASES.some((r) => r.test(path.join("/")));

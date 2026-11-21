@@ -418,7 +418,7 @@ const COMMANDS: Record<string, Command> = {
     flags: ["file", "page", "force", "json"],
     about:
       "Build the design in the Figma file named with --file (or D2F_FILE), on the page named or with that id (created if missing) or else the file's current page, audit it, and export its screens to <dir>/out/screens/. " +
-      "Replaces the previous output of its spec name only when the build is clean, that output is unedited, and every layer outside it that uses its components, variables or styles can move to the new ones. " +
+      "Replaces the previous output of its spec name only when the build is clean, that output is unedited, and every layer, variable and style outside it that uses its components, variables or styles can move to the new ones. " +
       "Otherwise keeps the build on a draft page, leaves the page as it was, and fails. --force replaces anyway.",
     async run([typed], flags): Promise<RunResult> {
       folderOf(typed);

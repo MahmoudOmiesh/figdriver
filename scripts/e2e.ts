@@ -1,0 +1,279 @@
+// The release check for reruns, in a live Figma file: a rerun replaces clean output, refuses edited output, moves what a person
+// built from it, and leaves a person's work alone. It needs the Figma login of the debugging browser, so it cannot run in CI.
+//   D2F_FILE=<key of an empty scratch file> bun run e2e
+// It empties the file before and after, and refuses a file that holds anything d2f did not build.
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+
+if (!process.env.D2F_FILE) {
+  console.error("Set D2F_FILE to the key in the URL of an empty scratch Figma file. The check empties it.");
+  process.exit(1);
+}
+process.chdir(resolve(import.meta.dir, ".."));
+const HOME = "Page 1";
+const DRAFT = "Lumen (d2f draft)";
+const temp = join(homedir(), ".cache", `d2f-e2e-${process.pid}`);
+
+type Result = { ok: boolean; error?: string; result?: unknown; outcome?: string; draft?: { id: string } | null };
+async function d2f(...args: string[]): Promise<Result> {
+  const out = (await Bun.$`bun cli/main.ts ${args} --json`.quiet().nothrow()).stdout.toString();
+  return JSON.parse(out);
+}
+
+/** Tab code: Lumen's output on the home page, its layers outside instances, and a mark for a person's work that lets the wipe remove it. */
+const PRELUDE = `
+  const ns = "designtofigma";
+  const owner = (n) => n.getSharedPluginData(ns, "import");
+  const roots = () => figma.currentPage.children.filter((n) => n.type !== "INSTANCE" && owner(n) === "Lumen");
+  const free = (n) => { for (let p = n.parent; p; p = p.parent) if (p.type === "INSTANCE") return false; return true; };
+  const layers = () => roots().flatMap((r) => r.findAll(free));
+  const person = (n) => (n.setSharedPluginData(ns, "import", "e2e"), n);
+  const node = (id) => figma.getNodeByIdAsync(id);
+  const lumenVariables = async () => {
+    const mine = new Set((await figma.variables.getLocalVariableCollectionsAsync()).filter((c) => owner(c) === "Lumen").map((c) => c.id));
+    return (await figma.variables.getLocalVariablesAsync()).filter((v) => mine.has(v.variableCollectionId));
+  };
+  const loadFonts = (t) => Promise.all(t.getRangeAllFontNames(0, t.characters.length).map((f) => figma.loadFontAsync(f)));
+`;
+async function tab<T>(body: string): Promise<T> {
+  const r = await d2f("eval", "--page", HOME, "-e", `(async () => { ${PRELUDE} ${body} })()`);
+  if (!r.ok) throw new Error(r.error);
+  return r.result as T;
+}
+
+type State = { roots: string[]; drafts: string[] };
+const state = () =>
+  tab<State>(`return { roots: roots().map((n) => n.id), drafts: figma.root.children.filter((p) => p.name === "${DRAFT}" && owner(p) === "${DRAFT}" && p.children.length).map((p) => p.id) };`);
+const run = (...flags: string[]) => d2f("run", "examples/lumen", "--page", HOME, ...flags);
+
+let failed = 0;
+async function check(name: string, test: () => Promise<string | undefined>) {
+  const problem = await test().catch((e: Error) => `threw: ${e.message}`);
+  console.log(problem ? `✗ ${name}: ${problem}` : `✓ ${name}`);
+  if (problem) failed++;
+}
+/** Whether an edit's check holds. A layer the check reads that no longer exists counts as the edit being gone. */
+const holds = (x: unknown, intact: string) => tab<boolean>(`const x = ${JSON.stringify(x)}; ${intact}`).catch(() => false);
+const same = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+async function wipe() {
+  const bundle = await Bun.build({ entrypoints: ["src/scratch.ts"], format: "iife", target: "browser" });
+  await Bun.write("dist/scratch.js", bundle.outputs[0]);
+  await d2f("eval", "dist/scratch.js");
+  const r = await d2f("eval", "-e", "d2fWipe");
+  if (!r.ok) throw new Error(r.error);
+}
+
+/** Each edit returns what its check needs. The check is true while the edit is in place. */
+const EDITS: { name: string; edit: string; intact: string }[] = [
+  {
+    name: "text",
+    edit: `const t = layers().find((n) => n.type === "TEXT"); await loadFonts(t); t.insertCharacters(t.characters.length, "!"); return t.id;`,
+    intact: `return (await node(x)).characters.endsWith("!");`,
+  },
+  {
+    name: "fill color",
+    edit: `const n = layers().find((n) => n.type === "FRAME" && n.fills !== figma.mixed && n.fills.length); n.fills = [{ type: "SOLID", color: { r: 1, g: 0, b: 0.5 } }]; return n.id;`,
+    intact: `const f = (await node(x)).fills[0]; return f.color.r === 1 && f.color.g === 0 && !f.boundVariables?.color;`,
+  },
+  {
+    name: "corner radius",
+    edit: `const n = layers().find((n) => n.type === "FRAME"); n.topLeftRadius = n.topLeftRadius + 7; return [n.id, n.topLeftRadius];`,
+    intact: `return (await node(x[0])).topLeftRadius === x[1];`,
+  },
+  {
+    name: "reaction destination",
+    edit: `
+      const [from, ...rest] = roots().flatMap((r) => r.children).find((n) => n.type === "FRAME").children; const to = rest[rest.length - 1];
+      await from.setReactionsAsync([{ trigger: { type: "ON_CLICK" }, actions: [{ type: "NODE", destinationId: to.id, navigation: "SCROLL_TO", transition: null }] }]);
+      return [from.id, to.id];`,
+    intact: `return (await node(x[0])).reactions[0]?.actions[0]?.destinationId === x[1];`,
+  },
+  {
+    name: "vector path",
+    edit: `
+      const v = layers().find((n) => n.type === "VECTOR"); const net = v.vectorNetwork;
+      await v.setVectorNetworkAsync({ ...net, vertices: net.vertices.map((p, i) => (i ? p : { ...p, x: p.x + 1 })) });
+      return [v.id, v.vectorNetwork.vertices[0].x];`,
+    intact: `return (await node(x[0])).vectorNetwork.vertices[0].x === x[1];`,
+  },
+  {
+    name: "component property default",
+    edit: `
+      const c = layers().find((n) => (n.type === "COMPONENT_SET" || (n.type === "COMPONENT" && n.parent.type !== "COMPONENT_SET")) && Object.values(n.componentPropertyDefinitions).some((d) => d.type === "TEXT"));
+      const [key] = Object.entries(c.componentPropertyDefinitions).find(([, d]) => d.type === "TEXT");
+      c.editComponentProperty(key, { defaultValue: "Edited" }); return c.id;`,
+    intact: `return Object.values((await node(x)).componentPropertyDefinitions).some((d) => d.defaultValue === "Edited");`,
+  },
+  {
+    name: "variable value",
+    edit: `const v = (await lumenVariables()).find((v) => v.resolvedType === "COLOR"); v.setValueForMode(Object.keys(v.valuesByMode)[0], { r: 0.1, g: 0.2, b: 0.3, a: 1 }); return v.id;`,
+    intact: `const v = (await lumenVariables()).find((v) => v.id === x); return !!v && Math.abs(Object.values(v.valuesByMode)[0].g - 0.2) < 0.01;`,
+  },
+  {
+    name: "text style font size",
+    edit: `const s = (await figma.getLocalTextStylesAsync()).find((s) => owner(s) === "Lumen"); await figma.loadFontAsync(s.fontName); s.fontSize += 3; return [s.id, s.fontSize];`,
+    intact: `return (await figma.getLocalTextStylesAsync()).some((s) => s.id === x[0] && s.fontSize === x[1]);`,
+  },
+  {
+    name: "layer rename",
+    edit: `const n = layers().find((n) => n.type === "FRAME"); n.name += " (renamed)"; return n.id;`,
+    intact: `return (await node(x)).name.endsWith(" (renamed)");`,
+  },
+  {
+    name: "hidden layer",
+    edit: `const n = layers().find((n) => n.type === "TEXT" && n.visible); n.visible = false; return n.id;`,
+    intact: `return (await node(x)).visible === false;`,
+  },
+  {
+    name: "variable collection rename",
+    edit: `const c = (await figma.variables.getLocalVariableCollectionsAsync()).find((c) => owner(c) === "Lumen"); c.name += " (renamed)"; return c.id;`,
+    intact: `return (await figma.variables.getLocalVariableCollectionsAsync()).some((c) => c.id === x && c.name.endsWith(" (renamed)"));`,
+  },
+  {
+    name: "min width",
+    edit: `const n = layers().find((n) => n.type === "FRAME" && n.layoutMode !== "NONE" && n.minWidth === null); n.minWidth = 12; return n.id;`,
+    intact: `return (await node(x)).minWidth === 12;`,
+  },
+  {
+    name: "text hyperlink",
+    edit: `const t = layers().find((n) => n.type === "TEXT"); await loadFonts(t); t.setRangeHyperlink(0, 1, { type: "URL", value: "https://example.com/" }); return t.id;`,
+    intact: `return (await node(x)).getRangeHyperlink(0, 1)?.value === "https://example.com/";`,
+  },
+];
+
+/** A person's work that uses Lumen's parts from outside its output, on its own page and in its own collection and style. */
+const OUTSIDE = `
+  const page = figma.createPage(); page.name = "Elsewhere";
+  const frame = person(figma.createFrame()); frame.name = "Person's work"; page.appendChild(frame);
+  const main = roots().flatMap((r) => r.findAll((n) => n.type === "COMPONENT" && n.parent.type === "COMPONENT_SET"))[0];
+  const instance = main.createInstance(); frame.appendChild(instance);
+  const color = (await lumenVariables()).find((v) => v.resolvedType === "COLOR");
+  const rect = figma.createRectangle(); frame.appendChild(rect);
+  rect.fills = [figma.variables.setBoundVariableForPaint({ type: "SOLID", color: { r: 0, g: 0, b: 0 } }, "color", color)];
+  const style = (await figma.getLocalTextStylesAsync()).find((s) => owner(s) === "Lumen");
+  await figma.loadFontAsync(style.fontName); await figma.loadFontAsync({ family: "Inter", style: "Regular" });
+  const text = figma.createText(); frame.appendChild(text); text.characters = "Mine"; await text.setTextStyleIdAsync(style.id);
+  const brand = person(figma.variables.createVariableCollection("Brand"));
+  const accent = figma.variables.createVariable("accent", brand, "COLOR");
+  accent.setValueForMode(brand.defaultModeId, figma.variables.createVariableAlias(color));
+  const paint = person(figma.createPaintStyle()); paint.name = "Brand fill";
+  paint.paints = [figma.variables.setBoundVariableForPaint({ type: "SOLID", color: { r: 0, g: 0, b: 0 } }, "color", color)];
+  return { instance: instance.id, rect: rect.id, text: text.id, accent: accent.id, paint: paint.id, old: [main.id, color.id, style.id] };
+`;
+type Outside = { instance: string; rect: string; text: string; accent: string; paint: string; old: string[] };
+
+/** For each of a person's layers, variables and styles, the Lumen part it now uses, or why it uses none. */
+const pointsAt = (o: Outside) =>
+  tab<Record<string, string>>(`
+    const o = ${JSON.stringify(o)};
+    const variables = new Set((await lumenVariables()).map((v) => v.id));
+    const current = (id, ok) => (!id ? "nothing" : o.old.includes(id) ? "the removed part" : ok ? "ok" : "a part Lumen no longer has");
+    const instance = await node(o.instance), rect = await node(o.rect), text = await node(o.text);
+    const main = instance && (await instance.getMainComponentAsync());
+    const style = text && (await figma.getStyleByIdAsync(text.textStyleId));
+    const accent = await figma.variables.getVariableByIdAsync(o.accent);
+    const paint = await figma.getStyleByIdAsync(o.paint);
+    return {
+      "instance on another page": instance ? current(main?.id, main && !main.removed && owner(main) === "Lumen") : "deleted",
+      "bound rectangle": rect ? current(rect.fills[0]?.boundVariables?.color?.id, variables.has(rect.fills[0]?.boundVariables?.color?.id)) : "deleted",
+      "styled text": text ? current(text.textStyleId, style && owner(style) === "Lumen") : "deleted",
+      "aliasing variable in another collection": accent ? current(Object.values(accent.valuesByMode)[0]?.id, variables.has(Object.values(accent.valuesByMode)[0]?.id)) : "deleted",
+      "paint style bound to a variable": paint ? current(paint.paints[0]?.boundVariables?.color?.id, variables.has(paint.paints[0]?.boundVariables?.color?.id)) : "deleted",
+    };`);
+
+try {
+  await wipe();
+  const first = await run();
+  if (first.outcome !== "replace") throw new Error(`the first build of examples/lumen did not land: ${first.error ?? first.outcome}`);
+
+  await check("clean rerun replaces", async () => {
+    const before = await state();
+    const r = await run();
+    const after = await state();
+    if (r.outcome !== "replace") return `outcome ${r.outcome}`;
+    if (after.roots.length !== before.roots.length || after.roots.some((id) => before.roots.includes(id))) return "the output was not rebuilt";
+    if (after.drafts.length) return "it left a draft";
+  });
+
+  for (const { name, edit, intact } of EDITS) {
+    await check(`${name} edit is refused, drafted, and kept`, async () => {
+      const before = await state();
+      const x = await tab<unknown>(edit);
+      const r = await run();
+      const after = await state();
+      const kept = await holds(x, intact);
+      if (r.outcome !== "refuse-edited") return `outcome ${r.outcome}`;
+      if (!same(before.roots, after.roots)) return "the output was replaced";
+      if (after.drafts.length !== 1 || after.drafts[0] !== r.draft?.id) return "no draft page holds the new build";
+      if (!kept) return "the edit is gone";
+      const forced = await run("--force");
+      if (forced.outcome !== "replace" || (await holds(x, intact))) return `--force did not replace it: ${forced.outcome}`;
+    });
+  }
+
+  await check("a person's page named like the draft survives", async () => {
+    const page = await tab<string>(`const p = figma.createPage(); p.name = "${DRAFT}"; const f = person(figma.createFrame()); f.name = "Mine"; p.appendChild(f); return p.id;`);
+    await tab(EDITS[0].edit);
+    const r = await run();
+    const survives = await tab<boolean>(`const p = await node("${page}"); return !!p && p.children.some((n) => n.name === "Mine");`);
+    await run("--force");
+    const still = await tab<boolean>(`const p = await node("${page}"); return !!p && p.children.some((n) => n.name === "Mine");`);
+    if (r.outcome !== "refuse-edited" || !r.draft || r.draft.id === page) return `outcome ${r.outcome}, draft ${r.draft?.id}`;
+    if (!survives || !still) return "the person's page or its frame is gone";
+  });
+
+  const outside = await tab<Outside>(OUTSIDE);
+  const replaced = await run();
+  const moved = await pointsAt(outside);
+  for (const [what, where] of Object.entries(moved)) {
+    await check(`${what} survives a replace and uses the new part`, async () => (replaced.outcome !== "replace" ? `outcome ${replaced.outcome}` : where === "ok" ? undefined : `it uses ${where}`));
+  }
+
+  await check("a reference that cannot move blocks the replace", async () => {
+    const style = await tab<string>(`
+      const color = (await lumenVariables()).find((v) => v.resolvedType === "COLOR");
+      const s = person(figma.createPaintStyle()); s.name = "Brand gradient";
+      s.paints = [{ type: "GRADIENT_LINEAR", gradientTransform: [[1, 0, 0], [0, 1, 0]], gradientStops: [
+        { position: 0, color: { r: 0, g: 0, b: 0, a: 1 }, boundVariables: { color: { type: "VARIABLE_ALIAS", id: color.id } } },
+        { position: 1, color: { r: 1, g: 1, b: 1, a: 1 } }] }];
+      return s.id;`);
+    const before = await state();
+    const r = await run();
+    const after = await state();
+    await tab(`(await figma.getStyleByIdAsync("${style}")).remove();`);
+    if (r.outcome !== "refuse-in-use") return `outcome ${r.outcome}`;
+    if (!same(before.roots, after.roots)) return "the output was replaced";
+  });
+
+  await check("the same name on another page is refused", async () => {
+    const before = await state();
+    const r = await d2f("run", "examples/lumen", "--page", "Other");
+    const after = await state();
+    if (r.outcome !== "refuse-other-page") return `outcome ${r.outcome}`;
+    if (!same(before.roots, after.roots)) return "the output on the first page changed";
+  });
+
+  await check("a build with fallbacks is drafted and leaves the previous output", async () => {
+    const dir = join(temp, "lumen");
+    mkdirSync(temp, { recursive: true });
+    await Bun.$`bun cli/main.ts example ${dir}`.quiet();
+    const spec = readFileSync(join(dir, "index.ts"), "utf8");
+    // A feature icon joins the Primary buttons, and no icon can be built as a button.
+    writeFileSync(join(dir, "index.ts"), spec.replace(`match: has("button")`, `match: (el) => el.cls.includes("button") || el.cls.includes("feature__icon")`));
+    const before = await state();
+    const r = await d2f("run", dir, "--page", HOME);
+    const after = await state();
+    if (r.outcome !== "keep-and-draft") return `outcome ${r.outcome}`;
+    if (!same(before.roots, after.roots)) return "the previous output changed";
+    if (after.drafts.length !== 1) return "no draft page holds the build";
+  });
+} catch (e) {
+  console.log(`✗ setup: ${e instanceof Error ? e.message : e}`);
+  failed++;
+} finally {
+  rmSync(temp, { recursive: true, force: true });
+  await wipe().catch((e: Error) => console.log(`✗ emptying the file: ${e.message}`));
+}
+process.exit(failed ? 1 : 0);

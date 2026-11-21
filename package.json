@@ -30,6 +30,7 @@
     "typecheck": "bun cli/main.ts build examples/lumen && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.page.json && tsc --noEmit -p tsconfig.cli.json && tsc --noEmit -p tsconfig.dev.json",
     "check": "bun run typecheck && bun test",
     "pin": "bun cli/pin.ts",
+    "e2e": "bun scripts/e2e.ts",
     "prepack": "esbuild cli/main.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=dist/cli.js",
     "smoke": "bun scripts/smoke.ts"
   },

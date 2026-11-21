@@ -23,6 +23,8 @@ Read this before writing a `npx d2f eval` script or changing the code that build
 
 **Results**
 
+- `node.exportAsync({ format: "JSON_REST_V1" })` returns the node's complete REST representation, without vector paths. Read `vectorNetwork` for those.
+- `figma.variables.getVariableByIdAsync` still returns a variable after it, or its collection, was removed. Look in `getLocalVariablesAsync()` to tell whether it exists.
 - `figma.mixed` is a Symbol. `npx d2f eval` returns it as `"MIXED"`.
 - An eval result must be data. Return ids and fields, not nodes.
 - Some nodes have no `name` or no `characters`. Guard before calling string methods on them.

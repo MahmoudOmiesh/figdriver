@@ -1,11 +1,12 @@
 // On a replace, layers outside the old output that use its components, variables or styles move to the new build's parts of the
 // same name, so removing the old output breaks nothing a person made from it.
 import type { ownedItems } from "./owned";
-import type { Use } from "./rerun";
+import { aliasesIn, movableAlias, type Path, type Use } from "./rerun";
 
 type Items = Awaited<ReturnType<typeof ownedItems>>;
 type Part = ComponentNode | Variable | PaintStyle | TextStyle | EffectStyle;
-type Move = Use & { node: SceneNode; apply(to: Part): unknown };
+type Style = PaintStyle | TextStyle | EffectStyle | GridStyle;
+type Move = Use & { node?: SceneNode; apply(to: Part): unknown };
 
 const componentKey = (c: ComponentNode) => `component:${c.parent?.type === "COMPONENT_SET" ? `${c.parent.name}/` : ""}${c.name}`;
 
@@ -37,7 +38,17 @@ function rebind(n: SceneNode, field: string, from: string, to: Variable) {
   else n.setBoundVariable(field as VariableBindableNodeField, to);
 }
 
-/** Every use of `old`'s parts by a layer outside `old`'s nodes and the pages in `skip`, with how to move it to a counterpart. */
+/** Points the alias at `path`, which `movableAlias` accepts, at `to`. */
+function rebindAlias(x: Variable | Style, [field, at, , key]: Path, to: Variable) {
+  const replace = <T>(list: readonly T[], f: (item: T) => T) => list.map((item, i) => (i === at ? f(item) : item));
+  if ("valuesByMode" in x) x.setValueForMode(String(at), figma.variables.createVariableAlias(to));
+  else if (x.type === "TEXT") x.setBoundVariable(at as VariableBindableTextField, to);
+  else if (x.type === "PAINT") x.paints = replace(x.paints, (p) => figma.variables.setBoundVariableForPaint(p as SolidPaint, "color", to));
+  else if (x.type === "EFFECT") x.effects = replace(x.effects, (e) => figma.variables.setBoundVariableForEffect(e, key as VariableBindableEffectField, to));
+  else if (x.type === "GRID") x.layoutGrids = replace(x.layoutGrids, (g) => figma.variables.setBoundVariableForLayoutGrid(g, key as VariableBindableLayoutGridField, to));
+}
+
+/** Every use of `old`'s parts by a layer, variable or style outside `old`'s nodes and the pages in `skip`, with how to move it to a counterpart. */
 export async function usesOf(old: Items, skip: PageNode[]) {
   const parts = await partsByKey(old);
   const keyOf = new Map([...parts].map(([key, part]) => [part.id, key]));
@@ -52,10 +63,10 @@ export async function usesOf(old: Items, skip: PageNode[]) {
     return names.join(" › ");
   };
   const moves: Move[] = [];
-  const add = (node: SceneNode, id: string, apply: Move["apply"], movable = true) => {
+  const add = (at: SceneNode | string, id: string, apply: Move["apply"], movable = true) => {
     const key = keyOf.get(id)!;
     const kind = key.slice(0, key.indexOf(":"));
-    moves.push({ node, apply, where: where(node), what: `${kind} "${key.slice(kind.length + 1)}"`, key: movable ? key : null });
+    moves.push({ ...(typeof at === "string" ? { where: at } : { node: at, where: where(at) }), apply, what: `${kind} "${key.slice(kind.length + 1)}"`, key: movable ? key : null });
   };
 
   for (const part of parts.values()) {
@@ -81,6 +92,17 @@ export async function usesOf(old: Items, skip: PageNode[]) {
       if ("effectStyleId" in n && keyOf.has(n.effectStyleId)) add(n, n.effectStyleId, (to) => n.setEffectStyleIdAsync(to.id));
     }
   }
+  const collection = new Map((await figma.variables.getLocalVariableCollectionsAsync()).map((c) => [c.id, c.name]));
+  const styles: Style[] = [...(await figma.getLocalTextStylesAsync()), ...(await figma.getLocalPaintStylesAsync()), ...(await figma.getLocalEffectStylesAsync()), ...(await figma.getLocalGridStylesAsync())];
+  const holders: [Variable | Style, string, unknown][] = [
+    ...(await figma.variables.getLocalVariablesAsync()).filter((v) => !excluded.has(v.variableCollectionId))
+      .map((v): [Variable, string, unknown] => [v, `Variable "${collection.get(v.variableCollectionId)}/${v.name}"`, { valuesByMode: v.valuesByMode }]),
+    ...styles.filter((s) => !excluded.has(s.id)).map((s): [Style, string, unknown] => [s, `Style "${s.name}"`,
+      s.type === "TEXT" ? { boundVariables: s.boundVariables } : s.type === "PAINT" ? { paints: s.paints } : s.type === "EFFECT" ? { effects: s.effects } : { layoutGrids: s.layoutGrids }]),
+  ];
+  for (const [x, label, data] of holders) {
+    for (const { path, id } of aliasesIn(data)) if (keyOf.has(id)) add(label, id, (to) => rebindAlias(x, path, to as Variable), movableAlias(path));
+  }
   return moves;
 }
 
@@ -88,7 +110,7 @@ export async function usesOf(old: Items, skip: PageNode[]) {
 export async function migrate(old: Items, fresh: Items, skip: PageNode[]) {
   const to = await partsByKey(fresh);
   const apply = async (moves: Move[], components: boolean) => {
-    for (const m of moves) if (m.key && m.key.startsWith("component:") === components && !m.node.removed && to.has(m.key)) await m.apply(to.get(m.key)!);
+    for (const m of moves) if (m.key && m.key.startsWith("component:") === components && !m.node?.removed && to.has(m.key)) await m.apply(to.get(m.key)!);
   };
   await apply(await usesOf(old, skip), true);
   // A swap replaces the instance's layers, and the overrides it carries over can still use the old variables and styles.

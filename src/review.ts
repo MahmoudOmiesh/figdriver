@@ -1,6 +1,6 @@
 // Reads built output back, for `bun d2f audit` and `tree` and for a run that checks its own build before replacing anything.
-import { hexOf } from "./css";
-import { ownedBy } from "./owned";
+import { colorTokens, hexOf } from "./css";
+import { ownedBy, ownerOf } from "./owned";
 import { hash } from "./rerun";
 
 const ARTWORK = new Set(["VECTOR", "BOOLEAN_OPERATION", "ELLIPSE", "RECTANGLE", "LINE", "POLYGON", "STAR", "GROUP"]);
@@ -23,12 +23,9 @@ const pathOf = (n: BaseNode) => {
 export async function auditOf(roots: SceneNode[]) {
   // Section backgrounds and the variant-set outline are page chrome, not design paints.
   const nodes = roots.flatMap((r) => [r, ...("findAll" in r ? r.findAll() : [])]).filter((n) => !insideInstance(n) && n.type !== "SECTION" && n.type !== "COMPONENT_SET");
-  const tokens = new Set<string>();
-  for (const v of await figma.variables.getLocalVariablesAsync()) {
-    if (v.resolvedType !== "COLOR") continue;
-    const value = Object.values(v.valuesByMode)[0];
-    if (typeof value === "object" && "r" in value) tokens.add(hexOf(value));
-  }
+  const owners = new Set(roots.map(ownerOf));
+  const collections = new Set((await figma.variables.getLocalVariableCollectionsAsync()).filter((c) => owners.has(ownerOf(c))).map((c) => c.id));
+  const tokens = colorTokens(await figma.variables.getLocalVariablesAsync(), collections);
 
   // A frame that only holds vector shapes is artwork, such as an icon, and needs no auto layout.
   const isArtwork = (n: FrameNode | ComponentNode) => n.children.length > 0 && !n.findOne((d) => !ARTWORK.has(d.type));
@@ -158,20 +155,31 @@ export async function treeOf(roots: SceneNode[], owner?: string) {
   };
 }
 
+/** Every property the Plugin API exposes on a variable, collection or style, except the layers that use a style. */
+function propertiesOf(x: object) {
+  const out: Record<string, unknown> = {};
+  for (const key in x) if (key !== "consumers") out[key] = Reflect.get(x, key);
+  return out;
+}
+
 /**
- * Changes when `roots`, `owner`'s variables and styles, the geometry of their shapes, their prototype reactions, or the flows that
- * start in them change.
+ * Changes when anything a person can edit in `roots` changes, or in `owner`'s variables and styles, or in the flows that start in
+ * `roots`. Figma's own REST representation of each root holds every node property except vector paths.
  */
 export async function fingerprintOf(roots: SceneNode[], owner: string) {
-  const { flows: _, ...tree } = await treeOf(roots, owner);
+  const mine = ownedBy(owner);
   const nodes = roots.flatMap((r) => [r, ...("findAll" in r ? r.findAll() : [])]);
   const ids = new Set(nodes.map((n) => n.id));
   const page = roots[0]?.parent;
-  const flows = page?.type === "PAGE" ? page.flowStartingPoints.filter((f) => ids.has(f.nodeId)) : [];
-  const shapes = nodes.map((n) => [
-    "reactions" in n ? n.reactions : [],
-    "vectorPaths" in n ? n.vectorPaths : null,
-    n.type === "BOOLEAN_OPERATION" ? n.booleanOperation : null,
-  ]);
-  return hash(JSON.stringify({ tree, shapes, flows }));
+  const collections = (await figma.variables.getLocalVariableCollectionsAsync()).filter(mine);
+  const owned = new Set(collections.map((c) => c.id));
+  const styles = [...(await figma.getLocalTextStylesAsync()), ...(await figma.getLocalPaintStylesAsync()), ...(await figma.getLocalEffectStylesAsync())].filter(mine);
+  return hash(JSON.stringify({
+    rest: await Promise.all(roots.map((r) => r.exportAsync({ format: "JSON_REST_V1" }))),
+    paths: nodes.flatMap((n) => (n.type === "VECTOR" ? [n.vectorNetwork] : [])),
+    collections: collections.map(propertiesOf),
+    variables: (await figma.variables.getLocalVariablesAsync()).filter((v) => owned.has(v.variableCollectionId)).map(propertiesOf),
+    styles: styles.map(propertiesOf),
+    flows: page?.type === "PAGE" ? page.flowStartingPoints.filter((f) => ids.has(f.nodeId)) : [],
+  }));
 }

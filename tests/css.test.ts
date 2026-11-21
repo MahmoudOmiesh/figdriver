@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { gradientOf, hexOf, parseColor, shadowOf, splitTop } from "../src/css";
+import { colorTokens, gradientOf, hexOf, parseColor, shadowOf, splitTop } from "../src/css";
 
 describe("parseColor", () => {
   test("reads the forms a browser reports", () => {
@@ -86,5 +86,26 @@ describe("shadowOf", () => {
     expect(shadowOf("none")).toBeUndefined();
     expect(shadowOf("rgba(0, 0, 0, 0.1) 0px 1px 2px 0px, rgba(0, 0, 0, 0.2) 0px 4px 8px 0px")).toBeUndefined();
     expect(shadowOf("rgba(0, 0, 0, 0.1) 0px 1px 2px 0px inset")).toBeUndefined();
+  });
+});
+
+describe("colorTokens", () => {
+  const alias = (id: string) => ({ type: "VARIABLE_ALIAS" as const, id });
+  const color = (id: string, collection: string, value: VariableValue) => ({ id, variableCollectionId: collection, resolvedType: "COLOR" as const, valuesByMode: { m: value } });
+  const red = { r: 1, g: 0, b: 0, a: 1 };
+
+  test("holds the colors of the given collections only", () => {
+    const variables = [color("a", "mine", red), color("b", "theirs", { r: 0, g: 0, b: 1, a: 1 })];
+    expect([...colorTokens(variables, new Set(["mine"]))]).toEqual(["#ff0000"]);
+  });
+
+  test("follows an alias into a collection it was not given", () => {
+    const variables = [color("a", "mine", alias("c")), color("c", "base", alias("d")), color("d", "base", red)];
+    expect([...colorTokens(variables, new Set(["mine"]))]).toEqual(["#ff0000"]);
+  });
+
+  test("skips variables that are not colors and aliases to variables it cannot find", () => {
+    const variables = [{ id: "n", variableCollectionId: "mine", resolvedType: "FLOAT" as const, valuesByMode: { m: 4 } }, color("a", "mine", alias("gone"))];
+    expect(colorTokens(variables, new Set(["mine"])).size).toBe(0);
   });
 });

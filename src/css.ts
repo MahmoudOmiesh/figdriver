@@ -1,4 +1,4 @@
-// Parsers for the computed CSS values a snapshot carries. Pure: no Figma calls.
+// Parsers for the computed CSS values a snapshot carries, and the colors variables hold. Pure: no Figma calls.
 
 export type RGBA = RGB & { a: number };
 
@@ -9,6 +9,19 @@ export const rgb = (hex: string): RGB => ({
 });
 
 export const hexOf = (c: RGB) => `#${[c.r, c.g, c.b].map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("")}`;
+
+/** The colors of the variables in `collections`, each alias followed to the variable it names, in any collection. */
+export function colorTokens(variables: Pick<Variable, "id" | "variableCollectionId" | "resolvedType" | "valuesByMode">[], collections: ReadonlySet<string>) {
+  const byId = new Map(variables.map((v) => [v.id, v]));
+  const tokens = new Set<string>();
+  for (const v of variables) {
+    if (v.resolvedType !== "COLOR" || !collections.has(v.variableCollectionId)) continue;
+    let value: VariableValue | undefined = Object.values(v.valuesByMode)[0];
+    while (typeof value === "object" && "id" in value) value = Object.values(byId.get(value.id)?.valuesByMode ?? {})[0];
+    if (typeof value === "object" && "r" in value) tokens.add(hexOf(value));
+  }
+  return tokens;
+}
 
 export function parseColor(css: string): RGBA | undefined {
   const fn = css.match(/rgba?\(([^)]+)\)/);
