@@ -97,16 +97,42 @@ export async function isolatedTab() {
   };
 }
 
-/** The open Figma file. With several open, D2F_FILE picks one by a part of its URL, so a run never lands in the wrong file. */
-export async function figmaTarget() {
-  const files = (await targets()).filter((t) => t.type === "page" && isFigmaFile(t.url));
-  const wanted = process.env.D2F_FILE;
-  const matches = wanted ? files.filter((t) => t.url.includes(wanted)) : files;
-  if (matches.length === 1) return matches[0];
-  if (!matches.length) {
-    throw new Problem(wanted ? `No open Figma file has "${wanted}" in its URL.` : "No Figma file is open in the debugging browser. Open the file to work on there.");
+/** The key of the file a Figma URL opens: a branch's own key when the URL opens a branch. */
+export function fileKeyOf(url: string) {
+  if (!isFigmaFile(url)) return undefined;
+  const parts = new URL(url).pathname.split("/");
+  return parts[3] === "branch" && parts[4] ? parts[4] : parts[2];
+}
+
+/** A file named on the command line, by its Figma URL or its bare key. */
+export function parseFile(typed: string) {
+  const key = /^[A-Za-z0-9]+$/.test(typed) ? typed : fileKeyOf(typed);
+  if (!key) throw new Problem(`"${typed}" is neither a Figma file URL nor a file key. Pass the file's link, such as https://www.figma.com/design/<key>/<name>.`);
+  return key;
+}
+
+/**
+ * The tab of the file with this key. Without a key, a read takes the only open file, and a write refuses, so it never lands in
+ * whichever file happens to be open.
+ */
+export function pickFile<T extends Pick<Target, "title" | "url">>(tabs: T[], key: string | undefined, command: string, writes: boolean): T {
+  const files = tabs.filter((t) => isFigmaFile(t.url));
+  const listing = files.map((t) => `  --file ${fileKeyOf(t.url)}  ${t.title.replace(/ – Figma$/, "")}`).join("\n");
+  const open = files.length ? `Open files:\n${listing}` : "No Figma file is open in the debugging browser. Open the file to work on there.";
+  if (key) {
+    const match = files.find((t) => fileKeyOf(t.url) === key);
+    if (match) return match;
+    throw new Problem(`No open Figma file has the key ${key}. ${open}`);
   }
-  throw new Problem(`Several Figma files are open. Pick one with D2F_FILE=<part of its URL>:\n${matches.map((t) => `  ${t.title}\n    ${t.url}`).join("\n")}`);
+  if (writes) throw new Problem(`${command} writes to a Figma file, so name it with --file <URL or key>, or set D2F_FILE. ${open}`);
+  if (files.length === 1) return files[0];
+  throw new Problem(files.length ? `Several Figma files are open. Name one with --file <URL or key>, or set D2F_FILE. ${open}` : open);
+}
+
+/** `wanted` is the file's URL or key, as typed. */
+export async function figmaTarget(wanted: string | undefined, command: string, writes: boolean) {
+  const key = wanted ? parseFile(wanted) : undefined;
+  return pickFile((await targets()).filter((t) => t.type === "page"), key, command, writes);
 }
 
 type Evaluated = { result: { value?: unknown; objectId?: string }; exceptionDetails?: { exception?: { description?: string }; text: string } };
@@ -167,9 +193,9 @@ export async function connect<T extends Pick<Target, "url" | "webSocketDebuggerU
   return { target: t, send, evaluate, front: () => send("Page.bringToFront"), close: () => ws.close() };
 }
 
-/** Attaches to the open Figma file, in front, once its plugin API is up. */
-export async function figma() {
-  const session = await connect(await figmaTarget());
+/** Attaches to a Figma file's tab, in front, once its plugin API is up. */
+export async function figma(target: Target) {
+  const session = await connect(target);
   await session.front();
   for (let i = 0; i < 40; i++) {
     if ((await session.evaluate("typeof figma")) === "object") return session;

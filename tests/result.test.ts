@@ -1,6 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { auditReport, screenFiles, type Audit } from "../cli/result";
 import { starter } from "../cli/starter";
@@ -19,12 +19,28 @@ describe("--json", () => {
     expect(JSON.parse(stdout)).toEqual({ command: "audit", ok: false, error: expect.stringContaining("No debugging browser on port 1") });
   });
 
-  test("a build prints its result as one JSON object, listing the files it wrote", () => {
+  test("a build prints its result as one JSON object, naming the design by its spec's name, not its folder", () => {
     const { stdout, status } = d2f("build", "examples/lumen", "--json");
     expect(status).toBe(0);
     const result = JSON.parse(stdout);
-    expect(result).toMatchObject({ command: "build", ok: true, design: "lumen" });
+    expect(result).toMatchObject({ command: "build", ok: true, design: "Lumen" });
     expect(result.files).toContain("examples/lumen/out/plugin/code.js");
+    expect(JSON.parse(readFileSync("examples/lumen/out/design.json", "utf8"))).toEqual({ name: "Lumen" });
+  });
+
+  test.each([
+    [["nope", "--json"], "nope", "Unknown command"],
+    [["--json"], "", "Name a command"],
+    [["audit", "--bogus", "--json"], "audit", "Unknown option '--bogus'"],
+    [["audit", "--force", "--json"], "audit", "audit takes no --force"],
+    [["outline", "examples/lumen", "--json"], "outline", "outline takes no --json"],
+    [["build", "--json"], "build", "Name the design's folder"],
+    [["eval", "--json"], "eval", "Pass a script file"],
+    [["run", "examples/lumen", "--file", "not a url", "--json"], "run", "neither a Figma file URL nor a file key"],
+  ])("d2f %j prints the error object and exits 1", (args, command, error) => {
+    const { stdout, status } = d2f(...args);
+    expect(status).toBe(1);
+    expect(JSON.parse(stdout)).toEqual({ command, ok: false, error: expect.stringContaining(error) });
   });
 });
 

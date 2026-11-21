@@ -1,6 +1,6 @@
 # Recipes for an existing Figma file
 
-Each recipe is one `npx d2f eval` script. Save it as a file, replace the ids at its top with ids from `npx d2f inspect`, and run `npx d2f eval <file>`. The ids below come from the Lumen example (`npx d2f example`), so they differ in your file.
+Each recipe is one `npx d2f eval` script. Save it as a file, replace the ids at its top with ids from `npx d2f inspect`, and run `npx d2f eval <file> --file <link>`. Set `D2F_FILE=<link>` once instead to leave `--file` out. The ids below come from the Lumen example (`npx d2f example`), so they differ in your file.
 
 Before you edit a file a person owns, save a restore point and read [figma-api.md](figma-api.md). After an edit, export what you changed and look at it: `npx d2f shot out/check.png <id>`.
 

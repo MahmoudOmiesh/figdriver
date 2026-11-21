@@ -14,7 +14,8 @@ Give your coding agent this repo and a prompt like this one:
 
 ```text
 Use the design-to-figma repo to rebuild <URL or path to an HTML file> in my Figma file <link>.
-Read README.md first and follow "Rebuild a page". I want components with variants for the
+Read README.md first and follow "Rebuild a page", passing that link as --file to every d2f
+command. I want components with variants for the
 repeated parts, variables for the page's colors, and auto layout everywhere. Before you call
 it done, show me the exported screens and the parity diff.
 ```
@@ -28,24 +29,26 @@ You need [Node.js](https://nodejs.org) 22 or later, a Chromium-based browser, an
 ```bash
 npm install design-to-figma    # or pnpm add, yarn add, bun add
 npx d2f browser    # a separate browser profile: the person logs in to Figma there once and opens the file
-npx d2f doctor     # done when it prints three ✓ lines
+npx d2f doctor --file <link>    # done when it prints three ✓ lines
 ```
 
-For a first build, `npx d2f example ./lumen` copies a captured landing page and its spec into `./lumen`, and `npx d2f run ./lumen` builds it in the open file and exports its screens to `./lumen/out/screens/`.
+For a first build, `npx d2f example ./lumen` copies a captured landing page and its spec into `./lumen`, and `npx d2f run ./lumen --file <link>` builds it in that file and exports its screens to `./lumen/out/screens/`.
 
-`doctor`, `capture`, `run`, `audit`, `export`, `parity`, `shot`, `eval`, `inspect`, `build`, and `example` take `--json`: they then print one JSON object on stdout (the types are in [cli/result.ts](https://github.com/MahmoudOmiesh/design-to-figma/blob/main/cli/result.ts)), send the lines meant for people to stderr, and exit 0 only when the object says `"ok": true`.
+`doctor`, `capture`, `run`, `audit`, `export`, `parity`, `shot`, `eval`, `inspect`, `build`, and `example` take `--json`: they then print one JSON object on stdout (the types are in [cli/result.ts](https://github.com/MahmoudOmiesh/design-to-figma/blob/main/cli/result.ts)), send the lines meant for people to stderr, and exit 0 only when the object says `"ok": true`. Every error under `--json`, an unknown command or flag included, prints `{ "command", "ok": false, "error" }` and exits 1.
+
+**Name the file.** `--file <link>` takes the Figma file's URL or its key, and matches the key exactly. `run` and `eval` write, so they refuse without it, even with one file open, and list the open files with their keys. Commands that only read take the one open file when there is no `--file`. Every result from a command that touches Figma carries the file's key and the page it acted on.
 
 Without an install, `npx design-to-figma <command>` (or `pnpm dlx`, `yarn dlx`, `bunx`) runs the same commands. `npx d2f` with no arguments lists every command. Keep the browser window visible while commands run: a background tab is throttled, and commands time out.
 
 ## Rebuild a page
 
-Each design is a folder you name, relative to where you run the command, such as `./landing`. Everything a command writes for a design lands inside its folder. `npx d2f example <dir>` copies a complete one: its source page, its spec, and its capture.
+Each design is a folder you name, relative to where you run the command, such as `./landing`. Everything a command writes for a design lands inside its folder. The spec's `name` is the design's identity in the Figma file: `run` records it in `<dir>/out/design.json`, and `audit <dir>` and `parity <dir>` find the design's output by it. `npx d2f example <dir>` copies a complete one: its source page, its spec, and its capture.
 
 1. **Capture the page.** `npx d2f capture <dir> <url | file.html[#hash]>` renders it at 1440x900 and writes `snapshot.json`, the images, `assets.gen.ts`, `ref/page.png`, and a starter `index.ts` when the folder has none. SVG, WebP, AVIF, and GIF images become PNG. An image that cannot be read is left out with a warning. A capture that fails leaves the previous one in place. Lines that start with `!` name things the importer cannot carry over. If the page is yours, fix them and capture again.
 2. **Read the page's structure.** `npx d2f outline <dir>` prints its tags and classes as a tree, with each icon's path data and the page's color tokens.
 3. **Write the spec**, `<dir>/index.ts`. See [Write the spec](#write-the-spec).
-4. **Build it.** `npx d2f run <dir> [--page <name>]` builds the design in the open Figma file, on the current page or the named one (created if missing), audits it, and exports every screen to `<dir>/out/screens/`. It exits 0 only when there are no fallbacks and the audit is clean. Otherwise it leaves earlier output alone and keeps the build on a page named `<name> (d2f draft)`. Fix the spec and rerun until it exits 0.
-5. **Compare it with the source.** `npx d2f parity <dir>` writes one image per section to `<dir>/out/parity/`, each showing source, rebuild, and diff side by side. Where the rebuild and the source differ in size, the area only one of them covers counts as mismatch. Open every image. Done when the diffs show only the faint outlines of text. Figma draws glyphs slightly wider than Chrome, so 1 to 2% mismatch is the floor on text-heavy sections, and a low number can still hide a block that moved.
+4. **Build it.** `npx d2f run <dir> --file <link> [--page <name or id>]` builds the design in that Figma file, on the named page (created if missing) or else the file's current page, audits it, and exports every screen to `<dir>/out/screens/`. It exits 0 only when there are no fallbacks and the audit is clean. Otherwise it leaves earlier output alone and keeps the build on a page named `<name> (d2f draft)`. Fix the spec and rerun until it exits 0.
+5. **Compare it with the source.** `npx d2f parity <dir> --file <link>` writes one image per section to `<dir>/out/parity/`, each showing source, rebuild, and diff side by side. Where the rebuild and the source differ in size, the area only one of them covers counts as mismatch. Open every image. Done when the diffs show only the faint outlines of text. Figma draws glyphs slightly wider than Chrome, so 1 to 2% mismatch is the floor on text-heavy sections, and a low number can still hide a block that moved.
 6. **Show the person** the PNGs in `<dir>/out/screens/` and the parity images.
 
 A run replaces what an earlier run of the same spec `name` built on the page it builds on, and the variables and styles it made. Layers elsewhere in the file that use those components, variables or styles move to the new ones of the same name. It refuses when that output changed since it was built, when the name already has output on another page, or when such a layer uses something the new build has no counterpart for. Until it replaces, the page it builds on stays as it was. `--force` replaces it anyway, edits included, so ask the person first. To keep edited output, give the spec a new `name`. A draft page that someone adds to is left to them, and the next draft goes on a new page.
@@ -108,8 +111,8 @@ When you write the source page yourself, these choices decide the quality of the
 - **Edit a file.** [docs/recipes.md](docs/recipes.md) holds tested `npx d2f eval` scripts that change a text, swap a variant, bind a fill to a variable, place an instance, and build a new screen from the file's own components and variables. Read [docs/figma-api.md](docs/figma-api.md) before you write your own.
 - **Design something new.** Write the design as an HTML page that follows [Prepare the page](#prepare-the-page). Then capture it, write the spec, and run it as in [Rebuild a page](#rebuild-a-page). `npx d2f example <dir>` copies a complete design to start from.
 - **Figma Make embeds.** `npx d2f capture <dir>` with no source captures the Make preview running in the open file, which has no layers of its own.
-- **Scripting any Figma or FigJam file.** `npx d2f eval <file.js> | -e '<code>' [--page <name>]` runs Plugin API code and prints its result.
-- **Without the debugging browser.** `npx d2f build <dir>` writes `<dir>/out/<name>.js`, which you can paste into the browser console of a Figma file, and `<dir>/out/plugin/`, which loads as a development plugin through its `manifest.json`.
+- **Scripting any Figma or FigJam file.** `npx d2f eval <file.js> | -e '<code>' --file <link> [--page <name or id>]` runs Plugin API code and prints its result.
+- **Without the debugging browser.** `npx d2f build <dir>` writes `<dir>/out/<folder>.js`, which you can paste into the browser console of a Figma file, and `<dir>/out/plugin/`, which loads as a development plugin through its `manifest.json`.
 
 ## Trust and safety
 
@@ -121,7 +124,7 @@ When you write the source page yourself, these choices decide the quality of the
 
 ## Environment
 
-- `D2F_FILE`: part of a Figma file's URL. Required when several files are open, so a run never lands in the wrong one.
+- `D2F_FILE`: a Figma file's URL or key, as `--file` takes it. `--file` wins when both are given.
 - `D2F_BROWSER`: path to the browser to launch.
 - `CDP_PORT`: the debugging port, 9333 by default.
 

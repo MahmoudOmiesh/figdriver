@@ -1,6 +1,6 @@
 # Working in Figma through the Plugin API
 
-Read this before writing a `npx d2f eval` script or changing the code that builds nodes. Each item cost an earlier session at least one failed attempt.
+Read this before writing a `npx d2f eval` script or changing the code that builds nodes. Each item cost an earlier session at least one failed attempt. `eval` writes, so it needs the file: the commands below assume `D2F_FILE=<the file's URL or key>` is set.
 
 ## Before you edit a file a person owns
 

@@ -8,6 +8,11 @@ export type FileRef = { name: string; key: string; url: string };
 export type PageRef = { name: string; id: string };
 
 type Common = { ok: boolean; warnings: string[]; files: string[] };
+/**
+ * `file` is the Figma file a command acted on, and `page` the page it acted on: for run and eval the page named with --page or else
+ * the file's current page, as `pageSource` says. Commands that read every page, such as audit and export, report the current page.
+ */
+type InFile = { file: FileRef; page: PageRef };
 
 export type Audit = Awaited<ReturnType<Api["audit"]>>;
 /** The audit in full. `clean` is true when every problem list is empty. */
@@ -32,7 +37,7 @@ export type ParitySection = {
   file: string;
 };
 
-export type DoctorResult = Common & { command: "doctor"; browser: string; file: FileRef; page: PageRef; editor: string; users: string[] | null; built: string[] };
+export type DoctorResult = Common & InFile & { command: "doctor"; browser: string; editor: string; users: string[] | null; built: string[] };
 export type CaptureResult = Common & {
   command: "capture"; dir: string; source: string; snapshot: string; viewport: [number, number]; tokens: number;
   images: string[]; skippedImages: SkippedImage[]; reference: string | null; starter: string | null;
@@ -41,17 +46,18 @@ export type CaptureResult = Common & {
  * `page` is where the run built. `outcome` is "replace" when the build replaced the previous output of its name there. Otherwise that
  * output stays as it was, the build is on `draft`, and `reason` says why and what to do. `ok` is true only for "replace".
  */
-export type RunResult = Common & {
-  command: "run"; design: string; file: FileRef; page: PageRef; outcome: Outcome; draft: PageRef | null; reason: string | null;
+export type RunResult = Common & InFile & {
+  command: "run"; design: string; pageSource: "flag" | "current"; outcome: Outcome; draft: PageRef | null; reason: string | null;
   built: ImportSummary; audit: AuditReport; screens: Screen[];
 };
-export type AuditResult = Common & { command: "audit"; design: string | null; file: FileRef; audit: AuditReport };
-export type ExportResult = Common & { command: "export"; file: FileRef; screens: Screen[] };
-export type ParityResult = Common & { command: "parity"; design: string; file: FileRef; sections: ParitySection[] };
-export type ShotResult = Common & { command: "shot"; file: FileRef; node: string | null };
-export type EvalResult = Common & { command: "eval"; file: FileRef; page: PageRef; result: unknown };
+export type AuditResult = Common & InFile & { command: "audit"; design: string | null; audit: AuditReport };
+export type ExportResult = Common & InFile & { command: "export"; screens: Screen[] };
+export type ParityResult = Common & InFile & { command: "parity"; design: string; sections: ParitySection[] };
+/** `page` is null when the tab was shot without a node and its plugin API was down, as in a view-only file. */
+export type ShotResult = Common & { command: "shot"; file: FileRef; page: PageRef | null; node: string | null };
+export type EvalResult = Common & InFile & { command: "eval"; pageSource: "flag" | "current"; result: unknown };
 /** `result` is what `d2f inspect` prints without --json: the file's inventory, or the layers named with --node or --selection. */
-export type InspectResult = Common & { command: "inspect"; file: FileRef; result: Awaited<ReturnType<Api["inventory"]>> | Awaited<ReturnType<Api["layers"]>> };
+export type InspectResult = Common & InFile & { command: "inspect"; result: Awaited<ReturnType<Api["inventory"]>> | Awaited<ReturnType<Api["layers"]>> };
 export type BuildResult = Common & { command: "build"; design: string };
 export type ExampleResult = Common & { command: "example"; dir: string };
 export type ErrorResult = { command: string; ok: false; error: string };

@@ -1,12 +1,12 @@
 // Records what the engine builds for every example design, so an engine change can be shown to leave output alone:
-//   bun run pin out/before    (change src/)    bun run pin out/after    diff -r out/before out/after
-// Identical input gives identical bytes. Open an empty Figma file first: each design is built into an emptied file,
-// and the run refuses a file that holds anything d2f did not build.
+//   D2F_FILE=<key> bun run pin out/before    (change src/)    D2F_FILE=<key> bun run pin out/after    diff -r out/before out/after
+// Identical input gives identical bytes. Open an empty Figma file first and name it with D2F_FILE: each design is built into an
+// emptied file, and the run refuses a file that holds anything d2f did not build.
 import { mkdirSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 
-if (!Bun.argv[2]) {
-  console.error("Usage: bun run pin <dir>");
+if (!Bun.argv[2] || !process.env.D2F_FILE) {
+  console.error("Usage: D2F_FILE=<URL or key of an empty Figma file> bun run pin <dir>");
   process.exit(1);
 }
 const dir = resolve(Bun.argv[2]);

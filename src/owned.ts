@@ -5,15 +5,13 @@ const NS = "designtofigma";
 // The owner's key is "import", and files built by earlier versions carry it.
 const KEYS = { owner: "import", design: "design", anchor: "anchor", box: "box", fingerprint: "fingerprint" } as const;
 
-/** The folder under designs/ a bundle was built from. `bun d2f build` defines it, so a report can cover one design. */
-declare const DESIGN: string | undefined;
-
 type Holder = Pick<BaseNode, "getSharedPluginData" | "setSharedPluginData">;
 
 export const read = (n: Holder, key: keyof typeof KEYS) => n.getSharedPluginData(NS, KEYS[key]);
 export const write = (n: Holder, key: keyof typeof KEYS, value: string) => n.setSharedPluginData(NS, KEYS[key], value);
 
 export const ownerOf = (n: Holder) => read(n, "owner");
+/** The folder an earlier version recorded. The owner, the spec's `name`, is now the design's only identity. */
 export const designOf = (n: Holder) => read(n, "design");
 export const ownedBy = (owner: string) => (n: Holder) => ownerOf(n) === owner;
 /** `owner`'s top-level output. An instance of one of its components reads as `owner`'s too, but belongs to whoever placed it. */
@@ -21,7 +19,6 @@ export const outputOf = (owner: string) => (n: SceneNode) => n.type !== "INSTANC
 
 export function own<N extends Holder>(n: N, owner: string): N {
   write(n, "owner", owner);
-  if (typeof DESIGN !== "undefined") write(n, "design", DESIGN);
   return n;
 }
 

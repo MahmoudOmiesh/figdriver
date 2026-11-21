@@ -1,14 +1,14 @@
 // Read-only reports on the open file: what d2f built, and through ./read any file. `bun d2f` bundles this file into the Figma tab and calls `d2f.<name>()`.
-import { designOf, ownerOf, read } from "./owned";
+import { ownerOf, read } from "./owned";
 import { inventory, layers } from "./read";
 import { auditOf, treeOf } from "./review";
 
-/** The top-level nodes runs have built, on every page. `design` narrows them to what one folder under designs/ built. */
+/** The top-level nodes runs have built, on every page. `design` narrows them to what the spec of that `name` built. */
 async function ownedRoots(design: string | null) {
   const roots: SceneNode[] = [];
   for (const page of figma.root.children) {
     await page.loadAsync();
-    roots.push(...page.children.filter((n) => (design ? designOf(n) === design : ownerOf(n))));
+    roots.push(...page.children.filter((n) => (design ? ownerOf(n) === design : ownerOf(n))));
   }
   return roots;
 }
@@ -25,13 +25,16 @@ function users() {
 }
 
 /**
- * Which file and page a command is about to touch, who else is in it, and whose output it already holds. `page` names the page to
- * make current first, created when `create` is set.
+ * Which file and page a command is about to touch, who else is in it, and whose output it already holds. `page`, a page's id or its
+ * name, names the page to make current first. A name no page has is created when `create` is set.
  */
 async function status(page: string | null = null, create = false) {
   if (page !== null) {
-    let target = figma.root.children.find((p) => p.name === page);
-    if (!target && !create) throw new Error(`The file has no page named "${page}". Its pages: ${figma.root.children.map((p) => `"${p.name}"`).join(", ")}`);
+    const pages = figma.root.children.map((p) => `"${p.name}" (${p.id})`).join(", ");
+    const matches = figma.root.children.filter((p) => p.id === page || p.name === page);
+    if (matches.length > 1) throw new Error(`Several pages are named "${page}". Pass one's id to --page instead: ${pages}`);
+    let target = matches[0];
+    if (!target && (!create || /^\d+:\d+$/.test(page))) throw new Error(`The file has no page "${page}". Its pages: ${pages}`);
     if (!target) {
       target = figma.createPage();
       target.name = page;

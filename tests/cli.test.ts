@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { PNG } from "pngjs";
-import { isFigmaFile, isMakePreview } from "../cli/cdp";
+import { fileKeyOf, isFigmaFile, isMakePreview, parseFile, pickFile } from "../cli/cdp";
 import { lint } from "../cli/lint";
 import { outline } from "../cli/outline";
 import { compareSection } from "../cli/parity";
@@ -174,5 +174,36 @@ describe("Figma tab matching", () => {
     for (const url of ["https://evil.example/?x=.figma.site", "https://figma.site.evil.example/", "http://app.figma.site/", "https://evilfigma.site/"]) {
       expect(isMakePreview(url)).toBe(false);
     }
+  });
+});
+
+describe("the file a command acts on", () => {
+  const tab = (key: string, title = key) => ({ title, url: `https://www.figma.com/design/${key}/${title}?node-id=0-1` });
+  const tabs = [tab("AbC123", "Marketing"), tab("AbC1234", "Marketing copy"), { title: "Docs", url: "https://evil.example/design/AbC123" }];
+
+  test("is the file key from a Figma URL, or a branch's own key", () => {
+    expect(fileKeyOf("https://www.figma.com/design/AbC123/Scratch?node-id=0-1")).toBe("AbC123");
+    expect(fileKeyOf("https://www.figma.com/design/AbC123/branch/Br4nch/Scratch")).toBe("Br4nch");
+    expect(fileKeyOf("https://evil.example/design/AbC123/Scratch")).toBeUndefined();
+    expect(parseFile("https://www.figma.com/file/AbC123/Old")).toBe("AbC123");
+    expect(parseFile("AbC123")).toBe("AbC123");
+    expect(() => parseFile("www.figma.com/design/AbC123")).toThrow("neither a Figma file URL nor a file key");
+  });
+
+  test("matches the key exactly, never a file whose key or URL merely contains it", () => {
+    expect(pickFile(tabs, "AbC123", "run", true).title).toBe("Marketing");
+    expect(pickFile(tabs, "AbC1234", "run", true).title).toBe("Marketing copy");
+    expect(() => pickFile(tabs, "AbC12", "run", true)).toThrow("No open Figma file has the key AbC12");
+  });
+
+  test("must be named for a write, even with one file open, and the refusal lists each open file's key", () => {
+    expect(() => pickFile([tab("AbC123")], undefined, "run", true)).toThrow("run writes to a Figma file, so name it with --file");
+    expect(() => pickFile(tabs, undefined, "eval", true)).toThrow("--file AbC123  Marketing\n  --file AbC1234  Marketing copy");
+  });
+
+  test("defaults to the only open file for a read, and refuses to guess between several", () => {
+    expect(pickFile([tab("AbC123")], undefined, "audit", false).title).toBe("AbC123");
+    expect(() => pickFile(tabs, undefined, "audit", false)).toThrow("Several Figma files are open");
+    expect(() => pickFile([], undefined, "audit", false)).toThrow("No Figma file is open");
   });
 });
