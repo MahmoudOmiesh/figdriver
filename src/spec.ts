@@ -38,8 +38,8 @@ export type ImportSpec = {
   /** Each section becomes its own top-level frame, side by side, instead of one page that stacks them. */
   screens?: boolean;
   /**
-   * Put the rebuilt page in place of the largest node on the page and hide that node. Defaults to true for a capture of a
-   * Figma Make embed, which is that node, and to false for any other page.
+   * Put the rebuilt page in place of the page's Figma Make embed and hide the embed. With no embed on the page, the output
+   * lands beside what the page holds. Defaults to true for a capture of a Figma Make embed, and to false for any other page.
    */
   replace?: boolean;
   /** Dimension variables by name. Paddings and gaps bind to the spacing variable of equal value, corners to the radius of equal value. */

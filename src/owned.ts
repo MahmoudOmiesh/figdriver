@@ -23,11 +23,8 @@ export function own<N extends Holder>(n: N, owner: string): N {
   return n;
 }
 
-/** Removes what `owner` left on the current page, and its variable collections and styles. */
-export async function removeOwned(owner: string) {
-  const owned = ownedBy(owner);
-  for (const n of figma.currentPage.children) if (owned(n)) n.remove();
-  for (const c of await figma.variables.getLocalVariableCollectionsAsync()) if (owned(c)) c.remove();
+/** What `owner` has built: its nodes on `page`, its variable collections and its styles. */
+export async function ownedItems(owner: string, page: PageNode) {
   const styles = [...(await figma.getLocalTextStylesAsync()), ...(await figma.getLocalEffectStylesAsync()), ...(await figma.getLocalPaintStylesAsync())];
-  for (const s of styles) if (owned(s)) s.remove();
+  return [...page.children, ...(await figma.variables.getLocalVariableCollectionsAsync()), ...styles].filter(ownedBy(owner));
 }

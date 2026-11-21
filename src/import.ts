@@ -3,7 +3,7 @@ import { filled, fontStyle, foundationsOf, iconKey, runKey, strokeWidth, svgColo
 import { createKit } from "./kit";
 import { isAbsolute, layoutOf, normalize, paintOrder, type Container, type Layout, type Parent, type Place } from "./layout";
 import { nameOf, textName } from "./naming";
-import { own, ownedBy, ownerOf, read, removeOwned, write } from "./owned";
+import { own, ownedBy, ownedItems, read, write } from "./owned";
 import { textOf, walk, type El, type FrameEl, type ImageEl, type Run, type SvgEl, type TextEl } from "./snapshot";
 import type { ComponentRule, ImportSpec } from "./spec";
 
@@ -68,23 +68,40 @@ function layoutComponentsPage(parent: BaseNode & ChildrenMixin, groups: Record<s
   }
 }
 
-/** Replaces the previous import of this spec. A failed run removes everything it created. The previous import is gone by then. */
+/**
+ * Builds on a page of its own and replaces the previous import of this spec only once the new one is complete.
+ * A failed run removes what it created, leaves everything else as it was, and rethrows.
+ */
 async function run(spec: ImportSpec) {
-  const previous = figma.currentPage.children.find((n) => ownedBy(spec.name)(n) && read(n, "anchor"));
-  const anchor: Vector | undefined = previous && JSON.parse(read(previous, "anchor"));
-  await removeOwned(spec.name);
-  const before = new Set(figma.currentPage.children.map((n) => n.id));
-  try {
-    return await importInto(spec, anchor);
-  } catch (e) {
-    for (const n of figma.currentPage.children) if (!before.has(n.id)) n.remove();
-    await removeOwned(spec.name);
-    throw e;
-  }
+  const home = figma.currentPage;
+  const previous = await ownedItems(spec.name, home);
+  const anchored = previous.find((x) => read(x, "anchor"));
+  const anchor: Vector | undefined = anchored && JSON.parse(read(anchored, "anchor"));
+  const ids = new Set(previous.map((x) => x.id));
+  const removeOwned = async (old: boolean) => {
+    for (const x of await ownedItems(spec.name, home)) if (ids.has(x.id) === old) x.remove();
+  };
+  const stage = figma.createPage();
+  stage.name = `${spec.name} (d2f build in progress)`;
+  await figma.setCurrentPageAsync(stage);
+  const summary = await importInto(spec, home, anchor)
+    .catch(async (e) => {
+      await removeOwned(false);
+      throw e;
+    })
+    .finally(async () => {
+      await figma.setCurrentPageAsync(home);
+      stage.remove();
+    });
+  await removeOwned(true);
+  return summary;
 }
 
-/** `kept` is where an earlier run put the rebuilt page. Without it, the page takes the place of the largest node on the page, which is hidden. */
-async function importInto(spec: ImportSpec, kept?: Vector) {
+/**
+ * Builds on the current page, then places the output on `home`. `kept` is where an earlier run put the rebuilt page.
+ * Without it, a rebuild of a Figma Make embed takes the embed's place and hides it.
+ */
+async function importInto(spec: ImportSpec, home: PageNode, kept?: Vector) {
   const owned = ownedBy(spec.name);
   const tag = <N extends BaseNode>(n: N) => own(n, spec.name);
   const root = normalize(spec.snapshot.root);
@@ -387,7 +404,7 @@ async function importInto(spec: ImportSpec, kept?: Vector) {
       }
     }
     const live = [];
-    for (const f of figma.currentPage.flowStartingPoints) if (await figma.getNodeByIdAsync(f.nodeId)) live.push(f);
+    for (const f of figma.currentPage.flowStartingPoints) if (f.name !== spec.name && (await figma.getNodeByIdAsync(f.nodeId))) live.push(f);
     figma.currentPage.flowStartingPoints = [...live, { nodeId: pages[0].id, name: spec.name }];
   }
 
@@ -571,12 +588,13 @@ async function importInto(spec: ImportSpec, kept?: Vector) {
   }
   const luminance = (c: RGB) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
 
+  await figma.setCurrentPageAsync(home);
   const others = figma.currentPage.children.filter((n) => !owned(n));
   let x = Math.max(0, ...others.map((n) => n.x + n.width)) + 400;
-  // A Make embed is the source of its own rebuild, so the rebuild takes its place: the largest node no run built.
-  // Any other page lands beside what the file holds.
+  // A Make embed is the source of its own rebuild, so the rebuild takes its place. Any other page lands beside what the file holds.
+  // The plugin typings do not list the embed's node type.
   const replace = spec.replace ?? spec.snapshot.url.includes(".figma.site");
-  const source = kept || !replace ? undefined : others.filter((n) => !ownerOf(n)).reduce<SceneNode | undefined>((big, n) => (!big || n.width * n.height > big.width * big.height ? n : big), undefined);
+  const source = kept || !replace ? undefined : others.find((n) => (n.type as string) === "CODE_INSTANCE");
   const anchor = kept ?? (source && { x: source.x, y: source.y });
   const y = anchor?.y ?? 0;
   const PAD = 80;
