@@ -31,20 +31,22 @@ npx d2f browser    # a separate browser profile: the person logs in to Figma the
 npx d2f doctor     # done when it prints three ✓ lines
 ```
 
+`doctor`, `capture`, `run`, `audit`, `export`, `parity`, `shot`, `eval`, and `build` take `--json`: they then print one JSON object on stdout (the types are in `cli/result.ts`), send the lines meant for people to stderr, and exit 0 only when the object says `"ok": true`.
+
 Without an install, `npx design-to-figma <command>` (or `pnpm dlx`, `yarn dlx`, `bunx`) runs the same commands. `npx d2f` with no arguments lists every command. Keep the browser window visible while commands run: a background tab is throttled, and commands time out.
 
 ## Rebuild a page
 
 Each design is a folder you name, relative to where you run the command, such as `./landing`. Everything a command writes for a design lands inside its folder. `examples/lumen` is a complete example: its source page, its spec, and its capture.
 
-1. **Capture the page.** `npx d2f capture <dir> <url | file.html[#hash]>` renders it at 1440x900 and writes `snapshot.json`, the images, `assets.gen.ts`, `ref/page.png`, and a starter `index.ts` when the folder has none. Lines that start with `!` name things the importer cannot carry over. If the page is yours, fix them and capture again.
+1. **Capture the page.** `npx d2f capture <dir> <url | file.html[#hash]>` renders it at 1440x900 and writes `snapshot.json`, the images, `assets.gen.ts`, `ref/page.png`, and a starter `index.ts` when the folder has none. SVG, WebP, AVIF, and GIF images become PNG. An image that cannot be read is left out with a warning. A capture that fails leaves the previous one in place. Lines that start with `!` name things the importer cannot carry over. If the page is yours, fix them and capture again.
 2. **Read the page's structure.** `npx d2f outline <dir>` prints its tags and classes as a tree, with each icon's path data and the page's color tokens.
 3. **Write the spec**, `<dir>/index.ts`. See [Write the spec](#write-the-spec).
-4. **Build it.** `npx d2f run <dir>` builds the design in the open Figma file, audits it, and exports every screen to `<dir>/out/screens/`. It exits 0 only when there are no fallbacks and the audit is clean. Otherwise it leaves earlier output alone and keeps the build on a page named `<name> (d2f draft)`. Fix the spec and rerun until it exits 0.
-5. **Compare it with the source.** `npx d2f parity <dir>` writes one image per section to `<dir>/out/parity/`, each showing source, rebuild, and diff side by side. Open every image. Done when the diffs show only the faint outlines of text. Figma draws glyphs slightly wider than Chrome, so 1 to 2% mismatch is the floor on text-heavy sections, and a low number can still hide a block that moved.
+4. **Build it.** `npx d2f run <dir> [--page <name>]` builds the design in the open Figma file, on the current page or the named one (created if missing), audits it, and exports every screen to `<dir>/out/screens/`. It exits 0 only when there are no fallbacks and the audit is clean. Otherwise it leaves earlier output alone and keeps the build on a page named `<name> (d2f draft)`. Fix the spec and rerun until it exits 0.
+5. **Compare it with the source.** `npx d2f parity <dir>` writes one image per section to `<dir>/out/parity/`, each showing source, rebuild, and diff side by side. Where the rebuild and the source differ in size, the area only one of them covers counts as mismatch. Open every image. Done when the diffs show only the faint outlines of text. Figma draws glyphs slightly wider than Chrome, so 1 to 2% mismatch is the floor on text-heavy sections, and a low number can still hide a block that moved.
 6. **Show the person** the PNGs in `<dir>/out/screens/` and the parity images.
 
-A run replaces what an earlier run of the same spec `name` built on the current page, and the variables and styles it made. It refuses when that output changed since it was built, or when the name already has output on another page. `--force` replaces it anyway, edits included, so ask the person first. To keep edited output, give the spec a new `name`.
+A run replaces what an earlier run of the same spec `name` built on the page it builds on, and the variables and styles it made. It refuses when that output changed since it was built, or when the name already has output on another page. `--force` replaces it anyway, edits included, so ask the person first. To keep edited output, give the spec a new `name`.
 
 ## Write the spec
 
@@ -101,7 +103,7 @@ When you write the source page yourself, these choices decide the quality of the
 ## Other uses
 
 - **Figma Make embeds.** `npx d2f capture <dir>` with no source captures the Make preview running in the open file, which has no layers of its own.
-- **Scripting any Figma or FigJam file.** `npx d2f eval -e '<code>'` runs Plugin API code and prints its result. Read [docs/figma-api.md](docs/figma-api.md) first.
+- **Scripting any Figma or FigJam file.** `npx d2f eval -e '<code>' [--page <name>]` runs Plugin API code and prints its result. Read [docs/figma-api.md](docs/figma-api.md) first.
 - **Without the debugging browser.** `npx d2f build <dir>` writes `<dir>/out/<name>.js`, which you can paste into the browser console of a Figma file, and `<dir>/out/plugin/`, which loads as a development plugin through its `manifest.json`.
 
 ## Trust and safety

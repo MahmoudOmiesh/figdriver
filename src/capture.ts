@@ -1,4 +1,5 @@
 // Serializes the rendered page it runs in. `bun d2f capture` bundles this file and evaluates it in the page.
+import { splitTop } from "./css";
 import type { Asset, Box, Capture, El, Pseudo, Run, Style } from "./snapshot";
 
 const px = (v: string) => parseFloat(v) || 0;
@@ -227,18 +228,63 @@ async function capture(): Promise<Capture> {
   const root = el(document.body)!;
   const assets: Record<string, Asset> = {};
   const bytes: Record<string, string> = {};
+  const skipped: { url: string; reason: string }[] = [];
   for (const [name, url] of assetUrls) {
-    const blob = await (await fetch(url)).blob();
-    const buf = new Uint8Array(await blob.arrayBuffer());
-    let s = "";
-    for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode(...buf.subarray(i, i + 0x8000));
-    bytes[name] = btoa(s);
-    const img = new Image();
-    img.src = url;
-    await img.decode();
-    assets[name] = { url, mime: blob.type, size: [img.naturalWidth, img.naturalHeight] };
+    try {
+      const { blob, size } = await imageOf(url);
+      const buf = new Uint8Array(await blob.arrayBuffer());
+      let s = "";
+      for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+      bytes[name] = btoa(s);
+      assets[name] = { url, mime: blob.type, size };
+    } catch (e) {
+      skipped.push({ url, reason: e instanceof Error ? e.message : String(e) });
+    }
   }
-  return { snapshot: { url: location.href, viewport: [innerWidth, document.documentElement.scrollHeight], tokens, root, assets }, bytes };
+  const snapshot = { url: location.href, viewport: [innerWidth, document.documentElement.scrollHeight] as [number, number], tokens, root: withoutImages(root, (name) => !assets[name]), assets };
+  return { snapshot, bytes, skipped };
+}
+
+/**
+ * An image's bytes as PNG or JPEG, with its natural size. Other formats the browser can decode, such as SVG, WebP, AVIF and GIF,
+ * are drawn to a canvas and read back as PNG. A fetch the page's origin refuses falls back to the image the page already loaded.
+ */
+async function imageOf(url: string) {
+  const response = await fetch(url).catch(() => undefined);
+  if (response && !response.ok) throw new Error(`HTTP ${response.status}`);
+  const blob = await response?.blob();
+  const local = blob ? URL.createObjectURL(blob) : url;
+  try {
+    const img = new Image();
+    img.src = local;
+    await img.decode();
+    const size: [number, number] = [img.naturalWidth, img.naturalHeight];
+    if (blob && /^image\/(png|jpeg)$/.test(blob.type)) return { blob, size };
+    if (!size[0] || !size[1]) throw new Error("it has no intrinsic size to draw it at");
+    const canvas = Object.assign(document.createElement("canvas"), { width: size[0], height: size[1] });
+    canvas.getContext("2d")!.drawImage(img, 0, 0);
+    const png = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/png"));
+    if (!png) throw new Error("the browser could not encode it as PNG");
+    return { blob: png, size };
+  } finally {
+    if (blob) URL.revokeObjectURL(local);
+  }
+}
+
+/** The tree without the images that could not be read: an image element becomes an empty frame, and a background drops that layer. */
+function withoutImages(e: El, missing: (name: string) => boolean): El {
+  if (e.kind === "image") {
+    if (!missing(e.image)) return e;
+    return { tag: e.tag, cls: e.cls, box: e.box, style: e.style, label: e.label, kind: "frame", children: [], pseudos: [], bgImages: [] };
+  }
+  if (e.kind !== "frame") return e;
+  const children = e.children.map((c) => withoutImages(c, missing));
+  if (!e.bgImages.some(missing)) return { ...e, children };
+  let url = 0;
+  const keep = splitTop(e.style.bgImage).map((layer) => !layer.startsWith("url(") || !missing(e.bgImages[url++]));
+  const pick = (list: string, fallback: string) => splitTop(list).filter((_, i) => keep[i] ?? true).join(", ") || fallback;
+  const style = { ...e.style, bgImage: pick(e.style.bgImage, "none"), bgSize: pick(e.style.bgSize, "auto"), bgPos: pick(e.style.bgPos, "0% 0%") };
+  return { ...e, children, style, bgImages: e.bgImages.filter((n) => !missing(n)) };
 }
 
 Object.assign(globalThis, { designCapture: capture() });

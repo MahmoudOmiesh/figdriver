@@ -130,6 +130,16 @@ describe("parity", () => {
     expect(mismatch).toBe(0.5);
     expect(pixel(sheet, 20, 15)).toEqual([255, 255, 255]);
   });
+
+  test("compares a rebuild larger than the source over both sizes, counting what only the rebuild covers as mismatch", () => {
+    const wide = new PNG({ width: 30, height: 20 });
+    wide.data.fill(255);
+    PNG.bitblt(page, wide, 10, 5, 20, 20, 0, 0);
+    const { sheet, mismatch, compared } = compareSection(page, [10, 5, 20, 20], wide);
+    expect(compared).toEqual([30, 20]);
+    expect(mismatch).toBe(200 / 600);
+    expect(PNG.sync.read(sheet).width).toBe(90);
+  });
 });
 
 describe("Figma tab matching", () => {

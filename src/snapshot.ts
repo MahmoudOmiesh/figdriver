@@ -12,8 +12,11 @@ export type Snapshot = {
 
 export type Asset = { url: string; mime: string; /** Natural [width, height]. */ size: [number, number] };
 
-/** What src/capture.ts resolves to in the page: the snapshot plus base64 bytes per asset name. */
-export type Capture = { snapshot: Snapshot; bytes: Record<string, string> };
+/**
+ * What src/capture.ts resolves to in the page: the snapshot plus base64 PNG or JPEG bytes per asset name, and the images it left
+ * out because they could not be read.
+ */
+export type Capture = { snapshot: Snapshot; bytes: Record<string, string>; skipped: { url: string; reason: string }[] };
 
 export type Box = [x: number, y: number, w: number, h: number];
 

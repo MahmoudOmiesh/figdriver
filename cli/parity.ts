@@ -21,20 +21,26 @@ function region(png: PNG, x: number, y: number, w: number, h: number) {
   return out;
 }
 
-/** Crops the page to the section's box, and returns `source | rebuilt | diff` side by side with the share of pixels that differ. */
+/**
+ * Crops the page to the section's box and compares it with the rebuild over the union of both sizes, so area only one of them
+ * covers counts as mismatch. Returns `source | rebuilt | diff` side by side, the share of pixels that differ, and the compared size.
+ */
 export function compareSection(page: PNG, [x, y, w, h]: number[], rebuilt: PNG) {
+  const [cw, ch] = [Math.max(w, rebuilt.width), Math.max(h, rebuilt.height)];
   const source = region(page, x, y, w, h);
-  const built = region(rebuilt, 0, 0, w, h);
-  const diff = new PNG({ width: w, height: h });
+  const [a, b] = [region(source, 0, 0, cw, ch), region(rebuilt, 0, 0, cw, ch)];
+  const diff = new PNG({ width: cw, height: ch });
   let differing = 0;
-  for (let o = 0; o < source.data.length; o += 4) {
-    const differs = [0, 1, 2].some((c) => Math.abs(source.data[o + c] - built.data[o + c]) > FUZZ);
+  for (let o = 0; o < a.data.length; o += 4) {
+    const [i, j] = [(o / 4) % cw, Math.floor(o / 4 / cw)];
+    const outside = i >= w || j >= h || i >= rebuilt.width || j >= rebuilt.height;
+    const differs = outside || [0, 1, 2].some((c) => Math.abs(a.data[o + c] - b.data[o + c]) > FUZZ);
     if (differs) differing++;
     const tint = differs ? HIGHLIGHT : LOWLIGHT;
-    for (let c = 0; c < 3; c++) diff.data[o + c] = Math.round(0.2 * source.data[o + c] + 0.8 * tint[c]);
+    for (let c = 0; c < 3; c++) diff.data[o + c] = Math.round(0.2 * a.data[o + c] + 0.8 * tint[c]);
     diff.data[o + 3] = 255;
   }
-  const sheet = new PNG({ width: 3 * w, height: h });
-  for (const [k, img] of [source, built, diff].entries()) PNG.bitblt(img, sheet, 0, 0, w, h, k * w, 0);
-  return { sheet: PNG.sync.write(sheet), mismatch: differing / (w * h) };
+  const sheet = new PNG({ width: 3 * cw, height: ch });
+  for (const [k, img] of [a, b, diff].entries()) PNG.bitblt(img, sheet, 0, 0, cw, ch, k * cw, 0);
+  return { sheet: PNG.sync.write(sheet), mismatch: differing / (cw * ch), compared: [cw, ch] as [number, number] };
 }

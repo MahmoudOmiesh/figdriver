@@ -1,0 +1,84 @@
+import { describe, expect, mock, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { auditReport, screenFiles, type Audit } from "../cli/result";
+import { starter } from "../cli/starter";
+import { normalize } from "../src/layout";
+import type { Snapshot } from "../src/snapshot";
+import { assignRules, type ImportSpec } from "../src/spec";
+import { frame, page, words } from "./fixture";
+
+const d2f = (...args: string[]) =>
+  spawnSync("bun", [resolve(import.meta.dirname, "../cli/main.ts"), ...args], { encoding: "utf8", env: { ...process.env, CDP_PORT: "1" } });
+
+describe("--json", () => {
+  test("a failure prints one JSON object on stdout with the reason, and exits 1", () => {
+    const { stdout, status } = d2f("audit", "--json");
+    expect(status).toBe(1);
+    expect(JSON.parse(stdout)).toEqual({ command: "audit", ok: false, error: expect.stringContaining("No debugging browser on port 1") });
+  });
+
+  test("a build prints its result as one JSON object, listing the files it wrote", () => {
+    const { stdout, status } = d2f("build", "examples/lumen", "--json");
+    expect(status).toBe(0);
+    const result = JSON.parse(stdout);
+    expect(result).toMatchObject({ command: "build", ok: true, design: "lumen" });
+    expect(result.files).toContain("examples/lumen/out/plugin/code.js");
+  });
+});
+
+describe("audit", () => {
+  const audit = (owners: string[], framesWithoutAutoLayout: string[] = []): Audit => ({
+    owners, frames: 1, texts: 0, instances: 0,
+    problems: { framesWithoutAutoLayout, textsWithoutStyle: [], detachedInstances: [], rawPaintsOnTokenColors: [] },
+    rawPaints: { translucentTokenColors: 0, offToken: 0, offTokenColors: [] },
+  });
+
+  test("of a named design with no output fails, saying so, instead of reading as clean", () => {
+    expect(() => auditReport(audit([]), "landing")).toThrow('no output of the design "landing"');
+  });
+
+  test("of the whole file with nothing built finds nothing, which is not a failure", () => {
+    expect(auditReport(audit([]), null)).toMatchObject({ found: false, clean: true });
+  });
+
+  test("is clean only when every problem list is empty", () => {
+    expect(auditReport(audit(["Landing"], ["Hero › Row"]), "landing").clean).toBe(false);
+    expect(auditReport(audit(["Landing"]), "landing").clean).toBe(true);
+  });
+});
+
+describe("screen files", () => {
+  test("screens whose names slug alike each get their node id, so none overwrites another", () => {
+    const files = screenFiles("out", [{ name: "Home", id: "1:2" }, { name: "home!", id: "3:4" }, { name: "Pricing", id: "5:6" }]);
+    expect(files).toEqual(["out/home-1-2.png", "out/home-3-4.png", "out/pricing.png"]);
+  });
+});
+
+describe("starter spec", () => {
+  /** Runs the generated index.ts with the engine replaced by a stub, and returns the spec it passes to importDesign. */
+  async function specOf(snapshot: Snapshot) {
+    // Inside the package, so the spec's import of "design-to-figma" resolves, to the stub below.
+    const dir = mkdtempSync(join(import.meta.dirname, ".starter-"));
+    try {
+      writeFileSync(join(dir, "snapshot.json"), JSON.stringify(snapshot));
+      writeFileSync(join(dir, "assets.gen.ts"), "export const images = {};\n");
+      writeFileSync(join(dir, "index.ts"), starter("plain-page", snapshot));
+      let spec: ImportSpec | undefined;
+      mock.module("design-to-figma", () => ({ importDesign: (s: ImportSpec) => (spec = s) }));
+      await import(join(dir, "index.ts"));
+      return spec!;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("for a page without classes gives one section per top-level element, and the rules match them", async () => {
+    const block = (tag: string, y: number, h: number) => frame(tag, [0, y, 1440, h], {}, [frame("div", [120, y + 20, 1200, h - 40], {}, [words("p", tag)])]);
+    const snapshot = page(frame("body", [0, 0, 1440, 900], {}, [block("header", 0, 100), block("main", 100, 700), block("div", 800, 100)]));
+    const spec = await specOf(snapshot);
+    const { sectionRules } = assignRules(spec, normalize(spec.snapshot.root));
+    expect(sectionRules.map((r) => r.name)).toEqual(["Section/Header", "Section/Main", "Section/Frame"]);
+  });
+});

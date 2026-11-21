@@ -121,7 +121,7 @@ async function run(spec: ImportSpec, force: boolean) {
     const fingerprint = await fingerprintOf(output, spec.name);
     for (const n of output) write(n, "fingerprint", fingerprint);
     figma.notify(`${spec.name} imported: ${summary.components} components, ${summary.instances} instances`);
-    return { ...summary, outcome, page: home.name, message: undefined, audit: { owners: [spec.name], ...audit } };
+    return { ...summary, outcome, draft: null, message: undefined, audit: { owners: [spec.name], ...audit } };
   }
   const draft = figma.createPage();
   draft.name = draftName;
@@ -132,7 +132,7 @@ async function run(spec: ImportSpec, force: boolean) {
   }
   const message = why(outcome, spec.name, observed.otherPage);
   figma.notify(message, { error: true });
-  return { ...summary, outcome, page: draftName, message, audit: { owners: [draftName], ...audit } };
+  return { ...summary, outcome, draft: { name: draft.name, id: draft.id }, message, audit: { owners: [draftName], ...audit } };
 }
 
 async function otherPageOf(owner: string, home: PageNode) {

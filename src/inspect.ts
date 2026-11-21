@@ -14,10 +14,31 @@ async function ownedRoots(design: string | null) {
 
 const png = async (n: SceneNode, scale: number) => figma.base64Encode(await n.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: scale } }));
 
-/** Which file a command is about to touch, who else is in it, and whose output it already holds. */
-async function status() {
+/** Who is in the file, or null where the editor does not say: the typings document `activeUsers` for FigJam only. */
+function users() {
+  try {
+    return figma.activeUsers?.map((u) => u.name) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Which file and page a command is about to touch, who else is in it, and whose output it already holds. `page` names the page to
+ * make current first, created when `create` is set.
+ */
+async function status(page: string | null = null, create = false) {
+  if (page !== null) {
+    let target = figma.root.children.find((p) => p.name === page);
+    if (!target && !create) throw new Error(`The file has no page named "${page}". Its pages: ${figma.root.children.map((p) => `"${p.name}"`).join(", ")}`);
+    if (!target) {
+      target = figma.createPage();
+      target.name = page;
+    }
+    await figma.setCurrentPageAsync(target);
+  }
   const owners = [...new Set((await ownedRoots(null)).map(ownerOf))];
-  return { file: figma.root.name, editor: figma.editorType, page: figma.currentPage.name, users: figma.activeUsers.map((u) => u.name), owners };
+  return { file: figma.root.name, editor: figma.editorType, page: { name: figma.currentPage.name, id: figma.currentPage.id }, users: users(), owners };
 }
 
 async function audit(design: string | null) {
@@ -25,12 +46,14 @@ async function audit(design: string | null) {
   return { owners: [...new Set(roots.map(ownerOf))], ...(await auditOf(roots)) };
 }
 
-/** Every screen built, as base64 PNG by name: the frames that sit directly in a section. Across designs, the owner leads the name. */
+/** Every screen built, as base64 PNG: the frames that sit directly in a section. Across designs, the owner leads the name. */
 async function screens(design: string | null, scale: number) {
-  const out: Record<string, string> = {};
+  const out: { name: string; id: string; png: string }[] = [];
   for (const root of await ownedRoots(design)) {
     if (root.type !== "SECTION") continue;
-    for (const frame of root.children) if (frame.type === "FRAME") out[design ? frame.name : `${ownerOf(root)} ${frame.name}`] = await png(frame, scale);
+    for (const frame of root.children) {
+      if (frame.type === "FRAME") out.push({ name: design ? frame.name : `${ownerOf(root)} ${frame.name}`, id: frame.id, png: await png(frame, scale) });
+    }
   }
   return out;
 }
@@ -43,11 +66,11 @@ async function node(id: string, scale: number) {
 
 /** Each section a design rebuilt, at 1x, beside the box it had in the source page, for a pixel comparison. */
 async function sections(design: string) {
-  const out: { name: string; box: [number, number, number, number]; size: [number, number]; png: string }[] = [];
+  const out: { name: string; id: string; box: [number, number, number, number]; png: string }[] = [];
   for (const root of await ownedRoots(design)) {
     if (!("findAll" in root)) continue;
     for (const n of root.findAll((d) => d.type === "INSTANCE" && !!read(d, "box"))) {
-      out.push({ name: n.name, box: JSON.parse(read(n, "box")), size: [n.width, n.height], png: await png(n, 1) });
+      out.push({ name: n.name, id: n.id, box: JSON.parse(read(n, "box")), png: await png(n, 1) });
     }
   }
   return out;

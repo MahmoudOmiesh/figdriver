@@ -1,40 +1,42 @@
 #!/usr/bin/env node
 import { build as esbuild, type Plugin } from "esbuild-wasm";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { PNG } from "pngjs";
 import type { Api } from "../src/inspect";
-import { nameOf, titleCase } from "../src/naming";
-import { drafted, type Outcome } from "../src/rerun";
+import { drafted } from "../src/rerun";
 import type { Capture, Snapshot } from "../src/snapshot";
 import { connect, figma, figmaTarget, isMakePreview, isolatedTab, launch, Problem, running, targets, type Session } from "./cdp";
 import { lint } from "./lint";
 import { outline } from "./outline";
 import { compareSection } from "./parity";
+import {
+  auditReport, screenFiles, slug, type AuditReport, type AuditResult, type BuildResult, type CaptureResult, type DoctorResult, type ErrorResult,
+  type EvalResult, type ExportResult, type FileRef, type Imported, type ParityResult, type ParitySection, type Result, type RunResult, type Screen,
+  type ShotResult,
+} from "./result";
+import { starter } from "./starter";
 
 /** The engine's own files. Every path the user types is relative to where they stand. */
 const SRC = resolve(import.meta.dirname, "../src");
 
-type Flags = { viewport: string; scale: string; depth?: string; expression?: string; force?: boolean };
-type Command = { args: string; about: string; run(args: string[], flags: Flags): Promise<void> };
-type Audit = Awaited<ReturnType<Api["audit"]>>;
-/** What a design bundle resolves to. Imports report fallbacks, elements that matched a component but could not be an instance of it, and warnings: rules skipped and backgrounds left out. */
-type Summary = Record<string, unknown> & { fallbacks?: number; fallbackRules?: string[]; fallbackReasons?: string[]; unknownTextProperties?: string[]; warnings?: string[] };
-/** What a run reports beyond its build summary: where the output is, and why it is a draft when it is one. */
-type Run = Summary & { outcome: Outcome; page: string; message?: string; audit: Audit };
+type Flags = { viewport: string; scale: string; depth?: string; expression?: string; page?: string; json?: boolean; force?: boolean };
+type Command = { args: string; about: string; run(args: string[], flags: Flags): Promise<Result | void> };
 
 const SERVE_PORT = 4873;
-const IMAGE_EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg" };
+const BUNDLE_SECONDS = 60;
 /** Browsers refuse stylesheets and module scripts served with the wrong type. */
 const MIME: Record<string, string> = {
   ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".mjs": "text/javascript", ".json": "application/json",
   ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
   ".avif": "image/avif", ".ico": "image/x-icon", ".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf", ".otf": "font/otf",
 };
-const slug = (name: string) => name.replace(/[^\w]+/g, "-").replace(/^-|-$/g, "").toLowerCase();
+
+/** Lines for a person. With --json they go to stderr, so stdout holds only the result. */
+const say = (line: string) => (values.json ? console.error : console.log)(line);
 
 /** A design is a folder. Its name, which owns what a run builds, is the folder's name. */
 function designOf(dir: string | undefined) {
@@ -53,8 +55,19 @@ const engine: Plugin = {
   },
 };
 
+/** esbuild-wasm runs in a child process, and where that process cannot start, the build waits forever without a timeout. */
 async function bundle(entry: string, define: Record<string, string> = {}) {
-  const result = await esbuild({ entryPoints: [entry], bundle: true, write: false, format: "iife", platform: "browser", define, plugins: [engine], tsconfigRaw: {}, logLevel: "silent" });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stalled = new Promise<never>((_, fail) => {
+    timer = setTimeout(() => fail(new Problem(
+      `Bundling ${entry} did not finish in ${BUNDLE_SECONDS}s: esbuild-wasm's child process did not answer. ` +
+      "Check that `node node_modules/esbuild-wasm/bin/esbuild --version` prints a version, reinstall the package, or run d2f with another Node release (22 or later).",
+    )), BUNDLE_SECONDS * 1000);
+  });
+  const result = await Promise.race([
+    esbuild({ entryPoints: [entry], bundle: true, write: false, format: "iife", platform: "browser", define, plugins: [engine], tsconfigRaw: {}, logLevel: "silent" }),
+    stalled,
+  ]).finally(() => clearTimeout(timer));
   return result.outputFiles[0].text;
 }
 
@@ -80,15 +93,17 @@ function writeAssets(root: string) {
 
 const MANIFEST = { name: "Design to Figma", id: "design-to-figma-local", api: "1.0.0", main: "code.js", editorType: ["figma"], documentAccess: "dynamic-page" };
 
-/** Writes `out/<name>.js` for the console and `out/plugin/` for a development plugin, both in the design's folder. */
+/** Writes `out/<name>.js` for the console and `out/plugin/` for a development plugin, both in the design's folder. Returns the files written. */
 async function build({ dir, name }: Design) {
   const entry = `${dir}/index.ts`;
   if (!existsSync(entry)) throw new Problem(`No ${entry}. A design needs one: see "Write the spec" in the README.`);
   writeAssets(dir);
   const define = { DESIGN: JSON.stringify(name) };
-  write(`${dir}/out/${name}.js`, await bundle(entry, { ...define, IS_PLUGIN: "false" }));
-  write(`${dir}/out/plugin/code.js`, await bundle(entry, { ...define, IS_PLUGIN: "true" }));
-  write(`${dir}/out/plugin/manifest.json`, `${JSON.stringify(MANIFEST, null, 2)}\n`);
+  const files = [`${dir}/assets.gen.ts`, `${dir}/out/${name}.js`, `${dir}/out/plugin/code.js`, `${dir}/out/plugin/manifest.json`];
+  write(files[1], await bundle(entry, { ...define, IS_PLUGIN: "false" }));
+  write(files[2], await bundle(entry, { ...define, IS_PLUGIN: "true" }));
+  write(files[3], `${JSON.stringify(MANIFEST, null, 2)}\n`);
+  return files;
 }
 
 // ---------- The Figma tab ----------
@@ -98,32 +113,42 @@ async function inspect<K extends keyof Api>(s: Session, name: K, ...args: Parame
   return (await s.evaluate(`d2f.${name}(${args.map((a) => JSON.stringify(a)).join(", ")})`, 300)) as Awaited<ReturnType<Api[K]>>;
 }
 
-/** Prints the audit and returns how many kinds of problem it found. */
-function report(a: Audit) {
-  if (!a.owners.length) {
-    console.log("audit: found nothing built by d2f");
-    return 0;
+/** The file a session is attached to. Its key is the part of the URL after /design/. */
+const fileOf = (s: Session, name: string): FileRef => ({ name, key: new URL(s.target.url).pathname.split("/")[2], url: s.target.url });
+
+/** Runs `use` on the open Figma file with its name, and detaches after. */
+async function withFigma<T>(use: (s: Session, file: FileRef) => Promise<T>) {
+  const s = await figma();
+  try {
+    return await use(s, fileOf(s, (await inspect(s, "status")).file));
+  } finally {
+    s.close();
   }
-  console.log(`audit: ${a.frames} frames, ${a.texts} texts, ${a.instances} instances, built by ${a.owners.join(", ")}`);
-  const problems = Object.entries(a.problems).filter(([, paths]) => paths.length);
-  for (const [name, paths] of problems) {
-    console.log(`  ✗ ${name} (${paths.length})`);
-    for (const p of paths.slice(0, 10)) console.log(`      ${p}`);
-  }
-  if (!problems.length) console.log("  ✓ every frame has auto layout, every text a text style, every instance its main, and no token color is painted raw");
-  const { offToken, offTokenColors, translucentTokenColors } = a.rawPaints;
-  if (offToken) console.log(`  · ${offToken} paints use ${offTokenColors.length} colors the theme never named: ${offTokenColors.slice(0, 12).join(" ")}`);
-  if (translucentTokenColors) console.log(`  · ${translucentTokenColors} translucent token colors stay raw, by design`);
-  return problems.length;
 }
 
-async function exportScreens(s: Session, dir: string, design: string | null, scale: number) {
-  const shots = await inspect(s, "screens", design, scale);
-  mkdirSync(dir, { recursive: true });
-  for (const [name, png] of Object.entries(shots)) {
-    write(`${dir}/${slug(name)}.png`, Buffer.from(png, "base64"));
-    console.log(`  ${dir}/${slug(name)}.png`);
+/** Prints the audit. Paths are cut at 10 per problem here; --json carries them all. */
+function report(a: AuditReport) {
+  if (!a.found) return say("audit: found nothing built by d2f");
+  say(`audit: ${a.frames} frames, ${a.texts} texts, ${a.instances} instances, built by ${a.owners.join(", ")}`);
+  for (const [name, paths] of Object.entries(a.problems).filter(([, paths]) => paths.length)) {
+    say(`  ✗ ${name} (${paths.length})`);
+    for (const p of paths.slice(0, 10)) say(`      ${p}`);
+    if (paths.length > 10) say(`      and ${paths.length - 10} more`);
   }
+  if (a.clean) say("  ✓ every frame has auto layout, every text a text style, every instance its main, and no token color is painted raw");
+  const { offToken, offTokenColors, translucentTokenColors } = a.rawPaints;
+  if (offToken) say(`  · ${offToken} paints use ${offTokenColors.length} colors the theme never named: ${offTokenColors.slice(0, 12).join(" ")}`);
+  if (translucentTokenColors) say(`  · ${translucentTokenColors} translucent token colors stay raw, by design`);
+}
+
+async function exportScreens(s: Session, dir: string, design: string | null, scale: number): Promise<Screen[]> {
+  const shots = await inspect(s, "screens", design, scale);
+  const files = screenFiles(dir, shots);
+  return shots.map(({ name, id, png }, i) => {
+    write(files[i], Buffer.from(png, "base64"));
+    say(`  ${files[i]}`);
+    return { name, id, file: files[i] };
+  });
 }
 
 /** Figma's own message for the commonest import failure does not say what to change. */
@@ -169,35 +194,23 @@ async function navigate(page: Session, url: string) {
   throw new Problem(`${url} did not finish loading in 30s.`);
 }
 
-/** A spec that builds as captured: one section per top-level element, matched by its first class. */
-function starter(name: string, snapshot: Snapshot) {
-  const top = snapshot.root.kind === "frame" ? snapshot.root.children.filter((el) => el.cls.length) : [];
-  return `import { importDesign, type Match } from "design-to-figma";
-import { images } from "./assets.gen";
-import snapshot from "./snapshot.json";
-
-const has = (cls: string): Match => (el) => el.cls.includes(cls);
-
-importDesign({
-  name: ${JSON.stringify(titleCase(name))},
-  snapshot,
-  images,
-  sections: [
-${top.map((el) => `    { name: ${JSON.stringify(nameOf(el))}, match: has(${JSON.stringify(el.cls[0])}) },\n`).join("")}  ],
-  components: [],
-});
-`;
-}
-
-async function capture(design: Design, source: string | undefined, viewport: string) {
+/**
+ * Captures into a temporary folder inside `dir` and moves the results into place only once all of them are written, so a capture
+ * that fails leaves the previous one whole.
+ */
+async function capture(design: Design, source: string | undefined, viewport: string): Promise<CaptureResult> {
   const { dir } = design;
   const [width, height] = viewport.split("x").map(Number);
   if (!width || !height) throw new Problem("--viewport takes WIDTHxHEIGHT, such as 1440x900");
-  const server = source && !/^https?:/.test(source) ? await serve(source) : undefined;
-  const tab = source ? await isolatedTab() : undefined;
+  mkdirSync(dir, { recursive: true });
+  const stage = mkdtempSync(join(dir, ".capture-"));
+  let server: Awaited<ReturnType<typeof serve>> | undefined;
+  let tab: Awaited<ReturnType<typeof isolatedTab>> | undefined;
   let page: Session | undefined;
   try {
-    if (tab && source) {
+    if (source) {
+      server = /^https?:/.test(source) ? undefined : await serve(source);
+      tab = await isolatedTab();
       page = tab.page;
       await page.front();
       // A fixed viewport, 1x pixels and no motion make two captures of the same page equal.
@@ -212,32 +225,51 @@ async function capture(design: Design, source: string | undefined, viewport: str
       page = await connect(embed);
     }
     await page.evaluate(await bundle(`${SRC}/capture.ts`));
-    const { snapshot, bytes } = (await page.evaluate("designCapture", 180)) as Capture;
+    const { snapshot, bytes, skipped } = (await page.evaluate("designCapture", 180)) as Capture;
 
-    rmSync(`${dir}/assets/img`, { recursive: true, force: true });
-    mkdirSync(`${dir}/assets/img`, { recursive: true });
-    for (const [name, asset] of Object.entries(snapshot.assets)) {
-      const ext = IMAGE_EXT[asset.mime];
-      if (!ext) throw new Problem(`${asset.url} is ${asset.mime}. Only PNG and JPEG images import.`);
-      write(`${dir}/assets/img/${name}.${ext}`, Buffer.from(bytes[name], "base64"));
-    }
-    write(`${dir}/snapshot.json`, JSON.stringify(snapshot));
-    writeAssets(dir);
-    console.log(`${dir}/snapshot.json  ${snapshot.viewport.join("×")}, ${Object.keys(snapshot.assets).length} images, ${Object.keys(snapshot.tokens).length} tokens`);
-
+    const moved = ["assets/img", "snapshot.json"];
+    mkdirSync(`${stage}/assets/img`, { recursive: true });
+    const images = Object.entries(snapshot.assets).map(([name, asset]) => {
+      const file = `assets/img/${name}.${asset.mime === "image/jpeg" ? "jpg" : "png"}`;
+      write(`${stage}/${file}`, Buffer.from(bytes[name], "base64"));
+      return `${dir}/${file}`;
+    });
+    write(`${stage}/snapshot.json`, JSON.stringify(snapshot));
     if (tab) {
       // The whole scrollable page, since screens laid side by side run wider than the viewport.
       const [w, h] = (await page.evaluate("[document.documentElement.scrollWidth, document.documentElement.scrollHeight]")) as [number, number];
       const { data } = await page.send<{ data: string }>("Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip: { x: 0, y: 0, width: w, height: h, scale: 1 } }, 60);
-      write(`${dir}/ref/page.png`, Buffer.from(data, "base64"));
-      console.log(`${dir}/ref/page.png  the page as the browser drew it, for \`d2f parity ${dir}\``);
+      write(`${stage}/ref/page.png`, Buffer.from(data, "base64"));
+      moved.push("ref/page.png");
     }
-    for (const warning of lint(snapshot)) console.log(`! ${warning}`);
+    for (const path of moved) {
+      rmSync(`${dir}/${path}`, { recursive: true, force: true });
+      mkdirSync(dirname(`${dir}/${path}`), { recursive: true });
+      renameSync(`${stage}/${path}`, `${dir}/${path}`);
+    }
+    writeAssets(dir);
+    const files = [...images, `${dir}/snapshot.json`, `${dir}/assets.gen.ts`];
+    say(`${dir}/snapshot.json  ${snapshot.viewport.join("×")}, ${images.length} images, ${Object.keys(snapshot.tokens).length} tokens`);
+    const reference = tab ? `${dir}/ref/page.png` : null;
+    if (reference) {
+      files.push(reference);
+      say(`${reference}  the page as the browser drew it, for \`d2f parity ${dir}\``);
+    }
+    const warnings = [...skipped.map(({ url, reason }) => `Image ${url} was left out: ${reason}.`), ...lint(snapshot)];
+    for (const warning of warnings) say(`! ${warning}`);
+    let spec: string | null = null;
     if (!existsSync(`${dir}/index.ts`)) {
-      write(`${dir}/index.ts`, starter(design.name, snapshot));
-      console.log(`${dir}/index.ts  a starter spec. Next: d2f outline ${dir}, then fill in its sections and components`);
+      spec = `${dir}/index.ts`;
+      write(spec, starter(design.name, snapshot));
+      files.push(spec);
+      say(`${spec}  a starter spec. Next: d2f outline ${dir}, then fill in its sections and components`);
     }
+    return {
+      command: "capture", ok: true, dir, source: source ?? "Figma Make embed", snapshot: `${dir}/snapshot.json`, viewport: snapshot.viewport,
+      tokens: Object.keys(snapshot.tokens).length, images, skippedImages: skipped, reference, starter: spec, warnings, files,
+    };
   } finally {
+    rmSync(stage, { recursive: true, force: true });
     if (tab) await tab.close();
     else page?.close();
     server?.stop();
@@ -246,27 +278,27 @@ async function capture(design: Design, source: string | undefined, viewport: str
 
 // ---------- Parity ----------
 
-async function parity({ dir, name }: Design) {
+async function parity({ dir, name }: Design): Promise<ParityResult> {
   const reference = `${dir}/ref/page.png`;
   if (!existsSync(reference)) throw new Problem(`No ${reference}. \`d2f capture\` saves one from a URL or file. For a Figma Make embed, export it as docs/figma-api.md describes.`);
-  const s = await figma();
-  const sections = await inspect(s, "sections", name).finally(s.close);
-  if (!sections.length) throw new Problem(`The open file holds no sections built from ${dir}. Build it first: d2f run ${dir}`);
+  const [file, found] = await withFigma(async (s, file) => [file, await inspect(s, "sections", name)] as const);
+  if (!found.length) throw new Problem(`The open file holds no sections built from ${dir}. Build it first: d2f run ${dir}`);
 
   const out = `${dir}/out/parity`;
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   const page = PNG.sync.read(readFileSync(reference));
-  const rows: Record<string, string>[] = [];
-  for (const [i, section] of sections.entries()) {
+  const sections: ParitySection[] = found.map((section, i) => {
     const box = section.box.map(Math.round);
-    const { sheet, mismatch } = compareSection(page, box, PNG.sync.read(Buffer.from(section.png, "base64")));
-    const file = `${out}/${i + 1}-${slug(section.name.replace(/^Section\//, ""))}.png`;
-    writeFileSync(file, sheet);
-    rows.push({ section: section.name, source: `${box[2]}×${box[3]}`, rebuilt: section.size.map(Math.round).join("×"), mismatch: `${(100 * mismatch).toFixed(2)}%`, file });
-  }
-  console.table(rows);
-  console.log("Each file shows source | rebuilt | diff. Read the images: a low percentage can still hide a shifted block.");
+    const rebuilt = PNG.sync.read(Buffer.from(section.png, "base64"));
+    const { sheet, mismatch, compared } = compareSection(page, box, rebuilt);
+    const path = `${out}/${i + 1}-${slug(section.name.replace(/^Section\//, ""))}.png`;
+    writeFileSync(path, sheet);
+    return { name: section.name, id: section.id, source: [box[2], box[3]], rebuilt: [rebuilt.width, rebuilt.height], compared, mismatch, file: path };
+  });
+  for (const p of sections) say(`${p.name}  source ${p.source.join("×")}, rebuilt ${p.rebuilt.join("×")}, ${(100 * p.mismatch).toFixed(2)}% differs  ${p.file}`);
+  say("Each file shows source | rebuilt | diff over the larger of the two sizes. Read the images: a low percentage can still hide a shifted block.");
+  return { command: "parity", ok: true, design: name, file, sections, warnings: [], files: sections.map((p) => p.file) };
 }
 
 // ---------- Commands ----------
@@ -288,15 +320,19 @@ const COMMANDS: Record<string, Command> = {
   doctor: {
     args: "",
     about: "Check the browser, the open Figma file, and edit access. Says what to fix.",
-    async run() {
+    async run(): Promise<DoctorResult> {
       const s = await figma();
       const status = await inspect(s, "status").finally(s.close);
-      console.log(`✓ browser  attached to ${s.target.url}`);
-      console.log(`✓ file     "${status.file}" (${status.editor}), page "${status.page}"`);
-      console.log("✓ access   the plugin API is up, so this account can edit the file");
-      if (status.users.length > 1) console.log(`! people   ${status.users.join(", ")} are in the file. Their edits can collide with a run.`);
+      const file = fileOf(s, status.file);
+      say(`✓ browser  attached to ${s.target.url}`);
+      say(`✓ file     "${status.file}" (${status.editor}), page "${status.page.name}"`);
+      say("✓ access   the plugin API is up, so this account can edit the file");
+      const warnings = status.users && status.users.length > 1 ? [`${status.users.join(", ")} are in the file. Their edits can collide with a run.`] : [];
+      if (warnings.length) say(`! people   ${warnings[0]}`);
+      else if (!status.users) say("· people   this editor does not say who else is in the file");
       const { owners } = status;
-      console.log(owners.length ? `· built    ${owners.join(", ")}. A run of the same name replaces that output only when it is unedited.` : "· built    nothing from d2f yet");
+      say(owners.length ? `· built    ${owners.join(", ")}. A run of the same name replaces that output only when it is unedited.` : "· built    nothing from d2f yet");
+      return { command: "doctor", ok: true, browser: s.target.url, file, page: status.page, editor: status.editor, users: status.users, built: owners, warnings, files: [] };
     },
   },
   capture: {
@@ -315,33 +351,41 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   run: {
-    args: "<dir> [--force]",
-    about: "Build the design in the open Figma file, audit it, and export its screens to <dir>/out/screens/. Replaces the previous output of its name only when the build is clean and that output is unedited. Otherwise keeps the build on a draft page and fails. --force replaces edited output.",
-    async run([typed], flags) {
+    args: "<dir> [--page name] [--force]",
+    about:
+      "Build the design in the open Figma file, on the current page or the one named (created if missing), audit it, and export its screens to <dir>/out/screens/. " +
+      "Replaces the previous output of its name only when the build is clean and that output is unedited. Otherwise keeps the build on a draft page and fails. --force replaces edited output.",
+    async run([typed], flags): Promise<RunResult> {
       const design = designOf(typed);
       const { dir, name } = design;
-      await build(design);
+      const files = await build(design);
       const s = await figma();
       try {
-        const status = await inspect(s, "status");
-        console.log(`Building ${dir} in "${status.file}", page "${status.page}"`);
-        if (status.users.length > 1) console.log(`! ${status.users.join(", ")} are in this file. Edits made during the run can collide with it.`);
+        const status = await inspect(s, "status", flags.page ?? null, true);
+        const file = fileOf(s, status.file);
+        say(`Building ${dir} in "${status.file}", page "${status.page.name}"`);
+        const warnings = status.users && status.users.length > 1 ? [`${status.users.join(", ")} are in this file. Edits made during the run can collide with it.`] : [];
+        for (const warning of warnings) say(`! ${warning}`);
         await s.evaluate(`globalThis.d2fForce = ${flags.force === true}`);
         await s.evaluate(readFileSync(`${dir}/out/${name}.js`, "utf8"));
-        const { audit, ...summary } = (await s.evaluate("designToFigma", 900).catch(explain)) as Run;
-        console.log(JSON.stringify(summary));
-        if (summary.fallbacks) {
-          console.log(`  ✗ ${summary.fallbacks} fallbacks in ${summary.fallbackRules?.join(", ")}: these elements match a component rule but are built differently from its main, so they became plain frames. Give them their own variant, or narrow the rule's match.`);
+        const { outcome, draft, message, audit: checked, ...built } = (await s.evaluate("designToFigma", 900).catch(explain)) as Imported;
+        say(JSON.stringify(built));
+        if (built.fallbacks) {
+          say(`  ✗ ${built.fallbacks} fallbacks in ${built.fallbackRules.join(", ")}: these elements match a component rule but are built differently from its main, so they became plain frames. Give them their own variant, or narrow the rule's match.`);
         }
-        for (const reason of summary.fallbackReasons ?? []) console.log(`    ${reason}`);
-        for (const unknown of summary.unknownTextProperties ?? []) console.log(`  ✗ text placeholder: ${unknown}`);
-        for (const warning of summary.warnings ?? []) console.log(`  ! ${warning}`);
+        for (const reason of built.fallbackReasons) say(`    ${reason}`);
+        for (const unknown of built.unknownTextProperties) say(`  ✗ text placeholder: ${unknown}`);
+        for (const warning of built.warnings) say(`  ! ${warning}`);
+        const audit = auditReport(checked, null);
         report(audit);
-        const replaced = summary.outcome === "replace";
-        console.log(replaced ? "screens:" : `screens of the draft on page "${summary.page}":`);
+        say(draft ? `screens of the draft on page "${draft.name}":` : "screens:");
         rmSync(`${dir}/out/screens`, { recursive: true, force: true });
-        await exportScreens(s, `${dir}/out/screens`, replaced ? name : drafted(name), 1);
-        if (summary.message) throw new Problem(summary.message);
+        const screens = await exportScreens(s, `${dir}/out/screens`, draft ? drafted(name) : name, 1);
+        if (message) say(`✗ ${message}`);
+        return {
+          command: "run", ok: outcome === "replace", design: name, file, page: status.page, outcome, draft, reason: message ?? null, built, audit, screens,
+          warnings: [...warnings, ...built.warnings], files: [...files, ...screens.map((x) => x.file)],
+        };
       } finally {
         s.close();
       }
@@ -349,18 +393,22 @@ const COMMANDS: Record<string, Command> = {
   },
   audit: {
     args: "[dir]",
-    about: "Check what d2f built in the open file, or one design of it: auto layout, text styles, instances, variable-bound colors.",
-    async run([dir]) {
-      const s = await figma();
-      if (report(await inspect(s, "audit", dir ? designOf(dir).name : null).finally(s.close))) process.exitCode = 1;
+    about: "Check what d2f built in the open file, or one design of it: auto layout, text styles, instances, variable-bound colors. Fails when a named design has no output.",
+    async run([dir]): Promise<AuditResult> {
+      const design = dir ? designOf(dir).name : null;
+      const [file, raw] = await withFigma(async (s, file) => [file, await inspect(s, "audit", design)] as const);
+      const audit = auditReport(raw, design);
+      report(audit);
+      return { command: "audit", ok: audit.clean, design, file, audit, warnings: [], files: [] };
     },
   },
   export: {
     args: "[dir] [--scale 1]",
     about: "Save every built screen of every design as a PNG. Defaults to out/screens/.",
-    async run([dir = "out/screens"], flags) {
-      const s = await figma();
-      await exportScreens(s, dir, null, Number(flags.scale)).finally(s.close);
+    async run([dir = "out/screens"], flags): Promise<ExportResult> {
+      const [file, screens] = await withFigma(async (s, file) => [file, await exportScreens(s, dir, null, Number(flags.scale))] as const);
+      if (!screens.length) throw new Problem("The open file holds no screens built by d2f. Build one first: d2f run <dir>");
+      return { command: "export", ok: true, file, screens, warnings: [], files: screens.map((x) => x.file) };
     },
   },
   parity: {
@@ -371,27 +419,39 @@ const COMMANDS: Record<string, Command> = {
   shot: {
     args: "<out.png> [node-id] [--scale 1]",
     about: "Save one node as a PNG, or the Figma tab itself when no node is given.",
-    async run([out, id], flags) {
+    async run([out, id], flags): Promise<ShotResult> {
       if (!out) throw new Problem("Name the PNG to write.");
       const s = id ? await figma() : await connect(await figmaTarget());
       try {
         if (!id) await s.front();
         const png = id ? await inspect(s, "node", id, Number(flags.scale)) : (await s.send<{ data: string }>("Page.captureScreenshot", { format: "png" })).data;
+        // Without a node the plugin API may be down, as in a view-only file, so the tab's title names the file.
+        const file = fileOf(s, id ? (await inspect(s, "status")).file : s.target.title.replace(/ – Figma$/, ""));
         write(out, Buffer.from(png, "base64"));
-        console.log(out);
+        say(out);
+        return { command: "shot", ok: true, file, node: id ?? null, warnings: [], files: [out] };
       } finally {
         s.close();
       }
     },
   },
   eval: {
-    args: "<file.js> | -e '<code>'",
-    about: "Run Plugin API code in the open file and print its result as JSON. Promises are awaited.",
-    async run([file], flags) {
-      const code = flags.expression ?? (file ? readFileSync(file, "utf8") : undefined);
+    args: "<file.js> | -e '<code>' [--page name]",
+    about: "Run Plugin API code in the open file, on the current page or the one named, and print its result as JSON. Promises are awaited.",
+    async run([path], flags): Promise<EvalResult | void> {
+      const code = flags.expression ?? (path ? readFileSync(path, "utf8") : undefined);
       if (!code) throw new Problem("Pass a script file, or code with -e.");
       const s = await figma();
-      console.log(JSON.stringify(await s.evaluate(code, 600).finally(s.close), null, 2));
+      try {
+        const status = await inspect(s, "status", flags.page ?? null, false);
+        const file = fileOf(s, status.file);
+        console.error(`eval in "${status.file}", page "${status.page.name}"`);
+        const result = await s.evaluate(code, 600);
+        if (!flags.json) return console.log(JSON.stringify(result, null, 2));
+        return { command: "eval", ok: true, file, page: status.page, result, warnings: [], files: [] };
+      } finally {
+        s.close();
+      }
     },
   },
   tree: {
@@ -405,12 +465,28 @@ const COMMANDS: Record<string, Command> = {
   build: {
     args: "<dir>",
     about: "Bundle a design to <dir>/out/<name>.js, and to <dir>/out/plugin/ as a development plugin, without running it.",
-    run: ([dir]) => build(designOf(dir)),
+    async run([dir]): Promise<BuildResult> {
+      const design = designOf(dir);
+      return { command: "build", ok: true, design: design.name, warnings: [], files: await build(design) };
+    },
   },
 };
 
 const usage = () =>
-  ["Usage: d2f <command>", "", ...Object.entries(COMMANDS).flatMap(([name, c]) => [`  ${`${name} ${c.args}`.trimEnd()}`, `      ${c.about}`])].join("\n");
+  [
+    "Usage: d2f <command> [--json]",
+    "",
+    ...Object.entries(COMMANDS).flatMap(([name, c]) => [`  ${`${name} ${c.args}`.trimEnd()}`, `      ${c.about}`]),
+    "",
+    "--json prints one JSON object on stdout, typed in cli/result.ts, and sends the lines for people to stderr. Exit status 0 means ok: true.",
+  ].join("\n");
+
+/** With --json, a failure is a result too. */
+function fail(command: string, message: string): never {
+  if (process.argv.includes("--json")) console.log(JSON.stringify({ command, ok: false, error: message } satisfies ErrorResult));
+  else console.error(`error: ${message}`);
+  process.exit(1);
+}
 
 function parse() {
   try {
@@ -422,13 +498,14 @@ function parse() {
         scale: { type: "string", default: "1" },
         depth: { type: "string" },
         expression: { type: "string", short: "e" },
+        page: { type: "string" },
+        json: { type: "boolean" },
         force: { type: "boolean" },
         help: { type: "boolean", short: "h" },
       },
     });
   } catch (e) {
-    console.error(`error: ${e instanceof Error ? e.message : e}\n\n${usage()}`);
-    process.exit(1);
+    fail(process.argv[2] ?? "", `${e instanceof Error ? e.message : e}\n\n${usage()}`);
   }
 }
 
@@ -440,9 +517,10 @@ if (!command) {
   process.exit(name && !values.help ? 1 : 0);
 }
 try {
-  await command.run(args, values);
+  const result = await command.run(args, values);
+  if (result && values.json) console.log(JSON.stringify(result, null, 2));
+  if (result && !result.ok) process.exitCode = 1;
 } catch (e) {
-  if (!(e instanceof Problem)) throw e;
-  console.error(`error: ${e.message}`);
-  process.exit(1);
+  if (!(e instanceof Problem) && !values.json) throw e;
+  fail(name, e instanceof Error ? e.message : String(e));
 }
