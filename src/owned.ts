@@ -1,8 +1,8 @@
-// Every top-level node, page, variable collection and style a run creates carries its owner's name,
+// Every top-level node, variable collection and style a run creates carries its owner's name,
 // so a rerun replaces exactly its own output and leaves the rest of the file alone.
 
 const NS = "designtofigma";
-// The owner key is "import" because imports were tagged first. Files built before hand-built designs were tagged carry it too.
+// The owner's key is "import", and files built by earlier versions carry it.
 const KEYS = { owner: "import", design: "design", anchor: "anchor", box: "box" } as const;
 
 /** The folder under designs/ a bundle was built from. `bun d2f build` defines it, so a report can cover one design. */
@@ -23,7 +23,7 @@ export function own<N extends Holder>(n: N, owner: string): N {
   return n;
 }
 
-/** Removes what `owner` left on the current page, and its variable collections and styles. Pages are the caller's to remove. */
+/** Removes what `owner` left on the current page, and its variable collections and styles. */
 export async function removeOwned(owner: string) {
   const owned = ownedBy(owner);
   for (const n of figma.currentPage.children) if (owned(n)) n.remove();

@@ -5,7 +5,7 @@ async function wipe() {
   const foreign: string[] = [];
   for (const page of figma.root.children) {
     await page.loadAsync();
-    if (!ownerOf(page)) foreign.push(...page.children.filter((n) => !ownerOf(n)).map((n) => `"${n.name}" on ${page.name}`));
+    foreign.push(...page.children.filter((n) => !ownerOf(n)).map((n) => `"${n.name}" on ${page.name}`));
   }
   const collections = await figma.variables.getLocalVariableCollectionsAsync();
   const styles = [...(await figma.getLocalTextStylesAsync()), ...(await figma.getLocalPaintStylesAsync()), ...(await figma.getLocalEffectStylesAsync())];

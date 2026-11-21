@@ -15,27 +15,21 @@ const pathOf = (n: BaseNode) => {
   return parts.join(" › ");
 };
 
-/**
- * The top-level nodes runs have built: everything on a page a run owns, and the owned nodes on every other page.
- * `design` narrows them to what one folder under designs/ built.
- */
+/** The top-level nodes runs have built, on every page. `design` narrows them to what one folder under designs/ built. */
 async function ownedRoots(design: string | null) {
   const roots: SceneNode[] = [];
   for (const page of figma.root.children) {
     await page.loadAsync();
-    roots.push(...(ownerOf(page) ? page.children : page.children.filter(ownerOf)));
+    roots.push(...page.children.filter((n) => (design ? designOf(n) === design : ownerOf(n))));
   }
-  return design ? roots.filter((r) => (designOf(r) || (r.parent ? designOf(r.parent) : "")) === design) : roots;
+  return roots;
 }
-
-/** A root is owned itself, or sits on a page that is. */
-const rootOwner = (root: SceneNode) => ownerOf(root) || (root.parent ? ownerOf(root.parent) : "");
 
 const png = async (n: SceneNode, scale: number) => figma.base64Encode(await n.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: scale } }));
 
 /** Which file a command is about to touch, who else is in it, and whose output it already holds. */
 async function status() {
-  const owners = [...new Set((await ownedRoots(null)).map(rootOwner))];
+  const owners = [...new Set((await ownedRoots(null)).map(ownerOf))];
   return { file: figma.root.name, editor: figma.editorType, page: figma.currentPage.name, users: figma.activeUsers.map((u) => u.name), owners };
 }
 
@@ -74,7 +68,7 @@ async function audit(design: string | null) {
   const offToken = raw.filter((r) => !tokens.has(r.hex));
 
   return {
-    owners: [...new Set(roots.map(rootOwner))],
+    owners: [...new Set(roots.map(ownerOf))],
     frames: frames.length,
     texts: texts.length,
     instances: instances.length,
@@ -97,7 +91,7 @@ async function screens(design: string | null, scale: number) {
   const out: Record<string, string> = {};
   for (const root of await ownedRoots(design)) {
     if (root.type !== "SECTION") continue;
-    for (const frame of root.children) if (frame.type === "FRAME") out[design ? frame.name : `${rootOwner(root)} ${frame.name}`] = await png(frame, scale);
+    for (const frame of root.children) if (frame.type === "FRAME") out[design ? frame.name : `${ownerOf(root)} ${frame.name}`] = await png(frame, scale);
   }
   return out;
 }

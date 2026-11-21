@@ -1,6 +1,5 @@
 import { gradientOf, hexOf, parseColor, splitTop } from "./css";
 import { filled, fontStyle, foundationsOf, iconKey, runKey, strokeWidth, svgColor, typeKey, viewBox, type PaintUse } from "./foundations";
-import { ICONS_GROUP, layoutComponentsPage } from "./generate";
 import { createKit } from "./kit";
 import { isAbsolute, layoutOf, normalize, paintOrder, type Container, type Layout, type Parent, type Place } from "./layout";
 import { nameOf, textName } from "./naming";
@@ -36,6 +35,38 @@ const signature = (el: El): string => (el.kind === "frame" ? `${el.tag}(${el.chi
 const paintKey = (el: El) => JSON.stringify([el.style.bg, el.style.bgImage, el.kind === "frame" ? el.bgImages : el.kind === "image" ? el.image : 0]);
 const strokeKey = (el: El) => JSON.stringify([el.style.border, el.style.borderColor, el.style.borderStyle]);
 
+const ICONS_GROUP = "Icons";
+
+/** Lays component groups out as stacked sections inside `parent`, icons in a compact grid and the rest in rows. */
+function layoutComponentsPage(parent: BaseNode & ChildrenMixin, groups: Record<string, SceneNode[]>) {
+  let sectionY = 0;
+  for (const [title, nodes] of Object.entries(groups)) {
+    const section = figma.createSection();
+    section.name = title;
+    parent.appendChild(section);
+    const compact = title === ICONS_GROUP;
+    const gap = compact ? 40 : 120;
+    const maxRow = compact ? 9 * 64 : 1600;
+    let x = 40, y = 80, rowH = 0;
+    for (const n of nodes) {
+      if (x + n.width > maxRow + 40 && x > 40) {
+        x = 40;
+        y += rowH + gap;
+        rowH = 0;
+      }
+      section.appendChild(n);
+      n.x = x;
+      n.y = y;
+      x += n.width + gap;
+      rowH = Math.max(rowH, n.height);
+    }
+    section.resizeWithoutConstraints(Math.max(maxRow, x) + 80, y + rowH + 80);
+    section.x = 0;
+    section.y = sectionY;
+    sectionY += section.height + 120;
+  }
+}
+
 /** Replaces the previous import of this spec. A failed run removes everything it created. The previous import is gone by then. */
 async function run(spec: ImportSpec) {
   const previous = figma.currentPage.children.find((n) => ownedBy(spec.name)(n) && read(n, "anchor"));
@@ -68,8 +99,8 @@ async function importInto(spec: ImportSpec, kept?: Vector) {
   const textStyleIds = new Map([...textStyleNames].map(([key, name]) => [key, kit.textStyles[name].id]));
 
   const iconSet = kit.buildIcons();
-  Object.values(iconSet.components).forEach(tag);
-  const iconComps = new Map([...iconNames].map(([key, name]) => [key, iconSet.components[name]]));
+  Object.values(iconSet).forEach(tag);
+  const iconComps = new Map([...iconNames].map(([key, name]) => [key, iconSet[name]]));
   const iconOf = new Map<string, ComponentNode>();
 
   // ---------- Paints ----------
@@ -598,7 +629,7 @@ async function importInto(spec: ImportSpec, kept?: Vector) {
   });
   const components = wrap("Components", (s) => {
     layoutComponentsPage(s, {
-      [ICONS_GROUP]: Object.values(iconSet.components),
+      [ICONS_GROUP]: Object.values(iconSet),
       ...Object.fromEntries(libraryRules.map((r) => [r.name, [resolved.get(r)!.node]])),
     });
     // A group whose mains mostly came from dark backdrops is shown on the darkest of them, so light-on-dark components stay legible.
@@ -612,7 +643,6 @@ async function importInto(spec: ImportSpec, kept?: Vector) {
   });
   if (spec.links) await linkScreens(spec.links, pages);
   figma.viewport.scrollAndZoomIntoView([landing, sections, components]);
-  await kit.flush();
 
   const ours = [landing, sections, components];
   const all = ours.flatMap((s) => s.findAll(() => true));

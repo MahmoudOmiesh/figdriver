@@ -140,7 +140,7 @@ export function foundationsOf(spec: ImportSpec, root: El, font: string, styleOf:
   const iconColor = [...iconColorCounts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? Object.keys(colors)[0];
 
   const theme: Theme = {
-    font, colors, colorAliases, colorScopes: {}, spacing: spec.spacing ?? {}, radii: spec.radii ?? {}, textStyles, gradients: {}, elevations,
+    font, colors, colorAliases, spacing: spec.spacing ?? {}, radii: spec.radii ?? {}, textStyles, elevations,
     icons: themeIcons, iconColor, iconLibrary: spec.name, svgs, images: spec.images,
   };
   return { theme, tokenFor, textStyleNames, iconNames: new Map([...icons].map(([key, { name }]) => [key, name])) };
