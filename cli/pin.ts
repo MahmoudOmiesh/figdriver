@@ -1,0 +1,24 @@
+// Records what the engine builds for every example design, so an engine change can be shown to leave output alone:
+//   bun run pin out/before    (change src/)    bun run pin out/after    diff -r out/before out/after
+// Identical input gives identical bytes. Open an empty Figma file first: each design is built into an emptied file,
+// and the run refuses a file that holds anything d2f did not build.
+import { mkdirSync, readdirSync } from "node:fs";
+
+const dir = Bun.argv[2];
+if (!dir) {
+  console.error("Usage: bun run pin <dir>");
+  process.exit(1);
+}
+mkdirSync(dir, { recursive: true });
+const d2f = (...args: string[]) => Bun.$`bun cli/main.ts ${args}`.quiet();
+const wipe = await Bun.build({ entrypoints: ["src/scratch.ts"], format: "iife", target: "browser" });
+await Bun.write("dist/scratch.js", wipe.outputs[0]);
+
+for (const design of readdirSync("designs")) {
+  await d2f("eval", "dist/scratch.js");
+  await d2f("eval", "-e", "d2fWipe");
+  // A run that fails its audit still builds, and that output is what gets recorded.
+  const run = await d2f("run", design).nothrow();
+  await Bun.write(`${dir}/${design}.json`, (await d2f("tree")).stdout);
+  console.log(`${dir}/${design}.json${run.exitCode ? "  (run exited 1: see `bun d2f run " + design + "`)" : ""}`);
+}

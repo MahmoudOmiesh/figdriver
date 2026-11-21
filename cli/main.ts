@@ -190,10 +190,10 @@ async function parity(design: string | undefined, owner: string | undefined) {
   const s = await figma();
   const built = await inspect(s, "sections").finally(s.close);
   const owners = [...new Set(built.map((b) => b.owner))];
-  if (!owners.length) throw new Problem("The current page holds no imported sections to compare.");
-  if (owners.length > 1 && !owner) throw new Problem(`The page holds imports named ${owners.map((o) => `"${o}"`).join(" and ")}. Say which one ${design} is: bun d2f parity ${design} "${owners[0]}"`);
+  if (!owners.length) throw new Problem("The file holds no imported sections to compare.");
+  if (owners.length > 1 && !owner) throw new Problem(`The file holds imports named ${owners.map((o) => `"${o}"`).join(" and ")}. Say which one ${design} is: bun d2f parity ${design} "${owners[0]}"`);
   const sections = built.filter((b) => b.owner === (owner ?? owners[0]));
-  if (!sections.length) throw new Problem(`No import named "${owner}" on the page. It holds ${owners.join(", ")}.`);
+  if (!sections.length) throw new Problem(`No import named "${owner}" in the file. It holds ${owners.join(", ")}.`);
 
   const out = "out/parity";
   rmSync(out, { recursive: true, force: true });

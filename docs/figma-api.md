@@ -1,0 +1,70 @@
+# Working in Figma through the Plugin API
+
+Read this before writing a `bun d2f eval` script or changing the code that builds nodes. Each item cost an earlier session at least one failed attempt.
+
+## Before you edit a file a person owns
+
+- **Save a restore point.** `bun d2f eval -e 'figma.saveVersionHistoryAsync("Before d2f")'`.
+- **Record what you do not own.** List the top-level nodes with their ids, positions, and sizes before you start. It is the only way to put things back if someone asks.
+  `bun d2f eval -e 'figma.currentPage.children.map((n) => [n.id, n.type, n.name, n.x, n.y, n.width, n.height, n.visible])'`
+- **Check who else is in the file** with `bun d2f doctor` before you blame your own code for a change. Collaborators and other tools edit the same file.
+
+## Behaviours that surprise
+
+**Access**
+
+- `figma` is undefined until the file has loaded, and stays undefined when the account can only view the file. The commands wait for it and say which it is.
+- FigJam boards work the same way. `figma.editorType` is `"figjam"` there.
+
+**Results**
+
+- `figma.mixed` is a Symbol. `bun d2f eval` returns it as `"MIXED"`.
+- An eval result must be data. Return ids and fields, not nodes.
+- Some nodes have no `name` or no `characters`. Guard before calling string methods on them.
+
+**Text**
+
+- Load a font before setting `characters` or `fontName`: `await figma.loadFontAsync(node.fontName)`. For mixed text, load every font from `node.getRangeAllFontNames(0, node.characters.length)`.
+- Families spell their styles differently: "Semi Bold" in Inter, "SemiBold" in Readex Pro. List a family's styles with
+  `bun d2f eval -e '(async () => (await figma.listAvailableFontsAsync()).filter((f) => f.fontName.family === "Readex Pro").map((f) => f.fontName.style))()'`
+- To change text and keep its styling, use `insertCharacters(index, text, "BEFORE")` and `deleteCharacters`. Setting `characters` resets mixed styles.
+- Setting `textTruncation` resets `maxLines` to 1, so set the truncation first.
+- Figma draws glyphs slightly wider and lines about 1px taller than Chrome. Single-line text must hug its content, or it wraps.
+
+**Layout**
+
+- Setting `layoutMode` makes a frame hug. Set the sizing mode before `resize()`, or the size is lost.
+- `layoutSizingHorizontal = "FILL"` works only once the node sits in an auto-layout parent. Append first.
+- Grid tracks created while the grid hugs default to `HUG`. Switch the columns to `FLEX` once the grid has a width.
+- Padding cannot be negative.
+- Sections resize with `resizeWithoutConstraints`.
+- A mirrored node shows as a rotation of -180 with a negative determinant. Set `relativeTransform` to fix it.
+
+**Components**
+
+- An instance whose text equals the component property's default carries no override and follows the main. Give text properties a placeholder default so real labels stay independent.
+- A TEXT or INSTANCE_SWAP property shared across variants gives every variant the first variant's value. Compare an override against the instance, not against the source element.
+- Setting a TEXT property rewrites the layer in one style. Leave mixed-style text unbound.
+- `isExposedInstance` throws unless the instance already sits inside its component.
+
+**Paints and effects**
+
+- Instances draw a variable-bound paint at full opacity, whatever the main sets. Keep translucent colors as raw paints.
+- A `BACKGROUND_BLUR` effect needs `blurType`.
+
+**Figma Make embeds**
+
+- The embed is a `CODE_INSTANCE` node. It has no `resize`, and a screenshot of its iframe fails, but `exportAsync` works.
+- To get the reference image that `bun d2f parity` needs, export the embed before the first run hides it:
+
+  ```bash
+  bun d2f eval -e 'figma.currentPage.findOne((n) => n.type === "CODE_INSTANCE").id'
+  bun d2f shot designs/<design>/ref/page.png <id>
+  ```
+
+## Checking a change
+
+- Export the node you changed and open the image: `bun d2f shot out/check.png <node-id> --scale 0.5`.
+- After regenerating content, search the file for strings you had already fixed. A regeneration from an older script brings them back.
+- Remove one import's output by name:
+  `bun d2f eval -e '(() => { for (const n of figma.currentPage.children) if (n.getSharedPluginData("designtofigma", "import") === "Acme") n.remove(); })()'`

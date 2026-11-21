@@ -15,14 +15,12 @@ const pathOf = (n: BaseNode) => {
   return parts.join(" › ");
 };
 
-/** The top-level nodes runs have built: everything on a page a run owns, and the owned nodes on the current page. */
+/** The top-level nodes runs have built: everything on a page a run owns, and the owned nodes on every other page. */
 async function ownedRoots() {
   const roots: SceneNode[] = [];
   for (const page of figma.root.children) {
-    if (ownerOf(page)) {
-      await page.loadAsync();
-      roots.push(...page.children);
-    } else if (page === figma.currentPage) roots.push(...page.children.filter(ownerOf));
+    await page.loadAsync();
+    roots.push(...(ownerOf(page) ? page.children : page.children.filter(ownerOf)));
   }
   return roots;
 }

@@ -1,18 +1,20 @@
 {
   "name": "design-to-figma",
   "private": true,
+  "description": "Rebuild a web page in Figma as a design system, driven by a coding agent through the Plugin API.",
   "type": "module",
+  "bin": {
+    "d2f": "cli/main.ts"
+  },
   "scripts": {
     "d2f": "bun cli/main.ts",
     "typecheck": "bun cli/main.ts build && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.page.json && tsc --noEmit -p tsconfig.cli.json",
-    "check": "bun run typecheck && bun test"
+    "check": "bun run typecheck && bun test",
+    "pin": "bun cli/pin.ts"
   },
   "devDependencies": {
     "@figma/plugin-typings": "^1.142.0",
     "@types/bun": "^1.4.5",
     "typescript": "^7.0.2"
-  },
-  "bin": {
-    "d2f": "cli/main.ts"
   }
 }

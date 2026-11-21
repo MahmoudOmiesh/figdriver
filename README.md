@@ -1,123 +1,119 @@
 # design-to-figma
 
-Code that builds a design in Figma through the Plugin API, the way a designer would set it up: real auto layout, components, variants, component properties, variables, and styles. It uses no Figma MCP calls, so it works on the free plan. The current design is a two-screen swim shop app recreated from `ref/source.png`.
+Rebuild a web page in Figma the way a designer would hand it over: components with variants and properties, color and spacing variables, text and effect styles, auto layout on every frame. A coding agent drives it from the command line.
 
-![Screens](docs/screens.png)
+It runs Figma's Plugin API inside a logged-in browser tab, so it needs no Figma MCP server, no API token, and no paid plan.
 
-## What it creates
+![A source page, its rebuild in Figma, and the pixel diff between them](docs/parity.png)
 
-- **Variables.** A `Color` collection (21 tokens, Light mode) and a `Dimension` collection (spacing scoped to gaps, radius scoped to corners). Paddings, gaps, and radii bind to these when the value matches a token.
-- **Styles.** 15 Inter text styles, 3 gradient paint styles whose stops are bound to color variables, and 3 elevation effect styles.
-- **🧩 Components page.** 18 Lucide icons plus Status Bar, Home Indicator, Avatar, Icon Button, Search Field, Segment Select, Chip, Button/Accent, Favorite, Pagination, Price Tag, Rating, Product Card, Category Tile, Promo Banner, Cart Bar, Tab Item, and Tab Bar. They use text, boolean, and instance-swap properties, variants, and exposed nested instances.
-- **📱 Screens page.** `Home` and `Shop / Goggles`, built only from instances. Rows scroll horizontally, the product grid uses grid auto layout, and the tab bar and cart dock pin to the bottom.
+*Left: the page in the browser. Middle: the Figma rebuild. Right: where they differ.*
 
-Rerunning it is safe. It replaces its own pages, variable collections, and styles by name and leaves everything else in the file alone.
+## Start with a prompt
 
-## Run it in Figma
+Give your coding agent this repo and a prompt like this one:
 
-Pick one of the two routes below.
-
-**Browser console (any plan, no desktop app).** Run `bun install && bun run build`. Open a Figma design file you can edit, open DevTools, and type `figma` in the console to confirm the API is there. Then paste `dist/swim-shop.js` and press Enter.
-
-**Development plugin (desktop app).** Run `bun run build`. Then go to Plugins › Development › Import plugin from manifest and pick `plugin/manifest.json`. The plugin runs whichever design was built last.
-
-## Layout
-
-- **`src/`** is the engine. It knows nothing about any one design.
-  - `kit.ts` turns a `Theme` into variables and styles, and returns helpers bound to them: `box()` and `component()` for auto layout, `text()`, `instance()`, `variantSet()`, and `buildIcons()`.
-  - `generate.ts` owns the run. It handles fonts, cleanup of earlier runs, the pages, laying out component sections, placing screens, and the summary.
-  - `snapshot.ts` types a captured web page. `capture.ts` writes one inside the page, and `import.ts` rebuilds it in Figma.
-  - `layout.ts` turns each captured element into an auto-layout spec. It has no Figma calls.
-- **`designs/<name>/`** is one design.
-  - `theme.ts` holds tokens, text styles, gradients, elevations, and the icon registry.
-  - `content.ts` holds the screen data.
-  - `components.ts` and `screens.ts` hold the builders.
-  - `index.ts` passes all of it to `generate()`.
-  - `assets/` holds images and SVGs. `ref/` holds the source screenshot, and `extract-assets.sh` crops the images out of it.
-- **`scripts/`** holds the build, the asset bundler, and the tools that drive a live Figma tab.
-
-## Add a design
-
-1. Copy `designs/swim-shop` to `designs/<new>`. Replace `ref/source.png`, the assets, and the coordinates in `extract-assets.sh`.
-2. Edit `theme.ts` and `content.ts`, then rewrite `components.ts` and `screens.ts`.
-3. Run `bun run build <new>`, which writes `dist/<new>.js`.
-
-## Import a Figma Make page
-
-A Figma Make embed renders a live web page but has no layers. The importer turns that page into a design system next to it on the same page. It never creates pages.
-
-1. Open the file with the embed in the debugging browser described below, so the Make preview runs as an iframe in the tab.
-2. Run `bun run figma:capture <design>`. It serializes the rendered page into `designs/<design>/snapshot.json` and saves its images to `designs/<design>/assets/img/`.
-3. Write `designs/<design>/index.ts`. It passes the snapshot to `importDesign()` with the designer's calls: which elements are sections, which are components and their variants, and what the icons are called. `designs/takamol` is the example.
-4. Run `bun run build <design>` and `bun run figma:run <design>`.
-
-The run creates a `Color` variable collection from the page's `:root` tokens, text styles named by role and size, and elevation effect styles from the shadows. It then builds three Figma sections:
-
-- **Landing Page** is the rebuilt page, a stack of section instances. The first run puts it in the embed's place and hides the embed. Later runs keep it where it is, so the embed can be deleted.
-- **Sections** sits to the right of everything else and holds one component per page section, built from component instances.
-- **Components** comes after it and holds the icons and the components, with text and instance-swap properties and variants.
-
-Flex and grid become auto layout and grid layout. Block stacks with uneven spacing become nested stacks. Pseudo-elements, gradients, background images, borders, shadows, and blur carry over. Every top-level node, collection, and style it creates is tagged, so a rerun replaces exactly its own output. A failed run removes what it made.
-
-Check the result against a 1x PNG export of the embed, saved as `designs/<design>/ref/embed.png`:
-
-```bash
-bun run figma:parity        # diffs each section band of the rebuilt page against designs/<design>/ref/embed.png into out/parity/
-bun run figma:audit-import  # flags frames without auto layout, unstyled text, raw fills, and detached instances
+```text
+Use the design-to-figma repo to rebuild <URL or path to an HTML file> in my Figma file <link>.
+Read README.md first and follow "Rebuild a page". I want components with variants for the
+repeated parts, variables for the page's colors, and auto layout everywhere. Before you call
+it done, show me the exported screens and the parity diff.
 ```
 
-### Import any web page
+The rest of this file is written for that agent.
 
-The same importer rebuilds a page you serve yourself. `designs/creova` is the example: `source/index.html` holds two auth screens, and its `#capture` view lays them side by side at 1440x1024.
+## Setup
 
-1. Serve the page and open it in the debugging browser, for example `python3 -m http.server 4873 -d designs/creova/source` and `http://localhost:4873/#capture`.
-2. Run `bun run figma:capture creova localhost:4873`. The last argument picks the tab whose URL contains it.
-3. Run `bun run build creova` and `bun run figma:run creova`.
-
-Some spec options suit a set of screens rather than a Make embed:
-
-- `font` sets the family. Weights map to that family's own style names.
-- `screens: true` makes each section its own frame in a **Screens** section. Name sections `Flow/Screen` and each flow gets its own row.
-- `replace: false` leaves the largest existing node visible and places the import to the right of everything on the page.
-- `spacing` and `radii` create a `Dimension` variable collection. Paddings and gaps bind to the spacing variable of equal value, corners to the radius of equal value.
-- `grid` puts a column layout grid on every screen.
-- `links` maps a class to a screen name. Clicking that element in the prototype navigates to the screen, and the first screen starts a flow named after the spec.
-
-Text inside a sentence, such as a link in a paragraph, merges into its paragraph and cannot carry a link. Shadows import only when they have a single layer.
-
-Text fields capture their value or placeholder as text. Auto layout has no negative spacing, so lay out offsets with positive padding or absolute positioning rather than negative margins. A tab in the background is throttled, so keep the tab being captured or imported in front.
-
-Token colors with transparency stay raw paints. Figma draws a variable-bound paint at full opacity inside instances, whatever opacity the main component sets.
-
-## Rebuild
+You need [Bun](https://bun.sh), a Chromium-based browser, and a Figma account that can edit the target file. `bun d2f parity` also needs ImageMagick.
 
 ```bash
 bun install
-designs/swim-shop/extract-assets.sh   # only when the reference or crops change; needs ImageMagick
-bun run typecheck
-bun run build                         # or: bun run build <design>
+bun d2f browser    # a separate browser profile: the person logs in to Figma there once and opens the file
+bun d2f doctor     # done when it prints three ✓ lines
 ```
 
-## Verify against a live Figma tab
+`bun d2f` with no arguments lists every command. Keep the browser window visible while commands run: a background tab is throttled, and commands time out.
 
-Start a Chromium-based browser with remote debugging on port 9333, using a non-default profile. Log in to Figma and open a design file.
+## Rebuild a page
 
-```bash
-helium-browser --user-data-dir=$HOME/.cache/design-to-figma-profile --remote-debugging-port=9333 https://www.figma.com/login
-bun run build
-bun run figma:run        # builds the design in the open file and prints a summary
-bun run figma:audit      # flags frames without auto layout, unstyled text, raw fills, and detached instances
-bun run figma:snapshot   # writes the full generated tree to out/snapshot.json for before/after diffs
-bun run figma:export     # writes 2x PNGs of each screen to out/
+Each design lives in `designs/<design>/`. `designs/creova` (a set of app screens) and `designs/takamol` (one long landing page) are complete examples.
+
+1. **Capture the page.** `bun d2f capture <design> <url | file.html[#hash]>` renders it at 1440x900 and writes `snapshot.json`, the images, and `ref/page.png`. Lines that start with `!` name things the importer cannot carry over. If the page is yours, fix them and capture again.
+2. **Read the page's structure.** `bun d2f outline <design>` prints its tags and classes as a tree, with each icon's path data and the page's color tokens.
+3. **Write the spec**, `designs/<design>/index.ts`. See [Write the spec](#write-the-spec).
+4. **Build it.** `bun d2f run <design>` builds the design in the open Figma file, audits it, and exports every screen to `out/<design>/`. It exits 0 only when there are no fallbacks and the audit is clean. Fix the spec and rerun until it does.
+5. **Compare it with the source.** `bun d2f parity <design>` writes one image per section to `out/parity/`: source, rebuild, diff. Open every image. Done when the diffs show only the faint outlines of text. Figma draws glyphs slightly wider than Chrome, so 1 to 2% mismatch is the floor on text-heavy sections, and a low number can still hide a block that moved.
+6. **Show the person** the PNGs in `out/<design>/` and the parity images.
+
+A run replaces whatever an earlier run of the same spec `name` built, hand edits included. `bun d2f doctor` lists what the file already holds. Before rerunning over a file a person has worked in, ask them.
+
+## Write the spec
+
+The importer infers layout, styles, and tokens. The spec holds the calls only a designer can make: which elements are the page's sections, which are components, what their variants are, and what the icons are called.
+
+```ts
+import { importDesign, type Match } from "../../src/import";
+import { images } from "./assets.gen";
+import snapshot from "./snapshot.json";
+
+const has = (cls: string): Match => (el) => el.cls.includes(cls);
+
+importDesign({
+  name: "Acme",
+  snapshot,
+  images,
+  sections: [
+    { name: "Navbar", match: has("navbar") },
+    { name: "Hero", match: has("hero") },
+  ],
+  components: [
+    { name: "Button", match: has("button"), text: { Label: "Button" },
+      variant: { property: "Style", value: (el) => (el.cls.includes("button--ghost") ? "Ghost" : "Primary") } },
+    { name: "Feature Card", match: has("feature") },
+  ],
+  icons: { "M5 12h14": "Arrow Right" },
+});
 ```
 
-For refactors, take a snapshot before and after and `cmp` the two files. The output is deterministic, so an unchanged design produces byte-identical snapshots.
+- **Options.** `src/spec.ts` documents every option, including `screens`, `font`, `spacing`, `radii`, `grid`, and `links`.
+- **Sections** are the page's top-level parts, in order. With `screens: true` each one becomes its own frame. Name them `Flow/Screen` and each flow gets a row.
+- **Components.** Every element a rule matches becomes an instance. Elements with the same variant value must have the same structure, or the run reports a fallback: give the odd ones their own variant value, or narrow the match.
+- **Text properties.** Give each one a placeholder in `text`. An instance whose text equals the component's default follows the main component, so without a placeholder, editing the main rewrites those instances.
+- **Icons** are keyed by a fragment of the path data that `outline` prints. Unnamed icons take the name of the element that holds them.
+- **Fonts.** Set `font` to the page's family. It must be one Figma offers in the browser, such as a Google Font.
 
-## Plugin API pitfalls this code works around
+## Prepare the page
 
-- `isExposedInstance` throws unless the instance already sits inside its component.
-- `layoutSizingHorizontal = "FILL"` only works once the node has an auto-layout parent. `box()` defers it until the node is appended.
-- Grid tracks created while the grid hugs its content default to `HUG`. The columns are switched to `FLEX` once the grid fills its width.
-- Setting `textTruncation` resets `maxLines` to 1, so set the truncation first.
-- Setting `layoutMode` makes a new frame hug. Set the sizing mode before `resize()`, or the size is lost.
-- Binding a TEXT or INSTANCE_SWAP property gives every variant the first variant's value. Overrides compare against the instance, not the source element.
+When you write the source page yourself, these choices decide the quality of the Figma file:
+
+- **Class names become layer names.** Use BEM: `card__title` names its layer "Title", and `button--ghost` gives a rule its variant.
+- **`:root` custom properties become color variables.** A token declared as `var(--other)` becomes an alias. Colors the page never names stay raw paints, and the audit counts them.
+- **Flex and grid become auto layout.** Use them for all layout. Replace negative margins with padding or absolute positioning, since auto layout rejects negative padding.
+- **One outer shadow per element.** Shadows with several layers, and inset shadows, are dropped.
+- **Give a link its own element** when it must navigate in the prototype. Text inside a sentence merges into its paragraph.
+- **For screens, lay them side by side in one view** and capture that view, as `designs/creova/source/index.html#capture` does.
+
+## What lands in the file
+
+- A `Color` variable collection, a `Dimension` collection when the spec gives `spacing` or `radii`, text styles named by role and size, and one effect style per shadow.
+- Three sections on the current page: the rebuilt page or screens, a **Sections** section with one component per page section, and a **Components** section with the icons and components.
+- The first run puts the rebuilt page in place of the largest node on the page and hides that node. Set `replace: false` to place it to the right of everything.
+
+## Other uses
+
+- **Figma Make embeds.** `bun d2f capture <design>` with no source captures the Make preview running in the open file, which has no layers of its own.
+- **Hand-built designs.** `designs/swim-shop` builds a file from code with the kit in `src/kit.ts`, with no source page. Its result is in `docs/screens.png`.
+- **Scripting any Figma or FigJam file.** `bun d2f eval -e '<code>'` runs Plugin API code and prints its result. Read [docs/figma-api.md](docs/figma-api.md) first.
+- **Without the debugging browser.** `bun d2f build <design>` writes `dist/<design>.js`, which you can paste into the browser console of a Figma file, and `plugin/code.js`, which loads as a development plugin through `plugin/manifest.json`.
+
+## Environment
+
+- `D2F_FILE`: part of a Figma file's URL. Required when several files are open, so a run never lands in the wrong one.
+- `D2F_BROWSER`: path to the browser to launch.
+- `CDP_PORT`: the debugging port, 9333 by default.
+
+## Limits
+
+- Transforms other than `translateY` and rotation are ignored. Background blur is approximated.
+- Only PNG and JPEG images import.
+- Translucent token colors stay raw paints: Figma draws a variable-bound paint at full opacity inside instances.
+- A text field's value or placeholder is captured as text.
