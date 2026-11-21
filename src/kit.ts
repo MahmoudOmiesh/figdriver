@@ -106,7 +106,7 @@ export function createKit(theme: Theme, owner: string) {
   }
 
   /** Binds each corner to the radius variable whose value it already has. */
-  function bindRadius(node: FrameNode | ComponentNode | RectangleNode) {
+  function bindRadius(node: FrameNode | ComponentNode | RectangleNode | InstanceNode) {
     for (const corner of ["topLeftRadius", "topRightRadius", "bottomLeftRadius", "bottomRightRadius"] as const) {
       const v = radiusByValue.get(node[corner]);
       if (v) node.setBoundVariable(corner, v);

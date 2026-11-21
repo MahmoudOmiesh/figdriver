@@ -76,7 +76,7 @@ importDesign({
 
 - **Options.** `src/spec.ts` documents every option, including `screens`, `font`, `spacing`, `radii`, `grid`, and `links`.
 - **Sections** are the page's top-level parts, in order. With `screens: true` each one becomes its own frame. Name them `Flow/Screen` and each flow gets a row.
-- **Components.** Every element a rule matches becomes an instance. Elements with the same variant value must have the same structure, or the run reports a fallback: give the odd ones their own variant value, or narrow the match.
+- **Components.** Every element a rule matches becomes an instance. Elements with the same variant value may differ in text, icons, colors, borders, corners and shadows. They must share structure, auto layout and layer sizes, or the run reports a fallback that names the differing element: give the odd ones their own variant value, or narrow the match. A section rule that matches several elements works the same way.
 - **Text properties.** Each text layer in a component becomes a text property named after the layer: `card__title` gives "Title", and a layer with no BEM element class is "Heading", "Paragraph", or "Label". Give each one a placeholder in `text`. An instance whose text equals the component's default follows the main component, so without a placeholder, editing the main rewrites those instances. A run fails on a placeholder that names no layer.
 - **Icons** are keyed by a fragment of the path data that `outline` prints. Unnamed icons take the name of the element that holds them.
 - **Fonts.** Set `font` to the page's family. It must be one Figma offers in the browser, such as a Google Font.

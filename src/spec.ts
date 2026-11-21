@@ -53,6 +53,12 @@ export type ImportSpec = {
 
 export type Assigned = { rule: ComponentRule; value: string };
 
+const mainsOf = (occ: (Assigned & { el: El })[]) => {
+  const mains = new Map<string, El>();
+  for (const { el, value } of occ) if (!mains.has(value)) mains.set(value, el);
+  return mains;
+};
+
 /**
  * Which rule each element of the normalized tree is an instance of. Runs before the import writes to Figma: rules that match
  * nothing are dropped with a warning, and a spec that matches no section, or whose components contain themselves, throws.
@@ -76,8 +82,7 @@ export function assignRules(spec: ImportSpec, root: El) {
   const inside = new Map<ComponentRule, Map<ComponentRule, string>>();
   for (const [rule, occ] of occurrences) {
     const held = new Map<ComponentRule, string>();
-    const mains = occ.filter((o, i) => occ.findIndex((p) => p.value === o.value) === i);
-    for (const { el } of mains) {
+    for (const el of mainsOf(occ).values()) {
       walk(el, (d) => {
         const a = assignments.get(d);
         if (d !== el && a && !held.has(a.rule)) held.set(a.rule, `${selectorOf(el)} contains ${selectorOf(d)}`);
@@ -106,5 +111,7 @@ export function assignRules(spec: ImportSpec, root: El) {
     libraryRules: spec.components.filter((r) => occurrences.has(r)),
     sectionRules: sectionRules.filter((r) => occurrences.has(r)),
     assignments, occurrences, warnings,
+    /** The element each variant's main is built from: the first occurrence that gives its value. */
+    mains: new Map([...occurrences].map(([rule, occ]) => [rule, mainsOf(occ)])),
   };
 }

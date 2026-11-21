@@ -4,6 +4,7 @@ import { createKit } from "./kit";
 import { isAbsolute, layoutOf, normalize, paintOrder, type Container, type Layout, type Parent, type Place } from "./layout";
 import { nameOf, textName } from "./naming";
 import { own, ownedBy, ownedItems, read, write } from "./owned";
+import { reuseGap } from "./reuse";
 import { selectorOf, textOf, walk, type El, type FrameEl, type ImageEl, type Run, type SvgEl, type TextEl } from "./snapshot";
 import { assignRules, type Assigned, type ComponentRule, type ImportSpec } from "./spec";
 
@@ -31,9 +32,10 @@ function mergeRuns(runs: Run[]) {
 
 const at = (el: El, path: number[]) => path.reduce((e, i) => (e as FrameEl).children[i], el);
 const mainIdOf = (id: string) => id.slice(id.lastIndexOf(";") + 1);
-const signature = (el: El): string => (el.kind === "frame" ? `${el.tag}(${el.children.map(signature).join(",")})` : el.kind);
-const paintKey = (el: El) => JSON.stringify([el.style.bg, el.style.bgImage, el.kind === "frame" ? el.bgImages : el.kind === "image" ? el.image : 0]);
-const strokeKey = (el: El) => JSON.stringify([el.style.border, el.style.borderColor, el.style.borderStyle]);
+/** Everything applyBox() draws from an element. */
+const boxKey = ({ style: s, ...el }: El) =>
+  JSON.stringify([s.bg, s.bgImage, s.bgSize, s.bgPos, s.objectFit, el.kind === "frame" ? el.bgImages : el.kind === "image" ? el.image : 0,
+    s.border, s.borderColor, s.borderStyle, s.radius, s.opacity, s.shadow, s.backdrop]);
 
 const ICONS_GROUP = "Icons";
 
@@ -105,7 +107,7 @@ async function run(spec: ImportSpec) {
 async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof assignRules>, home: PageNode, kept?: Vector) {
   const owned = ownedBy(spec.name);
   const tag = <N extends BaseNode>(n: N) => own(n, spec.name);
-  const { libraryRules, sectionRules, assignments, occurrences } = rules;
+  const { libraryRules, sectionRules, assignments } = rules;
   const warnings = new Set(rules.warnings);
   const font = spec.font ?? "Inter";
   const fontStyles = (await figma.listAvailableFontsAsync()).filter((f) => f.fontName.family === font).map((f) => f.fontName.style);
@@ -178,7 +180,7 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
     if (el.style.borderStyle === "dashed") n.dashPattern = [3 * t, 3 * t];
   }
 
-  async function applyBox(n: FrameNode | ComponentNode | RectangleNode, el: El) {
+  async function applyBox(n: FrameNode | ComponentNode | RectangleNode | InstanceNode, el: El) {
     n.fills = fillsOf(el);
     applyStrokes(n, el);
     [n.topLeftRadius, n.topRightRadius, n.bottomRightRadius, n.bottomLeftRadius] = el.style.radius;
@@ -187,7 +189,7 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
     const blur = el.style.backdrop.match(/blur\(([\d.]+)px\)/);
     const style = kit.elevation[el.style.shadow];
     if (style && !blur) await n.setEffectStyleIdAsync(style.id);
-    else if (blur) n.effects = [...(style?.effects ?? []), { type: "BACKGROUND_BLUR", blurType: "NORMAL", radius: 2 * parseFloat(blur[1]), visible: true }];
+    else n.effects = blur ? [...(style?.effects ?? []), { type: "BACKGROUND_BLUR", blurType: "NORMAL", radius: 2 * parseFloat(blur[1]), visible: true }] : [];
   }
 
   // ---------- Nodes ----------
@@ -358,7 +360,8 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
     return built.get(rule)!;
   };
   const variantOf = async (a: Assigned) => (await ensureRule(a.rule)).variants.get(a.value)!;
-  const fallbacks: string[] = [];
+  /** Occurrences built as plain frames, each with what kept it from being an instance. */
+  const fallbacks: { rule: string; reason: string }[] = [];
   /** Placeholders in a rule's `text` that name no text layer of its component. */
   const unknownTextProperties: string[] = [];
 
@@ -403,8 +406,7 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
   async function buildRule(rule: ComponentRule): Promise<BuiltRule> {
     const library = libraryRules.includes(rule);
     const variants = new Map<string, Variant>();
-    for (const { el, value } of occurrences.get(rule)!) {
-      if (variants.has(value)) continue;
+    for (const [value, el] of rules.mains.get(rule)!) {
       const paths = new Map<string, number[]>();
       const comp = tag(await buildMain(el, { root: el, component: true, library, paths }));
       comp.name = rule.variant ? `${rule.variant.property}=${value}` : rule.name;
@@ -466,8 +468,9 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
 
   async function instanceNode(el: El, a: Assigned, parent: Parent | undefined, path: number[], scope: Scope): Promise<SceneNode> {
     const v = await variantOf(a);
-    if (signature(el) !== signature(v.el)) {
-      fallbacks.push(`${a.rule.name} ${a.value}`.trim());
+    const gap = reuseGap(v.el, el, rules);
+    if (gap) {
+      fallbacks.push({ rule: `${a.rule.name} ${a.value}`.trim(), reason: gap });
       return (await build(el, parent, path, { ...scope, root: el, component: false })).node;
     }
     const inst = v.comp.createInstance();
@@ -477,6 +480,8 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
 
   /** Walks an instance in parallel with the occurrence it stands for and overrides what differs from the main's own occurrence. */
   async function override(inst: InstanceNode, shown: El, want: El, paths: Map<string, number[]>) {
+    // A frame main is the instance itself. Other mains wrap their element, which the walk below reaches at path [].
+    if (shown.kind === "frame") await restyle(inst, shown, want);
     const visit = async (n: SceneNode): Promise<void> => {
       const path = paths.get(mainIdOf(n.id));
       if (path) await diff(inst, n, at(shown, path), at(want, path));
@@ -494,6 +499,7 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
         else n.characters = textOf(w);
       }
       if (s.runs.map(runKey).join() !== w.runs.map(runKey).join()) await styleRuns(n, w);
+      if (s.style.textAlign !== w.style.textAlign) n.textAlignHorizontal = TEXT_ALIGN[w.style.textAlign] ?? "LEFT";
       return;
     }
     if (s === w) return;
@@ -506,7 +512,7 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
         if (key) owner.setProperties({ [key]: comp.id });
         else n.swapComponent(comp);
       }
-      if (swap || svgColor(s) !== svgColor(w)) tintIcon(n, w);
+      if (swap || svgColor(s) !== svgColor(w) || strokeWidth(s) !== strokeWidth(w)) tintIcon(n, w);
       return;
     }
     const nested = assignments.get(w);
@@ -518,8 +524,12 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
       } else await override(n, s, w, v.paths);
       return;
     }
-    if ((n.type === "FRAME" || n.type === "RECTANGLE" || n.type === "INSTANCE") && paintKey(s) !== paintKey(w)) n.fills = fillsOf(w);
-    if ((n.type === "FRAME" || n.type === "RECTANGLE" || n.type === "INSTANCE") && strokeKey(s) !== strokeKey(w)) applyStrokes(n, w);
+    if (n.type === "FRAME" || n.type === "RECTANGLE") await restyle(n, s, w);
+  }
+
+  async function restyle(n: FrameNode | RectangleNode | InstanceNode, s: El, w: El) {
+    if (boxKey(s) !== boxKey(w)) await applyBox(n, w);
+    if (n.type !== "RECTANGLE" && s.style.overflow !== w.style.overflow) n.clipsContent = /hidden|clip/.test(w.style.overflow);
   }
 
   // ---------- Page ----------
@@ -537,17 +547,17 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
     const bg = solidOf(el.style.bg);
     if (bg && el.box[2] >= spec.snapshot.viewport[0] && el.box[3] >= spec.snapshot.viewport[1] - 1) background = [bg];
   });
-  const frameOf = (name: string, els: typeof sectionEls, width: number) => {
+  const frameOf = async (name: string, els: typeof sectionEls, width: number) => {
     const page = tag(figma.createFrame());
     page.name = name;
     page.layoutMode = "VERTICAL";
     page.fills = background;
     page.resize(width, spec.snapshot.viewport[1]);
-    for (const { el, rule } of els) {
-      const inst = resolved.get(rule)!.variants.get("")!.comp.createInstance();
-      write(inst, "box", JSON.stringify(el.box));
-      page.appendChild(inst);
-      inst.layoutSizingHorizontal = "FILL";
+    for (const { el } of els) {
+      const node = (await instanceNode(el, assignments.get(el)!, undefined, [], { root: el, component: false, library: false, paths: new Map() })) as FrameNode | InstanceNode;
+      write(node, "box", JSON.stringify(el.box));
+      page.appendChild(node);
+      node.layoutSizingHorizontal = "FILL";
     }
     page.layoutSizingHorizontal = "FIXED";
     page.layoutSizingVertical = "HUG";
@@ -557,9 +567,9 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
     }
     return page;
   };
-  const pages = spec.screens
-    ? sectionEls.map((s) => frameOf(s.rule.name.slice("Section/".length), [s], s.el.box[2]))
-    : [frameOf("Landing Page", sectionEls, spec.snapshot.viewport[0])];
+  const pages: FrameNode[] = [];
+  if (!spec.screens) pages.push(await frameOf("Landing Page", sectionEls, spec.snapshot.viewport[0]));
+  else for (const s of sectionEls) pages.push(await frameOf(s.rule.name.slice("Section/".length), [s], s.el.box[2]));
 
   // ---------- Placement ----------
 
@@ -631,7 +641,7 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
   if (source) source.visible = false;
   const sections = wrap("Sections", (s) => {
     let top = 0;
-    for (const { rule } of sectionEls) {
+    for (const rule of new Set(sectionEls.map((s) => s.rule))) {
       const node = resolved.get(rule)!.node;
       s.appendChild(node);
       node.y = top;
@@ -669,7 +679,8 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
     componentSets: all.filter((n) => n.type === "COMPONENT_SET").length,
     instances: all.filter((n) => n.type === "INSTANCE" && !insideInstance(n)).length,
     fallbacks: fallbacks.length,
-    fallbackRules: [...new Set(fallbacks)],
+    fallbackRules: [...new Set(fallbacks.map((f) => f.rule))],
+    fallbackReasons: [...new Set(fallbacks.map((f) => `${f.rule}: ${f.reason}`))],
     unknownTextProperties,
     warnings: [...warnings],
   };

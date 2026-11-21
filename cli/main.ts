@@ -21,7 +21,7 @@ type Flags = { viewport: string; scale: string; depth?: string; expression?: str
 type Command = { args: string; about: string; run(args: string[], flags: Flags): Promise<void> };
 type Audit = Awaited<ReturnType<Api["audit"]>>;
 /** What a design bundle resolves to. Imports report fallbacks, elements that matched a component but could not be an instance of it, and warnings: rules skipped and backgrounds left out. */
-type Summary = Record<string, unknown> & { fallbacks?: number; fallbackRules?: string[]; unknownTextProperties?: string[]; warnings?: string[] };
+type Summary = Record<string, unknown> & { fallbacks?: number; fallbackRules?: string[]; fallbackReasons?: string[]; unknownTextProperties?: string[]; warnings?: string[] };
 
 const SERVE_PORT = 4873;
 const IMAGE_EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg" };
@@ -329,6 +329,7 @@ const COMMANDS: Record<string, Command> = {
         if (summary.fallbacks) {
           console.log(`  ✗ ${summary.fallbacks} fallbacks in ${summary.fallbackRules?.join(", ")}: these elements match a component rule but are built differently from its main, so they became plain frames. Give them their own variant, or narrow the rule's match.`);
         }
+        for (const reason of summary.fallbackReasons ?? []) console.log(`    ${reason}`);
         for (const unknown of summary.unknownTextProperties ?? []) console.log(`  ✗ text placeholder: ${unknown}`);
         for (const warning of summary.warnings ?? []) console.log(`  ! ${warning}`);
         const problems = report(await inspect(s, "audit", name));
