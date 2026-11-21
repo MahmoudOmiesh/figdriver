@@ -37,22 +37,55 @@ export function splitTop(s: string) {
   return out;
 }
 
-const DIRECTIONS: Record<string, number> = { "to top": 0, "to right": 90, "to bottom": 180, "to left": 270 };
+const SIDES: Record<string, number> = { top: 0, right: 90, bottom: 180, left: 270 };
+const UNITS: Record<string, number> = { deg: 1, grad: 0.9, rad: 180 / Math.PI, turn: 360 };
 
-/** One `linear-gradient()` layer as a Figma paint for a box of `w` by `h`. Other layer kinds give undefined. */
+/** A gradient's direction in degrees. A corner keyword's angle depends on the box, so its 50% line joins the other two corners. */
+function angleOf(arg: string, w: number, h: number) {
+  const unit = arg.match(/^(-?[\d.]+)(deg|grad|rad|turn)$/);
+  if (unit) return parseFloat(unit[1]) * UNITS[unit[2]];
+  const sides = arg.match(/^to (\w+)(?: (\w+))?$/);
+  if (!sides) return;
+  if (!sides[2]) return SIDES[sides[1]];
+  const x = sides.includes("right") ? 1 : -1, y = sides.includes("bottom") ? 1 : -1;
+  return (Math.atan2(x * h, -y * w) * 180) / Math.PI;
+}
+
+/**
+ * One `linear-gradient()` layer as a Figma paint for a box of `w` by `h`. Other layer kinds, and linear gradients this cannot
+ * read (a calc() position, a color it cannot parse), give undefined.
+ */
 export function gradientOf(layer: string, w: number, h: number): GradientPaint | undefined {
   const body = layer.match(/^linear-gradient\((.*)\)$/)?.[1];
   if (!body) return;
   const args = splitTop(body);
-  let angle = 180;
-  if (/deg$/.test(args[0])) angle = parseFloat(args.shift()!);
-  else if (args[0] in DIRECTIONS) angle = DIRECTIONS[args.shift()!];
-  const stops = args.map((a) => {
-    const m = a.match(/^(.*?\)|#\w+|transparent)\s*([\d.]+%)?$/)!;
-    return { color: parseColor(m[1]) ?? { r: 0, g: 0, b: 0, a: 0 }, at: m[2] ? parseFloat(m[2]) / 100 : undefined };
-  });
+  const direction = angleOf(args[0], w, h);
+  if (direction !== undefined) args.shift();
+  const angle = direction ?? 180;
+  const t = (angle * Math.PI) / 180;
+  const length = Math.abs(w * Math.sin(t)) + Math.abs(h * Math.cos(t));
+  const positionOf = (v: string) => {
+    const m = v.match(/^(-?[\d.]+)(%|px)$/);
+    if (m) return m[2] === "%" ? parseFloat(m[1]) / 100 : parseFloat(m[1]) / length;
+  };
+  const stops: { color: RGBA; at?: number }[] = [];
+  for (const arg of args) {
+    const [, color = "", rest = ""] = arg.match(/^([\w-]+\([^)]*\)|\S+)\s*(.*)$/) ?? [];
+    const at = rest.split(/\s+/).filter(Boolean);
+    const c = parseColor(color);
+    const positions = at.map(positionOf);
+    // Figma has no color hints, so a hint between two stops is dropped.
+    if (!c && !at.length && positionOf(color) !== undefined) continue;
+    if (!c || positions.includes(undefined)) return;
+    if (!positions.length) stops.push({ color: c });
+    for (const p of positions) stops.push({ color: c, at: p });
+  }
+  if (stops.length < 2) return;
   stops[0].at ??= 0;
   stops[stops.length - 1].at ??= 1;
+  // A stop placed before an earlier one sits on it, as in CSS.
+  let floor = -Infinity;
+  for (const s of stops) if (s.at !== undefined) floor = s.at = Math.max(s.at, floor);
   stops.forEach((s, i) => {
     if (s.at !== undefined) return;
     const next = stops.findIndex((n, j) => j > i && n.at !== undefined);
@@ -65,13 +98,11 @@ export function gradientOf(layer: string, w: number, h: number): GradientPaint |
     const n = stops[i - 1]?.color.a ? stops[i - 1].color : stops[i + 1]?.color ?? c;
     return { ...n, a: 0 };
   };
-  const t = (angle * Math.PI) / 180;
-  const length = Math.abs(w * Math.sin(t)) + Math.abs(h * Math.cos(t));
   const a = (w * Math.sin(t)) / length, b = (-h * Math.cos(t)) / length;
   return {
     type: "GRADIENT_LINEAR",
     gradientTransform: [[a, b, 0.5 - 0.5 * a - 0.5 * b], [-b, a, 0.5 + 0.5 * b - 0.5 * a]],
-    gradientStops: stops.map((s, i) => ({ position: s.at!, color: color(i) })),
+    gradientStops: stops.map((s, i) => ({ position: Math.min(1, Math.max(0, s.at!)), color: color(i) })),
   };
 }
 

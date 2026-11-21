@@ -1,5 +1,5 @@
 // What a design's index.ts passes to importDesign(): the designer's calls the importer cannot infer from the page.
-import type { El, Snapshot } from "./snapshot";
+import { selectorOf, walk, type El, type Snapshot } from "./snapshot";
 
 /** `parent` is the parent in the normalized tree, so synthetic stacks can sit between an element and its DOM parent. */
 export type Match = (el: El, parent?: El) => boolean;
@@ -50,3 +50,61 @@ export type ImportSpec = {
   /** Prototype links: clicking an element with this class navigates to the screen of this name. Needs `screens`. */
   links?: Record<string, string>;
 };
+
+export type Assigned = { rule: ComponentRule; value: string };
+
+/**
+ * Which rule each element of the normalized tree is an instance of. Runs before the import writes to Figma: rules that match
+ * nothing are dropped with a warning, and a spec that matches no section, or whose components contain themselves, throws.
+ */
+export function assignRules(spec: ImportSpec, root: El) {
+  const sectionRules: ComponentRule[] = spec.sections.map((s) => ({ name: `Section/${s.name}`, match: s.match }));
+  const rules = [...spec.components, ...sectionRules];
+  const assignments = new Map<El, Assigned>();
+  const occurrences = new Map<ComponentRule, (Assigned & { el: El })[]>();
+  walk(root, (el, parent) => {
+    const rule = rules.find((r) => r.match(el, parent));
+    if (!rule) return;
+    const a = { rule, value: rule.variant?.value(el) ?? "" };
+    assignments.set(el, a);
+    occurrences.set(rule, [...(occurrences.get(rule) ?? []), { ...a, el }]);
+  });
+  const warnings = rules.filter((r) => !occurrences.has(r)).map((r) => `Rule "${r.name}" matches no element, or only elements an earlier rule claims. It was skipped.`);
+  if (!sectionRules.some((r) => occurrences.has(r))) throw new Error(`No section rule matches an element of the page. Sections: ${sectionRules.map((r) => r.name).join(", ") || "none"}.`);
+
+  // A main is built before the instances inside it, so a rule whose main holds itself, directly or through another rule, never finishes.
+  const inside = new Map<ComponentRule, Map<ComponentRule, string>>();
+  for (const [rule, occ] of occurrences) {
+    const held = new Map<ComponentRule, string>();
+    const mains = occ.filter((o, i) => occ.findIndex((p) => p.value === o.value) === i);
+    for (const { el } of mains) {
+      walk(el, (d) => {
+        const a = assignments.get(d);
+        if (d !== el && a && !held.has(a.rule)) held.set(a.rule, `${selectorOf(el)} contains ${selectorOf(d)}`);
+      });
+    }
+    inside.set(rule, held);
+  }
+  const loopFree = new Set<ComponentRule>();
+  const loopFrom = (rule: ComponentRule, path: ComponentRule[]): ComponentRule[] | undefined => {
+    if (path.includes(rule)) return [...path.slice(path.indexOf(rule)), rule];
+    if (loopFree.has(rule)) return;
+    for (const next of inside.get(rule)!.keys()) {
+      const loop = loopFrom(next, [...path, rule]);
+      if (loop) return loop;
+    }
+    loopFree.add(rule);
+  };
+  for (const rule of occurrences.keys()) {
+    const loop = loopFrom(rule, []);
+    if (!loop) continue;
+    const steps = loop.slice(1).map((r, i) => `"${loop[i].name}" holds "${r.name}" (${inside.get(loop[i])!.get(r)})`);
+    throw new Error(`Component rules contain each other: ${steps.join(", ")}. A main cannot hold an instance of itself. Narrow one rule's match.`);
+  }
+
+  return {
+    libraryRules: spec.components.filter((r) => occurrences.has(r)),
+    sectionRules: sectionRules.filter((r) => occurrences.has(r)),
+    assignments, occurrences, warnings,
+  };
+}

@@ -49,6 +49,28 @@ describe("gradientOf", () => {
     expect(clear.color).toEqual({ r: 1, g: 0, b: 0, a: 0 });
   });
 
+  test("reads pixel stops, double-position stops and color hints", () => {
+    const red = { r: 1, g: 0, b: 0, a: 1 }, blue = { r: 0, g: 0, b: 1, a: 1 };
+    expect(stops("linear-gradient(90deg, rgb(255, 0, 0) 0px, rgb(0, 0, 255) 50px 100px)")).toEqual([
+      { position: 0, color: red }, { position: 0.25, color: blue }, { position: 0.5, color: blue },
+    ]);
+    expect(stops("linear-gradient(90deg, rgb(255, 0, 0), 30%, rgb(0, 0, 255))").map((s) => s.position)).toEqual([0, 1]);
+  });
+
+  test("a corner keyword aims the gradient so its middle line joins the other two corners", () => {
+    const [[a, b, c]] = gradientOf("linear-gradient(to right top, rgb(255, 0, 0), rgb(0, 0, 255))", 200, 100)!.gradientTransform;
+    const along = (u: number, v: number) => a * u + b * v + c;
+    expect(along(0, 1)).toBeCloseTo(0);
+    expect(along(1, 0)).toBeCloseTo(1);
+    expect(along(0, 0)).toBeCloseTo(0.5);
+    expect(along(1, 1)).toBeCloseTo(0.5);
+  });
+
+  test("a stop it cannot read leaves the layer out instead of drawing a wrong one", () => {
+    expect(gradientOf("linear-gradient(90deg, rgb(255, 0, 0) calc(10% + 5px), rgb(0, 0, 255))", 200, 100)).toBeUndefined();
+    expect(gradientOf("linear-gradient(90deg, oklch(0.7 0.1 200), rgb(0, 0, 255))", 200, 100)).toBeUndefined();
+  });
+
   test("gives nothing for a layer that is not a linear gradient", () => {
     expect(gradientOf("radial-gradient(red, blue)", 200, 100)).toBeUndefined();
     expect(gradientOf('url("a.png")', 200, 100)).toBeUndefined();

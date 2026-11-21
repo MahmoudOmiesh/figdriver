@@ -20,8 +20,8 @@ export type Theme = {
   textStyles: Record<string, TextStyleSpec>;
   elevations: Record<string, ElevationSpec>;
   icons: Record<string, IconSpec>;
-  /** The token icons are drawn in until an instance recolors them. */
-  iconColor: string;
+  /** The color icons are drawn in until an instance recolors them: a color token's name, or a raw color when the page has no tokens. */
+  iconColor: string | RGB;
   iconLibrary: string;
   svgs: Record<string, string>;
   /** Base64 bytes by image name. */
@@ -132,13 +132,14 @@ export function createKit(theme: Theme, owner: string) {
   /** One component per icon, by name. Each is a frame holding a single flattened "Vector", so recolors survive instance swaps. */
   function buildIcons() {
     const components: Record<string, ComponentNode> = {};
+    const iconPaint: SolidPaint = typeof theme.iconColor === "string" ? solid(theme.iconColor) : { type: "SOLID", color: theme.iconColor };
     for (const [name, def] of Object.entries(theme.icons)) {
       const svg = figma.createNodeFromSvg(theme.svgs[def.svg]);
       const vector = figma.flatten(svg.children, svg);
       vector.name = "Vector";
       vector.constraints = { horizontal: "SCALE", vertical: "SCALE" };
-      vector.strokes = def.filled ? [] : [solid(theme.iconColor)];
-      vector.fills = def.filled ? [solid(theme.iconColor)] : [];
+      vector.strokes = def.filled ? [] : [iconPaint];
+      vector.fills = def.filled ? [iconPaint] : [];
       const c = figma.createComponentFromNode(svg);
       c.name = `Icon/${name}`;
       c.fills = [];

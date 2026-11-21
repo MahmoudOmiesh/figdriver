@@ -4,15 +4,14 @@ import { createKit } from "./kit";
 import { isAbsolute, layoutOf, normalize, paintOrder, type Container, type Layout, type Parent, type Place } from "./layout";
 import { nameOf, textName } from "./naming";
 import { own, ownedBy, ownedItems, read, write } from "./owned";
-import { textOf, walk, type El, type FrameEl, type ImageEl, type Run, type SvgEl, type TextEl } from "./snapshot";
-import type { ComponentRule, ImportSpec } from "./spec";
+import { selectorOf, textOf, walk, type El, type FrameEl, type ImageEl, type Run, type SvgEl, type TextEl } from "./snapshot";
+import { assignRules, type Assigned, type ComponentRule, type ImportSpec } from "./spec";
 
 export type { ComponentRule, ImportSpec, Match } from "./spec";
 export type { El } from "./snapshot";
 
 declare const IS_PLUGIN: boolean | undefined;
 
-type Assigned = { rule: ComponentRule; value: string };
 type Variant = { comp: ComponentNode; el: El; paths: Map<string, number[]> };
 type BuiltRule = { node: ComponentNode | ComponentSetNode; variants: Map<string, Variant> };
 /** `paths` maps each built node id to its El path from `root`, so instances can be matched to other occurrences. */
@@ -73,6 +72,8 @@ function layoutComponentsPage(parent: BaseNode & ChildrenMixin, groups: Record<s
  * A failed run removes what it created, leaves everything else as it was, and rethrows.
  */
 async function run(spec: ImportSpec) {
+  const root = normalize(spec.snapshot.root);
+  const rules = assignRules(spec, root);
   const home = figma.currentPage;
   const previous = await ownedItems(spec.name, home);
   const anchored = previous.find((x) => read(x, "anchor"));
@@ -84,7 +85,7 @@ async function run(spec: ImportSpec) {
   const stage = figma.createPage();
   stage.name = `${spec.name} (d2f build in progress)`;
   await figma.setCurrentPageAsync(stage);
-  const summary = await importInto(spec, home, anchor)
+  const summary = await importInto(spec, root, rules, home, anchor)
     .catch(async (e) => {
       await removeOwned(false);
       throw e;
@@ -101,10 +102,11 @@ async function run(spec: ImportSpec) {
  * Builds on the current page, then places the output on `home`. `kept` is where an earlier run put the rebuilt page.
  * Without it, a rebuild of a Figma Make embed takes the embed's place and hides it.
  */
-async function importInto(spec: ImportSpec, home: PageNode, kept?: Vector) {
+async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof assignRules>, home: PageNode, kept?: Vector) {
   const owned = ownedBy(spec.name);
   const tag = <N extends BaseNode>(n: N) => own(n, spec.name);
-  const root = normalize(spec.snapshot.root);
+  const { libraryRules, sectionRules, assignments, occurrences } = rules;
+  const warnings = new Set(rules.warnings);
   const font = spec.font ?? "Inter";
   const fontStyles = (await figma.listAvailableFontsAsync()).filter((f) => f.fontName.family === font).map((f) => f.fontName.style);
   const squash = (s: string) => s.replace(/\s/g, "").toLowerCase();
@@ -142,6 +144,7 @@ async function importInto(spec: ImportSpec, home: PageNode, kept?: Vector) {
     return { ...paint, scaleMode: "CROP", imageTransform: [[w / dw, 0, (-(w - dw) * fx) / dw], [0, h / dh, (-(h - dh) * fy) / dh]] };
   }
 
+  /** Layers it cannot draw, such as a radial gradient, are left out and reported. */
   function fillsOf(el: El): Paint[] {
     const s = el.style;
     const [, , w, h] = el.box;
@@ -152,10 +155,12 @@ async function importInto(spec: ImportSpec, home: PageNode, kept?: Vector) {
     if (s.bgImage === "none") return out;
     const sizes = splitTop(s.bgSize), positions = splitTop(s.bgPos);
     let url = 0;
-    const layers = splitTop(s.bgImage).map((layer, i) =>
-      layer.startsWith("url(") && el.kind === "frame"
-        ? imageFill(el.bgImages[url++], sizes[i] ?? sizes[0], positions[i] ?? positions[0], w, h)
-        : gradientOf(layer, w, h));
+    const layers = splitTop(s.bgImage).map((layer, i) => {
+      if (layer.startsWith("url(") && el.kind === "frame") return imageFill(el.bgImages[url++], sizes[i] ?? sizes[0], positions[i] ?? positions[0], w, h);
+      const paint = gradientOf(layer, w, h);
+      if (!paint) warnings.add(`${selectorOf(el)}: background ${layer} cannot be drawn in Figma and was left out.`);
+      return paint;
+    });
     return [...out, ...layers.filter((p) => p !== undefined).reverse()];
   }
 
@@ -347,19 +352,6 @@ async function importInto(spec: ImportSpec, home: PageNode, kept?: Vector) {
 
   // ---------- Components ----------
 
-  const libraryRules = spec.components;
-  const sectionRules: ComponentRule[] = spec.sections.map((s) => ({ name: `Section/${s.name}`, match: s.match }));
-  const rules = [...libraryRules, ...sectionRules];
-  const assignments = new Map<El, Assigned>();
-  const occurrences = new Map<ComponentRule, (Assigned & { el: El })[]>();
-  walk(root, (el, parent) => {
-    const rule = rules.find((r) => r.match(el, parent));
-    if (!rule) return;
-    const a = { rule, value: rule.variant?.value(el) ?? "" };
-    assignments.set(el, a);
-    occurrences.set(rule, [...(occurrences.get(rule) ?? []), { ...a, el }]);
-  });
-
   const built = new Map<ComponentRule, Promise<BuiltRule>>();
   const ensureRule = (rule: ComponentRule) => {
     if (!built.has(rule)) built.set(rule, buildRule(rule));
@@ -411,7 +403,7 @@ async function importInto(spec: ImportSpec, home: PageNode, kept?: Vector) {
   async function buildRule(rule: ComponentRule): Promise<BuiltRule> {
     const library = libraryRules.includes(rule);
     const variants = new Map<string, Variant>();
-    for (const { el, value } of occurrences.get(rule) ?? []) {
+    for (const { el, value } of occurrences.get(rule)!) {
       if (variants.has(value)) continue;
       const paths = new Map<string, number[]>();
       const comp = tag(await buildMain(el, { root: el, component: true, library, paths }));
@@ -538,7 +530,7 @@ async function importInto(spec: ImportSpec, home: PageNode, kept?: Vector) {
     if (a && sectionRules.includes(a.rule)) sectionEls.push({ el, rule: a.rule });
   });
   const resolved = new Map<ComponentRule, BuiltRule>();
-  for (const rule of rules) resolved.set(rule, await ensureRule(rule));
+  for (const rule of [...libraryRules, ...sectionRules]) resolved.set(rule, await ensureRule(rule));
 
   let background: Paint[] = [{ type: "SOLID", color: { r: 1, g: 1, b: 1 } }];
   walk(root, (el) => {
@@ -679,6 +671,7 @@ async function importInto(spec: ImportSpec, home: PageNode, kept?: Vector) {
     fallbacks: fallbacks.length,
     fallbackRules: [...new Set(fallbacks)],
     unknownTextProperties,
+    warnings: [...warnings],
   };
   figma.notify(`${spec.name} imported: ${summary.components} components, ${summary.instances} instances`);
   return summary;

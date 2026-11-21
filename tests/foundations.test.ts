@@ -94,6 +94,11 @@ describe("icons", () => {
     const root = block("nav", [icon("M5 12h14", "rgb(11, 27, 43)"), icon("M1 1h2", "rgb(11, 27, 43)"), icon("M2 2h2", "rgb(255, 255, 255)")]);
     expect(derive(root, {}, { foreground: "#0b1b2b", "primary-foreground": "#ffffff" }).theme.iconColor).toBe("foreground");
   });
+
+  test("on a page with no color tokens are drawn in their own color", () => {
+    const root = block("nav", [icon("M5 12h14", "rgb(255, 0, 0)")]);
+    expect(derive(root).theme.iconColor).toEqual({ r: 1, g: 0, b: 0 });
+  });
 });
 
 test("shadows become elevations numbered from the tightest blur, colored by token when one matches", () => {

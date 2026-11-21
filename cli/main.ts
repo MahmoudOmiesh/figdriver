@@ -15,8 +15,8 @@ const SRC = resolve(import.meta.dir, "../src");
 type Flags = { viewport: string; scale: string; depth?: string; expression?: string };
 type Command = { args: string; about: string; run(args: string[], flags: Flags): Promise<void> };
 type Audit = Awaited<ReturnType<Api["audit"]>>;
-/** What a design bundle resolves to. Imports report fallbacks: elements that matched a component but could not be an instance of it. */
-type Summary = Record<string, unknown> & { fallbacks?: number; fallbackRules?: string[]; unknownTextProperties?: string[] };
+/** What a design bundle resolves to. Imports report fallbacks, elements that matched a component but could not be an instance of it, and warnings: rules skipped and backgrounds left out. */
+type Summary = Record<string, unknown> & { fallbacks?: number; fallbackRules?: string[]; unknownTextProperties?: string[]; warnings?: string[] };
 
 const SERVE_PORT = 4873;
 const IMAGE_EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg" };
@@ -319,6 +319,7 @@ const COMMANDS: Record<string, Command> = {
           console.log(`  ✗ ${summary.fallbacks} fallbacks in ${summary.fallbackRules?.join(", ")}: these elements match a component rule but are built differently from its main, so they became plain frames. Give them their own variant, or narrow the rule's match.`);
         }
         for (const unknown of summary.unknownTextProperties ?? []) console.log(`  ✗ text placeholder: ${unknown}`);
+        for (const warning of summary.warnings ?? []) console.log(`  ! ${warning}`);
         const problems = report(await inspect(s, "audit", name));
         console.log("screens:");
         rmSync(`${dir}/out/screens`, { recursive: true, force: true });

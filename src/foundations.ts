@@ -127,6 +127,7 @@ export function foundationsOf(spec: ImportSpec, root: El, font: string, styleOf:
   const iconColorCounts = new Map<string, number>();
   const themeIcons: Record<string, IconSpec> = {};
   const svgs: Record<string, string> = {};
+  let rawIconColor: RGB | undefined;
   for (const { name, el } of icons.values()) {
     const solid = filled(el);
     themeIcons[name] = { svg: name, filled: solid };
@@ -134,10 +135,13 @@ export function foundationsOf(spec: ImportSpec, root: El, font: string, styleOf:
     const [w, h] = solid ? [el.box[2], el.box[3]] : [24, 24];
     const paint = solid ? `fill="#000000" stroke="none"` : `fill="none" stroke="#000000"`;
     svgs[name] = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="${viewBox(el)}" ${paint}>${svgInner(el.svg).replace(/ (stroke|fill)="(?!none)[^"]*"/g, "")}</svg>`;
-    const token = tokenFor(hexOf(parseColor(svgColor(el)) ?? { r: 0, g: 0, b: 0 }), "text");
+    const { r, g, b } = parseColor(svgColor(el)) ?? { r: 0, g: 0, b: 0 };
+    rawIconColor ??= { r, g, b };
+    const token = tokenFor(hexOf({ r, g, b }), "text");
     if (token) iconColorCounts.set(token, (iconColorCounts.get(token) ?? 0) + 1);
   }
-  const iconColor = [...iconColorCounts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? Object.keys(colors)[0];
+  // A page with no color tokens draws its icons in the first icon's own color.
+  const iconColor = [...iconColorCounts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? Object.keys(colors)[0] ?? rawIconColor ?? { r: 0, g: 0, b: 0 };
 
   const theme: Theme = {
     font, colors, colorAliases, spacing: spec.spacing ?? {}, radii: spec.radii ?? {}, textStyles, elevations,
