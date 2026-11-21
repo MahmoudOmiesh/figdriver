@@ -7,14 +7,28 @@ import { homedir } from "node:os";
 export class Problem extends Error {}
 
 const PORT = process.env.CDP_PORT ?? "9333";
-const BASE = `http://localhost:${PORT}`;
+/** Loopback only: the debugging port drives the logged-in Figma session. */
+const BASE = `http://127.0.0.1:${PORT}`;
 /** Holds the Figma login, apart from the user's everyday browser profile. */
 const PROFILE = `${homedir()}/.cache/design-to-figma-profile`;
 const BROWSERS = [
   "helium-browser", "chromium", "chromium-browser", "google-chrome-stable", "google-chrome", "brave-browser", "microsoft-edge",
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium",
 ];
-const FIGMA_FILE = /figma\.com\/(design|file|board|slides|make)\//;
+const FIGMA_HOSTS = new Set(["www.figma.com", "figma.com"]);
+const FIGMA_FILE_PATH = /^\/(design|file|board|slides|make)\//;
+
+/** Only a parsed https URL on Figma's own host counts, so a page that merely mentions a Figma URL never receives code. */
+export function isFigmaFile(url: string) {
+  const u = URL.parse(url);
+  return u?.protocol === "https:" && FIGMA_HOSTS.has(u.host) && FIGMA_FILE_PATH.test(u.pathname);
+}
+
+/** A Figma Make preview, served from a subdomain of figma.site. */
+export function isMakePreview(url: string) {
+  const u = URL.parse(url);
+  return u?.protocol === "https:" && u.host.endsWith(".figma.site");
+}
 
 export type Target = { id: string; parentId?: string; type: string; title: string; url: string; webSocketDebuggerUrl: string };
 export type Session = Awaited<ReturnType<typeof connect>>;
@@ -31,7 +45,7 @@ export async function running() {
 export async function launch(url: string) {
   const browser = process.env.D2F_BROWSER ?? BROWSERS.find((b) => (b.startsWith("/") ? existsSync(b) : Bun.which(b)));
   if (!browser) throw new Problem("No Chromium-based browser found. Set D2F_BROWSER to the path of one.");
-  spawn(browser, [`--user-data-dir=${PROFILE}`, `--remote-debugging-port=${PORT}`, url], { detached: true, stdio: "ignore" }).unref();
+  spawn(browser, [`--user-data-dir=${PROFILE}`, "--remote-debugging-address=127.0.0.1", `--remote-debugging-port=${PORT}`, url], { detached: true, stdio: "ignore" }).unref();
   for (let i = 0; i < 60; i++) {
     if (await running()) return browser;
     await Bun.sleep(500);
@@ -44,16 +58,30 @@ export async function targets(): Promise<Target[]> {
   return (await fetch(`${BASE}/json`)).json() as Promise<Target[]>;
 }
 
-export async function openTab(): Promise<Target> {
+/**
+ * A blank tab in a fresh browser context, with its own empty cookie jar and storage, so the page it loads never sees the Figma login.
+ * Closing it disposes the context and everything the page stored.
+ */
+export async function isolatedTab() {
   await targets();
-  return (await fetch(`${BASE}/json/new?about:blank`, { method: "PUT" })).json() as Promise<Target>;
+  const { webSocketDebuggerUrl } = (await (await fetch(`${BASE}/json/version`)).json()) as { webSocketDebuggerUrl: string };
+  const browser = await connect({ url: "the browser", webSocketDebuggerUrl });
+  const { browserContextId } = await browser.send<{ browserContextId: string }>("Target.createBrowserContext", { disposeOnDetach: true });
+  const { targetId } = await browser.send<{ targetId: string }>("Target.createTarget", { url: "about:blank", browserContextId });
+  const page = await connect({ url: "the capture tab", webSocketDebuggerUrl: `ws://127.0.0.1:${PORT}/devtools/page/${targetId}` });
+  return {
+    page,
+    async close() {
+      page.close();
+      await browser.send("Target.disposeBrowserContext", { browserContextId });
+      browser.close();
+    },
+  };
 }
-
-export const closeTab = (t: Target) => fetch(`${BASE}/json/close/${t.id}`);
 
 /** The open Figma file. With several open, D2F_FILE picks one by a part of its URL, so a run never lands in the wrong file. */
 export async function figmaTarget() {
-  const files = (await targets()).filter((t) => t.type === "page" && FIGMA_FILE.test(t.url));
+  const files = (await targets()).filter((t) => t.type === "page" && isFigmaFile(t.url));
   const wanted = process.env.D2F_FILE;
   const matches = wanted ? files.filter((t) => t.url.includes(wanted)) : files;
   if (matches.length === 1) return matches[0];
@@ -65,7 +93,7 @@ export async function figmaTarget() {
 
 type Evaluated = { result: { value?: unknown; objectId?: string }; exceptionDetails?: { exception?: { description?: string }; text: string } };
 
-export async function connect(t: Target) {
+export async function connect<T extends Pick<Target, "url" | "webSocketDebuggerUrl">>(t: T) {
   const ws = new WebSocket(t.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
     ws.addEventListener("open", resolve, { once: true });

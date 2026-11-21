@@ -5,7 +5,7 @@ import { parseArgs } from "node:util";
 import type { Api } from "../src/inspect";
 import { nameOf, titleCase } from "../src/naming";
 import type { Capture, Snapshot } from "../src/snapshot";
-import { closeTab, connect, figma, figmaTarget, launch, openTab, Problem, running, targets, type Session } from "./cdp";
+import { connect, figma, figmaTarget, isMakePreview, isolatedTab, launch, Problem, running, targets, type Session } from "./cdp";
 import { lint } from "./lint";
 import { outline } from "./outline";
 
@@ -172,11 +172,11 @@ async function capture(design: Design, source: string | undefined, viewport: str
   const [width, height] = viewport.split("x").map(Number);
   if (!width || !height) throw new Problem("--viewport takes WIDTHxHEIGHT, such as 1440x900");
   const server = source && !/^https?:/.test(source) ? serve(source) : undefined;
-  const tab = source ? await openTab() : undefined;
+  const tab = source ? await isolatedTab() : undefined;
   let page: Session | undefined;
   try {
     if (tab && source) {
-      page = await connect(tab);
+      page = tab.page;
       await page.front();
       // A fixed viewport, 1x pixels and no motion make two captures of the same page equal.
       await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
@@ -185,7 +185,7 @@ async function capture(design: Design, source: string | undefined, viewport: str
     } else {
       const file = await figma();
       file.close();
-      const embed = (await targets()).find((t) => t.type === "iframe" && t.url.includes("figma.site") && (!t.parentId || t.parentId === file.target.id));
+      const embed = (await targets()).find((t) => t.type === "iframe" && isMakePreview(t.url) && (!t.parentId || t.parentId === file.target.id));
       if (!embed) throw new Problem("No Figma Make preview is running in the open file. Open the file that holds the Make embed, or pass a URL or an HTML file to capture.");
       page = await connect(embed);
     }
@@ -216,8 +216,8 @@ async function capture(design: Design, source: string | undefined, viewport: str
       console.log(`${dir}/index.ts  a starter spec. Next: bun d2f outline ${dir}, then fill in its sections and components`);
     }
   } finally {
-    page?.close();
-    if (tab) await closeTab(tab);
+    if (tab) await tab.close();
+    else page?.close();
     server?.stop();
   }
 }

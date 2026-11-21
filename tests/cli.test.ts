@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { isFigmaFile, isMakePreview } from "../cli/cdp";
 import { lint } from "../cli/lint";
 import { outline } from "../cli/outline";
 import { nameOf, textName } from "../src/naming";
@@ -105,4 +106,39 @@ describe("the published package", () => {
       rmSync(user, { recursive: true, force: true });
     }
   }, 60_000);
+});
+
+describe("Figma tab matching", () => {
+  test("accepts Figma file URLs on figma.com over https", () => {
+    for (const url of [
+      "https://www.figma.com/design/AbC123/Scratch?node-id=0-1",
+      "https://figma.com/file/AbC123/Old",
+      "https://www.figma.com/board/AbC123/Jam",
+      "https://www.figma.com/slides/AbC123/Deck",
+      "https://www.figma.com/make/AbC123/App",
+    ]) expect(isFigmaFile(url)).toBe(true);
+  });
+
+  test("rejects pages that only mention a Figma file URL", () => {
+    for (const url of [
+      "https://evil.example/?x=figma.com/design/AbC123",
+      "https://evil.example/figma.com/design/AbC123",
+      "https://figma.com.evil.example/design/AbC123",
+      "https://evilfigma.com/design/AbC123",
+      "https://www.figma.com@evil.example/design/AbC123",
+      "http://www.figma.com/design/AbC123",
+      "https://www.figma.com:8443/design/AbC123",
+      "https://www.figma.com/files",
+      "https://www.figma.com/?next=/design/AbC123",
+      "about:blank",
+      "not a url",
+    ]) expect(isFigmaFile(url)).toBe(false);
+  });
+
+  test("accepts only https subdomains of figma.site as Make previews", () => {
+    expect(isMakePreview("https://bright-otter-123.figma.site/")).toBe(true);
+    for (const url of ["https://evil.example/?x=.figma.site", "https://figma.site.evil.example/", "http://app.figma.site/", "https://evilfigma.site/"]) {
+      expect(isMakePreview(url)).toBe(false);
+    }
+  });
 });

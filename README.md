@@ -104,6 +104,14 @@ When you write the source page yourself, these choices decide the quality of the
 - **Scripting any Figma or FigJam file.** `bun d2f eval -e '<code>'` runs Plugin API code and prints its result. Read [docs/figma-api.md](docs/figma-api.md) first.
 - **Without the debugging browser.** `bun d2f build <dir>` writes `<dir>/out/<name>.js`, which you can paste into the browser console of a Figma file, and `<dir>/out/plugin/`, which loads as a development plugin through its `manifest.json`.
 
+## Trust and safety
+
+- While the debugging browser runs, any program on this computer can drive its logged-in Figma session through the debugging port. The port listens on 127.0.0.1 only.
+- Specs and `bun d2f eval` scripts run with the person's Figma permissions. Run only code you trust.
+- `bun d2f capture` loads the page in a throwaway browser context without the Figma login, and deletes the context afterwards.
+- The Figma login lives in its own profile at `~/.cache/design-to-figma-profile`. Delete that folder to log out and clear it.
+- Close the browser to end the session.
+
 ## Environment
 
 - `D2F_FILE`: part of a Figma file's URL. Required when several files are open, so a run never lands in the wrong one.
