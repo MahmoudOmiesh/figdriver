@@ -3,7 +3,7 @@
 
 const NS = "designtofigma";
 // The owner's key is "import", and files built by earlier versions carry it.
-const KEYS = { owner: "import", design: "design", anchor: "anchor", box: "box" } as const;
+const KEYS = { owner: "import", design: "design", anchor: "anchor", box: "box", fingerprint: "fingerprint" } as const;
 
 /** The folder under designs/ a bundle was built from. `bun d2f build` defines it, so a report can cover one design. */
 declare const DESIGN: string | undefined;

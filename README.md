@@ -40,11 +40,11 @@ Each design is a folder you name, relative to where you run the command, such as
 1. **Capture the page.** `npx d2f capture <dir> <url | file.html[#hash]>` renders it at 1440x900 and writes `snapshot.json`, the images, `assets.gen.ts`, `ref/page.png`, and a starter `index.ts` when the folder has none. Lines that start with `!` name things the importer cannot carry over. If the page is yours, fix them and capture again.
 2. **Read the page's structure.** `npx d2f outline <dir>` prints its tags and classes as a tree, with each icon's path data and the page's color tokens.
 3. **Write the spec**, `<dir>/index.ts`. See [Write the spec](#write-the-spec).
-4. **Build it.** `npx d2f run <dir>` builds the design in the open Figma file, audits it, and exports every screen to `<dir>/out/screens/`. It exits 0 only when there are no fallbacks and the audit is clean. Fix the spec and rerun until it does.
+4. **Build it.** `npx d2f run <dir>` builds the design in the open Figma file, audits it, and exports every screen to `<dir>/out/screens/`. It exits 0 only when there are no fallbacks and the audit is clean. Otherwise it leaves earlier output alone and keeps the build on a page named `<name> (d2f draft)`. Fix the spec and rerun until it exits 0.
 5. **Compare it with the source.** `npx d2f parity <dir>` writes one image per section to `<dir>/out/parity/`, each showing source, rebuild, and diff side by side. Open every image. Done when the diffs show only the faint outlines of text. Figma draws glyphs slightly wider than Chrome, so 1 to 2% mismatch is the floor on text-heavy sections, and a low number can still hide a block that moved.
 6. **Show the person** the PNGs in `<dir>/out/screens/` and the parity images.
 
-A run replaces whatever an earlier run of the same spec `name` built, hand edits included. `npx d2f doctor` lists what the file already holds. Before rerunning over a file a person has worked in, ask them.
+A run replaces what an earlier run of the same spec `name` built on the current page, and the variables and styles it made. It refuses when that output changed since it was built, or when the name already has output on another page. `--force` replaces it anyway, edits included, so ask the person first. To keep edited output, give the spec a new `name`.
 
 ## Write the spec
 

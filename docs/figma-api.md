@@ -16,6 +16,10 @@ Read this before writing a `bun d2f eval` script or changing the code that build
 - `figma` is undefined until the file has loaded, and stays undefined when the account can only view the file. The commands wait 20 seconds for it. When it never appears, `bun d2f shot out/tab.png` shows which case it is: a view-only file says so in a banner.
 - FigJam boards work the same way. `figma.editorType` is `"figjam"` there.
 
+**Plugin data**
+
+- `clone()`, and duplicating on the canvas, copy shared plugin data. A copy of d2f output still belongs to the run that built it.
+
 **Results**
 
 - `figma.mixed` is a Symbol. `bun d2f eval` returns it as `"MIXED"`.

@@ -5,7 +5,7 @@
 First release.
 
 - `d2f capture` renders a web page or HTML file and records its layout, styles, and images.
-- `d2f run` rebuilds the page in an open Figma file with components, variables, text and effect styles, and auto layout, then audits it and exports each screen.
+- `d2f run` rebuilds the page in an open Figma file with components, variables, text and effect styles, and auto layout, then audits it and exports each screen. It replaces an earlier run's output only when the new build is clean and nobody edited that output; otherwise it keeps the build on a draft page.
 - `d2f parity` compares each section of the rebuild with the source page.
 - `d2f build` writes the design as a console script and as a development plugin, for use without the debugging browser.
 - `d2f eval` runs Plugin API code in any open Figma or FigJam file.

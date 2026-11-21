@@ -3,8 +3,10 @@ import { filled, fontStyle, foundationsOf, iconKey, runKey, strokeWidth, svgColo
 import { createKit } from "./kit";
 import { isAbsolute, layoutOf, normalize, paintOrder, type Container, type Layout, type Parent, type Place } from "./layout";
 import { nameOf, textName } from "./naming";
-import { own, ownedBy, ownedItems, read, write } from "./owned";
+import { designOf, own, ownedBy, ownedItems, read, write } from "./owned";
+import { decide, drafted, why } from "./rerun";
 import { reuseGap } from "./reuse";
+import { auditOf, fingerprintOf } from "./review";
 import { selectorOf, textOf, walk, type El, type FrameEl, type ImageEl, type Run, type SvgEl, type TextEl } from "./snapshot";
 import { assignRules, type Assigned, type ComponentRule, type ImportSpec } from "./spec";
 
@@ -70,39 +72,80 @@ function layoutComponentsPage(parent: BaseNode & ChildrenMixin, groups: Record<s
 }
 
 /**
- * Builds on a page of its own and replaces the previous import of this spec only once the new one is complete.
- * A failed run removes what it created, leaves everything else as it was, and rethrows.
+ * Builds on a page of its own, checks the build, and replaces the previous import of this spec only as `decide` allows.
+ * Otherwise the previous import stays as it was and the build moves to a draft page. A failed run removes what it created and rethrows.
  */
-async function run(spec: ImportSpec) {
+async function run(spec: ImportSpec, force: boolean) {
   const root = normalize(spec.snapshot.root);
   const rules = assignRules(spec, root);
   const home = figma.currentPage;
+  const draftName = drafted(spec.name);
+  if (home.name === draftName) throw new Error(`"${home.name}" holds a draft. Open the page with ${spec.name}'s output, or another page, and run again.`);
   const previous = await ownedItems(spec.name, home);
+  const roots = home.children.filter(ownedBy(spec.name));
   const anchored = previous.find((x) => read(x, "anchor"));
   const anchor: Vector | undefined = anchored && JSON.parse(read(anchored, "anchor"));
-  const ids = new Set(previous.map((x) => x.id));
-  const removeOwned = async (old: boolean) => {
-    for (const x of await ownedItems(spec.name, home)) if (ids.has(x.id) === old) x.remove();
+  const observed = {
+    otherPage: await otherPageOf(spec.name, home),
+    edited: roots.length > 0 && read(roots[0], "fingerprint") !== (await fingerprintOf(roots, spec.name)),
+    force,
   };
+  const ids = new Set(previous.map((x) => x.id));
+  const built = async () => (await ownedItems(spec.name, home)).filter((x) => !ids.has(x.id));
   const stage = figma.createPage();
   stage.name = `${spec.name} (d2f build in progress)`;
   await figma.setCurrentPageAsync(stage);
-  const summary = await importInto(spec, root, rules, home, anchor)
+  const { summary, source } = await importInto(spec, root, rules, home, anchor)
     .catch(async (e) => {
-      await removeOwned(false);
+      for (const x of await built()) x.remove();
       throw e;
     })
     .finally(async () => {
       await figma.setCurrentPageAsync(home);
       stage.remove();
     });
-  await removeOwned(true);
-  return summary;
+
+  const fresh = await built();
+  const output = home.children.filter((n) => ownedBy(spec.name)(n) && !ids.has(n.id));
+  const audit = await auditOf(output);
+  const clean = !summary.fallbacks && !summary.unknownTextProperties.length && Object.values(audit.problems).every((p) => !p.length);
+  const outcome = decide({ ...observed, clean });
+
+  const oldDraft = figma.root.children.find((p) => p.name === draftName);
+  await oldDraft?.loadAsync();
+  for (const x of await ownedItems(draftName, oldDraft ?? home)) x.remove();
+  oldDraft?.remove();
+  if (outcome === "replace") {
+    for (const x of previous) x.remove();
+    if (source) source.visible = false;
+    const fingerprint = await fingerprintOf(output, spec.name);
+    for (const n of output) write(n, "fingerprint", fingerprint);
+    figma.notify(`${spec.name} imported: ${summary.components} components, ${summary.instances} instances`);
+    return { ...summary, outcome, page: home.name, message: undefined, audit: { owners: [spec.name], ...audit } };
+  }
+  const draft = figma.createPage();
+  draft.name = draftName;
+  for (const n of output) draft.appendChild(n);
+  for (const x of fresh) {
+    write(x, "owner", draftName);
+    if (designOf(x)) write(x, "design", drafted(designOf(x)));
+  }
+  const message = why(outcome, spec.name, observed.otherPage);
+  figma.notify(message, { error: true });
+  return { ...summary, outcome, page: draftName, message, audit: { owners: [draftName], ...audit } };
+}
+
+async function otherPageOf(owner: string, home: PageNode) {
+  for (const page of figma.root.children) {
+    if (page === home) continue;
+    await page.loadAsync();
+    if (page.children.some(ownedBy(owner))) return page.name;
+  }
 }
 
 /**
  * Builds on the current page, then places the output on `home`. `kept` is where an earlier run put the rebuilt page.
- * Without it, a rebuild of a Figma Make embed takes the embed's place and hides it.
+ * Without it, a rebuild of a Figma Make embed takes the embed's place, and `source` is the embed, for the caller to hide.
  */
 async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof assignRules>, home: PageNode, kept?: Vector) {
   const owned = ownedBy(spec.name);
@@ -638,7 +681,6 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
     }
   }, anchor);
   if (anchor) write(landing, "anchor", JSON.stringify(anchor));
-  if (source) source.visible = false;
   const sections = wrap("Sections", (s) => {
     let top = 0;
     for (const rule of new Set(sectionEls.map((s) => s.rule))) {
@@ -684,15 +726,17 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
     unknownTextProperties,
     warnings: [...warnings],
   };
-  figma.notify(`${spec.name} imported: ${summary.components} components, ${summary.instances} instances`);
-  return summary;
+  return { summary, source };
 }
 
 /** Entry point for an import bundle. Exposes the run as `designToFigma` for console and CDP callers. */
 export function importDesign(spec: ImportSpec) {
-  const result = run(spec);
+  // `bun d2f run --force` sets this before it loads the bundle.
+  const holder = globalThis as { d2fForce?: boolean };
+  const result = run(spec, holder.d2fForce === true);
+  delete holder.d2fForce;
   if (typeof IS_PLUGIN !== "undefined" && IS_PLUGIN) {
-    result.then(() => figma.closePlugin(), (e: Error) => figma.closePlugin(`Failed: ${e.message}`));
+    result.then((r) => figma.closePlugin(r.message), (e: Error) => figma.closePlugin(`Failed: ${e.message}`));
   }
   Object.assign(globalThis, { designToFigma: result });
 }

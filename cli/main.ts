@@ -8,6 +8,7 @@ import { parseArgs } from "node:util";
 import { PNG } from "pngjs";
 import type { Api } from "../src/inspect";
 import { nameOf, titleCase } from "../src/naming";
+import { drafted, type Outcome } from "../src/rerun";
 import type { Capture, Snapshot } from "../src/snapshot";
 import { connect, figma, figmaTarget, isMakePreview, isolatedTab, launch, Problem, running, targets, type Session } from "./cdp";
 import { lint } from "./lint";
@@ -17,11 +18,13 @@ import { compareSection } from "./parity";
 /** The engine's own files. Every path the user types is relative to where they stand. */
 const SRC = resolve(import.meta.dirname, "../src");
 
-type Flags = { viewport: string; scale: string; depth?: string; expression?: string };
+type Flags = { viewport: string; scale: string; depth?: string; expression?: string; force?: boolean };
 type Command = { args: string; about: string; run(args: string[], flags: Flags): Promise<void> };
 type Audit = Awaited<ReturnType<Api["audit"]>>;
 /** What a design bundle resolves to. Imports report fallbacks, elements that matched a component but could not be an instance of it, and warnings: rules skipped and backgrounds left out. */
 type Summary = Record<string, unknown> & { fallbacks?: number; fallbackRules?: string[]; fallbackReasons?: string[]; unknownTextProperties?: string[]; warnings?: string[] };
+/** What a run reports beyond its build summary: where the output is, and why it is a draft when it is one. */
+type Run = Summary & { outcome: Outcome; page: string; message?: string; audit: Audit };
 
 const SERVE_PORT = 4873;
 const IMAGE_EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg" };
@@ -293,7 +296,7 @@ const COMMANDS: Record<string, Command> = {
       console.log("✓ access   the plugin API is up, so this account can edit the file");
       if (status.users.length > 1) console.log(`! people   ${status.users.join(", ")} are in the file. Their edits can collide with a run.`);
       const { owners } = status;
-      console.log(owners.length ? `· built    ${owners.join(", ")}. A run of the same name replaces that output, hand edits included.` : "· built    nothing from d2f yet");
+      console.log(owners.length ? `· built    ${owners.join(", ")}. A run of the same name replaces that output only when it is unedited.` : "· built    nothing from d2f yet");
     },
   },
   capture: {
@@ -312,9 +315,9 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   run: {
-    args: "<dir>",
-    about: "Build the design in the open Figma file, audit it, and export its screens to <dir>/out/screens/. Fails if the audit does.",
-    async run([typed]) {
+    args: "<dir> [--force]",
+    about: "Build the design in the open Figma file, audit it, and export its screens to <dir>/out/screens/. Replaces the previous output of its name only when the build is clean and that output is unedited. Otherwise keeps the build on a draft page and fails. --force replaces edited output.",
+    async run([typed], flags) {
       const design = designOf(typed);
       const { dir, name } = design;
       await build(design);
@@ -323,8 +326,9 @@ const COMMANDS: Record<string, Command> = {
         const status = await inspect(s, "status");
         console.log(`Building ${dir} in "${status.file}", page "${status.page}"`);
         if (status.users.length > 1) console.log(`! ${status.users.join(", ")} are in this file. Edits made during the run can collide with it.`);
+        await s.evaluate(`globalThis.d2fForce = ${flags.force === true}`);
         await s.evaluate(readFileSync(`${dir}/out/${name}.js`, "utf8"));
-        const summary = (await s.evaluate("designToFigma", 900).catch(explain)) as Summary;
+        const { audit, ...summary } = (await s.evaluate("designToFigma", 900).catch(explain)) as Run;
         console.log(JSON.stringify(summary));
         if (summary.fallbacks) {
           console.log(`  ✗ ${summary.fallbacks} fallbacks in ${summary.fallbackRules?.join(", ")}: these elements match a component rule but are built differently from its main, so they became plain frames. Give them their own variant, or narrow the rule's match.`);
@@ -332,11 +336,12 @@ const COMMANDS: Record<string, Command> = {
         for (const reason of summary.fallbackReasons ?? []) console.log(`    ${reason}`);
         for (const unknown of summary.unknownTextProperties ?? []) console.log(`  ✗ text placeholder: ${unknown}`);
         for (const warning of summary.warnings ?? []) console.log(`  ! ${warning}`);
-        const problems = report(await inspect(s, "audit", name));
-        console.log("screens:");
+        report(audit);
+        const replaced = summary.outcome === "replace";
+        console.log(replaced ? "screens:" : `screens of the draft on page "${summary.page}":`);
         rmSync(`${dir}/out/screens`, { recursive: true, force: true });
-        await exportScreens(s, `${dir}/out/screens`, name, 1);
-        if (problems || summary.fallbacks || summary.unknownTextProperties?.length) process.exitCode = 1;
+        await exportScreens(s, `${dir}/out/screens`, replaced ? name : drafted(name), 1);
+        if (summary.message) throw new Problem(summary.message);
       } finally {
         s.close();
       }
@@ -417,6 +422,7 @@ function parse() {
         scale: { type: "string", default: "1" },
         depth: { type: "string" },
         expression: { type: "string", short: "e" },
+        force: { type: "boolean" },
         help: { type: "boolean", short: "h" },
       },
     });
