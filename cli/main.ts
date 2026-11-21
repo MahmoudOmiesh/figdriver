@@ -389,7 +389,8 @@ const COMMANDS: Record<string, Command> = {
     args: "<dir> [--page name] [--force]",
     about:
       "Build the design in the open Figma file, on the current page or the one named (created if missing), audit it, and export its screens to <dir>/out/screens/. " +
-      "Replaces the previous output of its name only when the build is clean and that output is unedited. Otherwise keeps the build on a draft page and fails. --force replaces edited output.",
+      "Replaces the previous output of its name only when the build is clean, that output is unedited, and every layer outside it that uses its components, variables or styles can move to the new ones. " +
+      "Otherwise keeps the build on a draft page, leaves the page as it was, and fails. --force replaces anyway.",
     async run([typed], flags): Promise<RunResult> {
       const design = designOf(typed);
       const { dir, name } = design;

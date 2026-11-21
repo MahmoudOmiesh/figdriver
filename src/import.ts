@@ -3,8 +3,9 @@ import { filled, fontStyle, foundationsOf, iconKey, runKey, strokeWidth, svgColo
 import { createKit } from "./kit";
 import { isAbsolute, layoutOf, normalize, paintOrder, type Container, type Layout, type Parent, type Place } from "./layout";
 import { nameOf, textName } from "./naming";
-import { designOf, own, ownedBy, ownedItems, read, write } from "./owned";
-import { decide, drafted, why } from "./rerun";
+import { designOf, own, ownedBy, ownedItems, outputOf, read, write } from "./owned";
+import { migrate, partsByKey, usesOf } from "./migrate";
+import { blockers, decide, drafted, why } from "./rerun";
 import { reuseGap } from "./reuse";
 import { auditOf, fingerprintOf } from "./review";
 import { selectorOf, textOf, walk, type El, type FrameEl, type ImageEl, type Run, type SvgEl, type TextEl } from "./snapshot";
@@ -72,83 +73,96 @@ function layoutComponentsPage(parent: BaseNode & ChildrenMixin, groups: Record<s
 }
 
 /**
- * Builds on a page of its own, checks the build, and replaces the previous import of this spec only as `decide` allows.
- * Otherwise the previous import stays as it was and the build moves to a draft page. A failed run removes what it created and rethrows.
+ * Builds on a page of its own, checks the build, and replaces the previous import of this spec only as `decide` allows. Until then
+ * the destination page is left as it was. Otherwise the build page becomes the draft. A failed run removes what it created and rethrows.
  */
 async function run(spec: ImportSpec, force: boolean) {
   const root = normalize(spec.snapshot.root);
   const rules = assignRules(spec, root);
   const home = figma.currentPage;
   const draftName = drafted(spec.name);
-  if (home.name === draftName) throw new Error(`"${home.name}" holds a draft. Open the page with ${spec.name}'s output, or another page, and run again.`);
+  const isDraft = ownedBy(draftName);
+  if (isDraft(home)) throw new Error(`"${home.name}" holds a draft. Open the page with ${spec.name}'s output, or another page, and run again.`);
   const previous = await ownedItems(spec.name, home);
-  const roots = home.children.filter(ownedBy(spec.name));
+  const roots = home.children.filter(outputOf(spec.name));
   const anchored = previous.find((x) => read(x, "anchor"));
   const anchor: Vector | undefined = anchored && JSON.parse(read(anchored, "anchor"));
-  const observed = {
-    otherPage: await otherPageOf(spec.name, home),
-    edited: roots.length > 0 && read(roots[0], "fingerprint") !== (await fingerprintOf(roots, spec.name)),
-    force,
-  };
+  const otherPage = await otherPageOf(spec.name, home);
+  const edited = roots.length > 0 && read(roots[0], "fingerprint") !== (await fingerprintOf(roots, spec.name));
   const ids = new Set(previous.map((x) => x.id));
-  const built = async () => (await ownedItems(spec.name, home)).filter((x) => !ids.has(x.id));
   const stage = figma.createPage();
   stage.name = `${spec.name} (d2f build in progress)`;
+  const built = async () => (await ownedItems(spec.name, stage)).filter((x) => !ids.has(x.id));
   await figma.setCurrentPageAsync(stage);
-  const { summary, source } = await importInto(spec, root, rules, home, anchor)
-    .catch(async (e) => {
-      for (const x of await built()) x.remove();
-      throw e;
-    })
-    .finally(async () => {
-      await figma.setCurrentPageAsync(home);
-      stage.remove();
-    });
+  const { summary, source } = await importInto(spec, root, rules, home, anchor).catch(async (e) => {
+    for (const x of await built()) x.remove();
+    await figma.setCurrentPageAsync(home);
+    stage.remove();
+    throw e;
+  });
+  await figma.setCurrentPageAsync(home);
 
   const fresh = await built();
-  const output = home.children.filter((n) => ownedBy(spec.name)(n) && !ids.has(n.id));
+  const output = stage.children.filter(outputOf(spec.name));
   const audit = await auditOf(output);
   const clean = !summary.fallbacks && !summary.unknownTextProperties.length && Object.values(audit.problems).every((p) => !p.length);
-  const outcome = decide({ ...observed, clean });
+  // An earlier draft goes, unless someone added to it: then it is theirs, and d2f lets go of it.
+  const drafts = figma.root.children.filter((p) => p !== stage && isDraft(p));
+  const stale = drafts.filter((p) => p.children.every(outputOf(draftName)));
+  const adopted = drafts.filter((p) => !stale.includes(p));
+  const uses = previous.length ? await usesOf(previous, [stage, ...stale]) : [];
+  const observed = { otherPage, edited, inUse: blockers(uses, new Set((await partsByKey(fresh)).keys())), clean, force };
+  const outcome = decide(observed);
 
-  const oldDraft = figma.root.children.find((p) => p.name === draftName);
-  await oldDraft?.loadAsync();
-  for (const x of await ownedItems(draftName, oldDraft ?? home)) x.remove();
-  oldDraft?.remove();
+  const draftParts = await ownedItems(draftName, stage);
+  if (adopted.length) {
+    for (const x of [...adopted, ...adopted.flatMap((p) => p.children.filter(outputOf(draftName))), ...draftParts]) {
+      write(x, "owner", "");
+      write(x, "design", "");
+    }
+  } else for (const x of draftParts) x.remove();
+  for (const p of stale) p.remove();
   if (outcome === "replace") {
+    await migrate(previous, fresh, [stage]);
     for (const x of previous) x.remove();
     if (source) source.visible = false;
+    const flows = stage.flowStartingPoints;
+    for (const n of output) home.appendChild(n);
+    const kept = [];
+    for (const f of home.flowStartingPoints) if (f.name !== spec.name && (await figma.getNodeByIdAsync(f.nodeId))) kept.push(f);
+    home.flowStartingPoints = [...kept, ...flows];
+    stage.remove();
+    figma.viewport.scrollAndZoomIntoView(output);
     const fingerprint = await fingerprintOf(output, spec.name);
     for (const n of output) write(n, "fingerprint", fingerprint);
     figma.notify(`${spec.name} imported: ${summary.components} components, ${summary.instances} instances`);
     return { ...summary, outcome, draft: null, message: undefined, audit: { owners: [spec.name], ...audit } };
   }
-  const draft = figma.createPage();
-  draft.name = draftName;
-  for (const n of output) draft.appendChild(n);
+  stage.name = draftName;
+  write(stage, "owner", draftName);
   for (const x of fresh) {
     write(x, "owner", draftName);
     if (designOf(x)) write(x, "design", drafted(designOf(x)));
   }
-  const message = why(outcome, spec.name, observed.otherPage);
+  const message = why(outcome, spec.name, observed);
   figma.notify(message, { error: true });
-  return { ...summary, outcome, draft: { name: draft.name, id: draft.id }, message, audit: { owners: [draftName], ...audit } };
+  return { ...summary, outcome, draft: { name: stage.name, id: stage.id }, message, audit: { owners: [draftName], ...audit } };
 }
 
 async function otherPageOf(owner: string, home: PageNode) {
   for (const page of figma.root.children) {
     if (page === home) continue;
     await page.loadAsync();
-    if (page.children.some(ownedBy(owner))) return page.name;
+    if (page.children.some(outputOf(owner))) return page.name;
   }
 }
 
 /**
- * Builds on the current page, then places the output on `home`. `kept` is where an earlier run put the rebuilt page.
+ * Builds on the current page, placed where it will land on `home`. `kept` is where an earlier run put the rebuilt page.
  * Without it, a rebuild of a Figma Make embed takes the embed's place, and `source` is the embed, for the caller to hide.
  */
 async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof assignRules>, home: PageNode, kept?: Vector) {
-  const owned = ownedBy(spec.name);
+  const owned = outputOf(spec.name);
   const tag = <N extends BaseNode>(n: N) => own(n, spec.name);
   const { libraryRules, sectionRules, assignments } = rules;
   const warnings = new Set(rules.warnings);
@@ -441,9 +455,7 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
         await node.setReactionsAsync([{ trigger: { type: "ON_CLICK" }, actions: [navigate] }]);
       }
     }
-    const live = [];
-    for (const f of figma.currentPage.flowStartingPoints) if (f.name !== spec.name && (await figma.getNodeByIdAsync(f.nodeId))) live.push(f);
-    figma.currentPage.flowStartingPoints = [...live, { nodeId: pages[0].id, name: spec.name }];
+    figma.currentPage.flowStartingPoints = [{ nodeId: pages[0].id, name: spec.name }];
   }
 
   async function buildRule(rule: ComponentRule): Promise<BuiltRule> {
@@ -633,8 +645,7 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
   }
   const luminance = (c: RGB) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
 
-  await figma.setCurrentPageAsync(home);
-  const others = figma.currentPage.children.filter((n) => !owned(n));
+  const others = home.children.filter((n) => !owned(n));
   let x = Math.max(0, ...others.map((n) => n.x + n.width)) + 400;
   // A Make embed is the source of its own rebuild, so the rebuild takes its place. Any other page lands beside what the file holds.
   // The plugin typings do not list the embed's node type.
@@ -705,7 +716,6 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
     }
   });
   if (spec.links) await linkScreens(spec.links, pages);
-  figma.viewport.scrollAndZoomIntoView([landing, sections, components]);
 
   const ours = [landing, sections, components];
   const all = ours.flatMap((s) => s.findAll(() => true));

@@ -48,7 +48,7 @@ Each design is a folder you name, relative to where you run the command, such as
 5. **Compare it with the source.** `npx d2f parity <dir>` writes one image per section to `<dir>/out/parity/`, each showing source, rebuild, and diff side by side. Where the rebuild and the source differ in size, the area only one of them covers counts as mismatch. Open every image. Done when the diffs show only the faint outlines of text. Figma draws glyphs slightly wider than Chrome, so 1 to 2% mismatch is the floor on text-heavy sections, and a low number can still hide a block that moved.
 6. **Show the person** the PNGs in `<dir>/out/screens/` and the parity images.
 
-A run replaces what an earlier run of the same spec `name` built on the page it builds on, and the variables and styles it made. It refuses when that output changed since it was built, or when the name already has output on another page. `--force` replaces it anyway, edits included, so ask the person first. To keep edited output, give the spec a new `name`.
+A run replaces what an earlier run of the same spec `name` built on the page it builds on, and the variables and styles it made. Layers elsewhere in the file that use those components, variables or styles move to the new ones of the same name. It refuses when that output changed since it was built, when the name already has output on another page, or when such a layer uses something the new build has no counterpart for. Until it replaces, the page it builds on stays as it was. `--force` replaces it anyway, edits included, so ask the person first. To keep edited output, give the spec a new `name`. A draft page that someone adds to is left to them, and the next draft goes on a new page.
 
 ## Write the spec
 

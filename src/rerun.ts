@@ -6,27 +6,42 @@ export type Observed = {
   otherPage?: string;
   /** The output on this page no longer matches the fingerprint stored when it was built. */
   edited: boolean;
+  /** Layers outside the output that use a component, variable or style of it the new build has no counterpart for. */
+  inUse: string[];
   /** The new build has no fallbacks, no unknown text placeholders and no audit problems. */
   clean: boolean;
   force: boolean;
 };
 
-export type Outcome = "replace" | "refuse-other-page" | "refuse-edited" | "keep-and-draft";
+export type Outcome = "replace" | "refuse-other-page" | "refuse-edited" | "refuse-in-use" | "keep-and-draft";
 
-export function decide({ otherPage, edited, clean, force }: Observed): Outcome {
+export function decide({ otherPage, edited, inUse, clean, force }: Observed): Outcome {
   if (otherPage && !force) return "refuse-other-page";
   if (edited && !force) return "refuse-edited";
+  if (inUse.length && !force) return "refuse-in-use";
   return clean ? "replace" : "keep-and-draft";
+}
+
+/**
+ * A layer outside the output that uses one of its components, variables or styles. `key` names the counterpart a replacing build
+ * must have to take the use over, such as `component:Button/Style=Primary`, and is null when the use cannot be moved at all.
+ */
+export type Use = { what: string; where: string; key: string | null };
+
+/** The uses a build with these counterpart keys cannot take over, one line each. */
+export function blockers(uses: Use[], counterparts: ReadonlySet<string>) {
+  return [...new Set(uses.filter((u) => !u.key || !counterparts.has(u.key)).map((u) => `${u.where} uses ${u.what}`))];
 }
 
 /** The owner, design and page name of a build that did not replace `name`'s output. */
 export const drafted = (name: string) => `${name} (d2f draft)`;
 
-export function why(outcome: Exclude<Outcome, "replace">, name: string, otherPage?: string) {
+export function why(outcome: Exclude<Outcome, "replace">, name: string, { otherPage, inUse }: Pick<Observed, "otherPage" | "inUse">) {
   const kept = `The new build is on page "${drafted(name)}", and the next run of ${name} replaces it.`;
   const reason = {
     "refuse-other-page": `Page "${otherPage}" already holds ${name}'s output, and shares its variables and styles. Run on that page, or give the spec a new name. --force builds here anyway and replaces those variables and styles.`,
     "refuse-edited": `${name}'s output on this page changed since d2f built it. To keep those edits, give the spec a new name and run again. --force replaces it, edits included.`,
+    "refuse-in-use": `Layers outside ${name}'s output use parts of it that the new build has nothing of the same name for: ${inUse.slice(0, 5).join("; ")}${inUse.length > 5 ? `; and ${inUse.length - 5} more` : ""}. Restore those names in the spec, or move the layers off them. --force replaces it anyway, and those layers keep pointing at the removed parts.`,
     "keep-and-draft": `The build has the problems listed above, so ${name}'s previous output was left as it was. Fix the spec and run again.`,
   }[outcome];
   return `${reason} ${kept}`;

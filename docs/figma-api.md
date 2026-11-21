@@ -19,6 +19,7 @@ Read this before writing a `npx d2f eval` script or changing the code that build
 **Plugin data**
 
 - `clone()`, and duplicating on the canvas, copy shared plugin data. A copy of d2f output still belongs to the run that built it.
+- An instance reads the shared plugin data of its main component. A person's instance of a d2f component reads as d2f output, so skip `INSTANCE` nodes when you look for output by owner.
 
 **Results**
 
@@ -71,4 +72,4 @@ Read this before writing a `npx d2f eval` script or changing the code that build
 - Export the node you changed and open the image: `npx d2f shot out/check.png <node-id> --scale 0.5`.
 - After regenerating content, search the file for strings you had already fixed. A regeneration from an older script brings them back.
 - Remove one import's nodes from the current page by name. Its variables and styles stay until the next run of that name replaces them:
-  `npx d2f eval -e '(() => { for (const n of figma.currentPage.children) if (n.getSharedPluginData("designtofigma", "import") === "Acme") n.remove(); })()'`
+  `npx d2f eval -e '(() => { for (const n of figma.currentPage.children) if (n.type !== "INSTANCE" && n.getSharedPluginData("designtofigma", "import") === "Acme") n.remove(); })()'`

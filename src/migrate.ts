@@ -1,0 +1,96 @@
+// On a replace, layers outside the old output that use its components, variables or styles move to the new build's parts of the
+// same name, so removing the old output breaks nothing a person made from it.
+import type { ownedItems } from "./owned";
+import type { Use } from "./rerun";
+
+type Items = Awaited<ReturnType<typeof ownedItems>>;
+type Part = ComponentNode | Variable | PaintStyle | TextStyle | EffectStyle;
+type Move = Use & { node: SceneNode; apply(to: Part): unknown };
+
+const componentKey = (c: ComponentNode) => `component:${c.parent?.type === "COMPONENT_SET" ? `${c.parent.name}/` : ""}${c.name}`;
+
+/** Each component, variable and style `items` hold, by the key the same part of another build has. */
+export async function partsByKey(items: Items) {
+  const parts = new Map<string, Part>();
+  for (const x of items) {
+    if ("variableIds" in x) {
+      for (const id of x.variableIds) {
+        const v = await figma.variables.getVariableByIdAsync(id);
+        if (v) parts.set(`variable:${x.name}/${v.name}`, v);
+      }
+    } else if ("getStyleConsumersAsync" in x) parts.set(`style:${x.type}/${x.name}`, x);
+    else if ("findAll" in x) for (const c of x.findAll((n) => n.type === "COMPONENT") as ComponentNode[]) parts.set(componentKey(c), c);
+  }
+  return parts;
+}
+
+const MOVABLE = new Set(["fills", "strokes", "effects", "textRangeFills"]);
+
+function rebind(n: SceneNode, field: string, from: string, to: Variable) {
+  const paint = (p: Paint) => (p.type === "SOLID" && p.boundVariables?.color?.id === from ? figma.variables.setBoundVariableForPaint(p, "color", to) : p);
+  if (field === "fills" && "fills" in n && n.fills !== figma.mixed) n.fills = n.fills.map(paint);
+  else if (field === "strokes" && "strokes" in n) n.strokes = n.strokes.map(paint);
+  else if (field === "effects" && "effects" in n) {
+    n.effects = n.effects.map((e) => Object.entries<VariableAlias | undefined>(("boundVariables" in e && e.boundVariables) || {}).reduce((out, [f, alias]) =>
+      alias?.id === from ? figma.variables.setBoundVariableForEffect(out, f as VariableBindableEffectField, to) : out, e));
+  } else if (field === "textRangeFills" && n.type === "TEXT") for (const s of n.getStyledTextSegments(["fills"])) n.setRangeFills(s.start, s.end, s.fills.map(paint));
+  else n.setBoundVariable(field as VariableBindableNodeField, to);
+}
+
+/** Every use of `old`'s parts by a layer outside `old`'s nodes and the pages in `skip`, with how to move it to a counterpart. */
+export async function usesOf(old: Items, skip: PageNode[]) {
+  const parts = await partsByKey(old);
+  const keyOf = new Map([...parts].map(([key, part]) => [part.id, key]));
+  const excluded = new Set([...old, ...skip].map((x) => x.id));
+  const outside = (n: BaseNode) => {
+    for (let p: BaseNode | null = n; p; p = p.parent) if (excluded.has(p.id)) return false;
+    return true;
+  };
+  const where = (n: BaseNode) => {
+    const names: string[] = [];
+    for (let p: BaseNode | null = n; p && p.type !== "DOCUMENT"; p = p.parent) names.unshift(p.name);
+    return names.join(" › ");
+  };
+  const moves: Move[] = [];
+  const add = (node: SceneNode, id: string, apply: Move["apply"], movable = true) => {
+    const key = keyOf.get(id)!;
+    const kind = key.slice(0, key.indexOf(":"));
+    moves.push({ node, apply, where: where(node), what: `${kind} "${key.slice(kind.length + 1)}"`, key: movable ? key : null });
+  };
+
+  for (const part of parts.values()) {
+    if (!("getInstancesAsync" in part)) continue;
+    for (const inst of await part.getInstancesAsync()) if (outside(inst)) add(inst, part.id, (to) => inst.swapComponent(to as ComponentNode));
+  }
+  await figma.loadAllPagesAsync();
+  for (const page of figma.root.children) {
+    if (excluded.has(page.id)) continue;
+    for (const n of page.findAll((d) => outside(d))) {
+      for (const [field, bound] of Object.entries(n.boundVariables ?? {})) {
+        const aliases: VariableAlias[] = Array.isArray(bound) ? bound : "id" in bound && typeof bound.id === "string" ? [bound as VariableAlias] : Object.values(bound);
+        const movable = MOVABLE.has(field) || !(Array.isArray(bound) || field === "componentProperties");
+        for (const a of aliases) if (keyOf.has(a.id)) add(n, a.id, (to) => rebind(n, field, a.id, to as Variable), movable);
+      }
+      if (n.type === "TEXT") {
+        for (const s of n.getStyledTextSegments(["textStyleId", "fillStyleId"])) {
+          if (keyOf.has(s.textStyleId)) add(n, s.textStyleId, (to) => n.setRangeTextStyleIdAsync(s.start, s.end, to.id));
+          if (keyOf.has(s.fillStyleId)) add(n, s.fillStyleId, (to) => n.setRangeFillStyleIdAsync(s.start, s.end, to.id));
+        }
+      } else if ("fillStyleId" in n && typeof n.fillStyleId === "string" && keyOf.has(n.fillStyleId)) add(n, n.fillStyleId, (to) => n.setFillStyleIdAsync(to.id));
+      if ("strokeStyleId" in n && keyOf.has(n.strokeStyleId)) add(n, n.strokeStyleId, (to) => n.setStrokeStyleIdAsync(to.id));
+      if ("effectStyleId" in n && keyOf.has(n.effectStyleId)) add(n, n.effectStyleId, (to) => n.setEffectStyleIdAsync(to.id));
+    }
+  }
+  return moves;
+}
+
+/** Moves every use of `old`'s parts outside it to the part of `fresh` with the same key. */
+export async function migrate(old: Items, fresh: Items, skip: PageNode[]) {
+  const to = await partsByKey(fresh);
+  const apply = async (moves: Move[], components: boolean) => {
+    for (const m of moves) if (m.key && m.key.startsWith("component:") === components && !m.node.removed && to.has(m.key)) await m.apply(to.get(m.key)!);
+  };
+  await apply(await usesOf(old, skip), true);
+  // A swap replaces the instance's layers, and the overrides it carries over can still use the old variables and styles.
+  await apply(await usesOf(old, skip), false);
+}

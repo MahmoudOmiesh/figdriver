@@ -158,8 +158,20 @@ export async function treeOf(roots: SceneNode[], owner?: string) {
   };
 }
 
-/** Changes when `roots`, or `owner`'s variables and styles, change. The page's prototype flows are left out. */
+/**
+ * Changes when `roots`, `owner`'s variables and styles, the geometry of their shapes, their prototype reactions, or the flows that
+ * start in them change.
+ */
 export async function fingerprintOf(roots: SceneNode[], owner: string) {
   const { flows: _, ...tree } = await treeOf(roots, owner);
-  return hash(JSON.stringify(tree));
+  const nodes = roots.flatMap((r) => [r, ...("findAll" in r ? r.findAll() : [])]);
+  const ids = new Set(nodes.map((n) => n.id));
+  const page = roots[0]?.parent;
+  const flows = page?.type === "PAGE" ? page.flowStartingPoints.filter((f) => ids.has(f.nodeId)) : [];
+  const shapes = nodes.map((n) => [
+    "reactions" in n ? n.reactions : [],
+    "vectorPaths" in n ? n.vectorPaths : null,
+    n.type === "BOOLEAN_OPERATION" ? n.booleanOperation : null,
+  ]);
+  return hash(JSON.stringify({ tree, shapes, flows }));
 }
