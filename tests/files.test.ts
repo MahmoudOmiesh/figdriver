@@ -97,6 +97,24 @@ describe("a spec's bare imports", () => {
   });
 });
 
+describe("a package linked into node_modules, as pnpm links it", () => {
+  const app = tree(join(root, "pnpm"), {
+    "node_modules/.pnpm/outer@1.0.0/node_modules/outer/package.json": JSON.stringify({ main: "index.js" }),
+    "node_modules/.pnpm/outer@1.0.0/node_modules/outer/index.js": "",
+    "node_modules/.pnpm/inner@1.0.0/node_modules/inner/package.json": JSON.stringify({ main: "index.js" }),
+    "node_modules/.pnpm/inner@1.0.0/node_modules/inner/index.js": "",
+    "src/index.ts": "",
+  });
+  symlinkSync(join(app, "node_modules/.pnpm/outer@1.0.0/node_modules/outer"), join(app, "node_modules/outer"));
+  symlinkSync(join(app, "node_modules/.pnpm/inner@1.0.0/node_modules/inner"), join(app, "node_modules/.pnpm/outer@1.0.0/node_modules/inner"));
+
+  test("resolves to its real path, so its own dependencies resolve from beside it", () => {
+    const outer = resolveImport("outer", join(app, "src"), "import", true);
+    expect(outer).toBe(join(app, "node_modules/.pnpm/outer@1.0.0/node_modules/outer/index.js"));
+    expect(resolveImport("inner", join(outer as string, ".."), "import", true)).toBe(join(app, "node_modules/.pnpm/inner@1.0.0/node_modules/inner/index.js"));
+  });
+});
+
 describe("a package's browser map", () => {
   const app = tree(join(root, "mapped"), {
     "node_modules/mapped/package.json": JSON.stringify({ main: "./node.js", browser: { "./node.js": "./browser.js", "./lib/disk.js": false, fs: false, os: "./shim/os.js" } }),

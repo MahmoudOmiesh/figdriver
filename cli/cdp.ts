@@ -4,9 +4,9 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { Problem } from "./result";
 
-/** A failure the user can act on. Printed as one message, without a stack. */
-export class Problem extends Error {}
+export { Problem };
 /** The tab did not answer in time. What it was asked to do may still be running there. */
 class Timeout extends Problem {}
 
@@ -168,8 +168,13 @@ export function pickFile<T extends Pick<Target, "title" | "url">>(tabs: T[], key
   const listing = files.map((t) => `  --file ${fileKeyOf(t.url)}  ${t.title.replace(/ – Figma$/, "")}`).join("\n");
   const open = files.length ? `Open files:\n${listing}` : "No Figma file is open in the debugging browser. Open the file to work on there.";
   if (key) {
-    const match = files.find((t) => fileKeyOf(t.url) === key);
-    if (match) return match;
+    const matches = files.filter((t) => fileKeyOf(t.url) === key);
+    // The lock that keeps two writes apart lives in one tab, so a second tab of the file would not see it.
+    if (writes && matches.length > 1) {
+      throw new Problem(`The file ${key} is open in ${matches.length} tabs, and ${command} writes through one tab only, so a write through another would not see it. ` +
+        `Close all but one of these tabs, then retry:\n${matches.map((t) => `  ${t.title}  ${t.url}`).join("\n")}`);
+    }
+    if (matches.length) return matches[0];
     throw new Problem(`No open Figma file has the key ${key}. ${open}`);
   }
   if (writes) throw new Problem(`${command} writes to a Figma file, so name it with --file <URL or key>, or set D2F_FILE. ${open}`);
@@ -187,6 +192,11 @@ type Evaluated = { result: { value?: unknown; objectId?: string; subtype?: strin
 
 /** The write a d2f command holds the Figma tab for, as `write` records it there in `globalThis.d2fWrite`. */
 export type Write = { command: string; started: number };
+/**
+ * How long a write's lock outlives the CLI that took it, when that CLI stops before the write's code starts in the tab, as on a crash.
+ * Once the code starts, the lock goes when it settles.
+ */
+const LEASE_SECONDS = 900;
 
 export const inProgress = (w: Write, now = Date.now()) => `d2f ${w.command}, started ${Math.max(0, Math.round((now - w.started) / 1000))}s ago`;
 
@@ -248,37 +258,59 @@ export async function connect<T extends Pick<Target, "url" | "webSocketDebuggerU
 
   /**
    * Runs a write: `before`, then `expression`, whose value it awaits and returns as `evaluate` does. The tab holds a lock from the
-   * start until that value settles there, even when this process stops waiting, and a second write refuses while it is held.
+   * start until that value settles there, even when this process stops waiting, and a second write refuses while it is held. The
+   * lock is released when `before` fails, and expires on its own when this process stops before `expression` starts. A tab that no
+   * longer shows the file it was matched by, or that navigated while `before` ran, gets no code.
    */
   async function write(command: string, before: () => Promise<unknown>, expression: string, seconds: number): Promise<unknown> {
-    const id = crypto.randomUUID();
-    const release = `if (globalThis.d2fWrite?.id === ${JSON.stringify(id)}) delete globalThis.d2fWrite;`;
-    const other = (await evaluate(`globalThis.d2fWrite ?? void (globalThis.d2fWrite = { id: ${JSON.stringify(id)}, command: ${JSON.stringify(command)}, started: Date.now() })`)) as Write | undefined;
-    if (other) throw new Problem(`${inProgress(other)}, is still writing to this file. Wait until d2f doctor no longer lists it, then retry. Two writes at once can undo each other. If no d2f command is running, reload the Figma tab to clear it.`);
-    let held = true;
+    const id = JSON.stringify(crypto.randomUUID());
+    const release = `if (globalThis.d2fWrite?.id === ${id}) { clearTimeout(globalThis.d2fWrite.lease); delete globalThis.d2fWrite; }`;
+    const taken = (await evaluate(`(() => {
+      if (globalThis.d2fWrite) return { held: globalThis.d2fWrite };
+      globalThis.d2fWrite = { id: ${id}, command: ${JSON.stringify(command)}, started: Date.now(), lease: setTimeout(() => { ${release} }, ${LEASE_SECONDS * 1000}) };
+      return { href: location.href };
+    })()`)) as { held?: Write; href?: string };
+    if (taken.held) throw new Problem(`${inProgress(taken.held)}, is still writing to this file. Wait until d2f doctor no longer lists it, then retry. Two writes at once can undo each other. If no d2f command is running, reload the Figma tab to clear it.`);
+    const releaseNow = () => evaluate(release, 10).catch(() => {});
+    if (fileKeyOf(taken.href!) !== fileKeyOf(t.url)) {
+      await releaseNow();
+      throw new Problem(`The tab d2f matched to ${t.url} now shows ${taken.href}, so nothing was written. Open the file there again, then retry.`);
+    }
     try {
       await before();
-      const r = await send<Evaluated>("Runtime.evaluate", { expression, userGesture: true }, seconds);
-      held = false;
-      if (r.result.subtype !== "promise") {
-        await evaluate(release);
-        return await valueOf(r, seconds);
-      }
+    } catch (e) {
+      await releaseNow();
+      throw e;
+    }
+    // In the same evaluate as the code, so the code never runs in a page the tab navigated to while `before` ran.
+    const guard = `if (globalThis.d2fWrite?.id !== ${id}) throw new Error("The Figma tab navigated or reloaded while d2f prepared the ${command}, so nothing was written. Retry.");`;
+    let r: Evaluated;
+    try {
+      r = await send<Evaluated>("Runtime.evaluate", { expression: `${guard} ${expression}`, userGesture: true }, seconds);
+    } catch (e) {
+      if (!(e instanceof Timeout)) await releaseNow();
+      throw e instanceof Timeout ? stillRunning(command, seconds) : e;
+    }
+    if (r.result.subtype !== "promise") {
+      await evaluate(release);
+      return valueOf(r, seconds);
+    }
+    try {
       const settled = await send<Evaluated>("Runtime.callFunctionOn", {
-        objectId: r.result.objectId, awaitPromise: true, functionDeclaration: `function () { return this.finally(() => { ${release} }); }`,
+        objectId: r.result.objectId, awaitPromise: true,
+        functionDeclaration: `function () { if (globalThis.d2fWrite?.id === ${id}) clearTimeout(globalThis.d2fWrite.lease); return this.finally(() => { ${release} }); }`,
       }, seconds);
       return await valueOf(settled, seconds);
     } catch (e) {
-      if (e instanceof Timeout) {
-        throw new Problem(`${command} did not finish within ${seconds}s and may still be writing to the file. Run d2f doctor before you retry: it shows a write still in progress.`);
-      }
-      if (held) await evaluate(release);
-      throw e;
+      throw e instanceof Timeout ? stillRunning(command, seconds) : e;
     }
   }
 
   return { target: t, send, evaluate, write, front: () => send("Page.bringToFront"), close: () => ws.close() };
 }
+
+const stillRunning = (command: string, seconds: number) =>
+  new Problem(`${command} did not finish within ${seconds}s and may still be writing to the file. Run d2f doctor before you retry: it shows a write still in progress.`);
 
 /** Attaches to a Figma file's tab, in front, once its plugin API is up. */
 export async function figma(target: Target) {

@@ -1,7 +1,9 @@
 // Packs the package, copies its example into an empty folder and builds it the ways a user can: installed by npm, pnpm, yarn, or bun,
 // and run without an install through npx, pnpm dlx, or yarn dlx. Yarn is Yarn 4 with its default Plug'n'Play linker, through corepack
 // when the yarn on the PATH is older. A package manager that is not on this machine is skipped, except on CI. The npm install also
-// type-checks the example's spec as a fresh TypeScript project would, and imports the package in Node.
+// type-checks the example's spec as a fresh TypeScript project would, imports the package in Node, and runs the README's "Import a
+// page" commands, with no browser, to show each one takes the flags it is given. The pnpm install builds a spec that imports a
+// package with a dependency of its own.
 import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -33,6 +35,32 @@ const consumerTsconfig = {
     noEmit: true, strict: true, noUncheckedIndexedAccess: true, resolveJsonModule: true, skipLibCheck: false,
   },
 };
+
+/**
+ * Runs the README's "Import a page" block in `app`, on the example, with no debugging browser: `outline` must succeed, and every
+ * command that opens Figma must get as far as looking for the browser or the last run's build, so none refuses the flags it is given.
+ */
+function importAPage(app: string, run: string) {
+  const readme = readFileSync(join(app, "node_modules/design-to-figma/README.md"), "utf8");
+  const block = readme.slice(readme.indexOf("## Import a page")).match(/```bash\n([^]*?)```/)?.[1];
+  if (!block) throw new Error('the README has no "Import a page" block');
+  const env: Record<string, string> = { CDP_PORT: "1" };
+  for (const line of block.trim().split("\n").map((l) => l.replaceAll("./landing", "./lumen").replaceAll("<link>", "AbC123"))) {
+    const exported = line.match(/^export (\w+)="?([^"]*)"?$/);
+    if (exported) {
+      env[exported[1]] = exported[2];
+      continue;
+    }
+    if (!line.startsWith("npx d2f ")) throw new Error(`the "Import a page" block runs ${line}, which this check does not know`);
+    try {
+      execSync(`${run} ${line.slice("npx d2f ".length)}`, { cwd: app, encoding: "utf8", stdio: "pipe", env: { ...process.env, ...env } });
+    } catch (e) {
+      const { stderr } = e as { stderr: string };
+      // parity reads the build the last run recorded before it looks for the browser.
+      if (!/No debugging browser on port 1|Run it first/.test(stderr)) throw new Error(`"${line}" failed:\n${stderr}`);
+    }
+  }
+}
 
 let failed = 0;
 try {
@@ -67,6 +95,21 @@ try {
         if (pm === yarn && !existsSync(join(app, ".pnp.cjs"))) throw new Error("yarn did not install with Plug'n'Play");
       }
       sh(`${run} example ./lumen`, app);
+      if (pm === "pnpm" && install) {
+        // Packed, as a registry would serve them, so pnpm links d2f-inner beside d2f-outer in its store, not where the spec can see it.
+        const pack = (name: string, pkg: object, code: string) => {
+          const dir = join(app, "pkgs", name);
+          mkdirSync(dir, { recursive: true });
+          writeFileSync(join(dir, "package.json"), JSON.stringify({ name, version: "1.0.0", main: "index.js", ...pkg }));
+          writeFileSync(join(dir, "index.js"), code);
+          sh("npm pack --silent", dir);
+          return join(dir, `${name}-1.0.0.tgz`).replaceAll("\\", "/");
+        };
+        const inner = pack("d2f-inner", {}, "export const word = 'inner';");
+        sh(`pnpm add "${pack("d2f-outer", { dependencies: { "d2f-inner": `file:${inner}` } }, "export { word } from 'd2f-inner';")}"`, app);
+        const spec = join(app, "lumen/index.ts");
+        writeFileSync(spec, `import { word } from "d2f-outer";\nconsole.log(word);\n${readFileSync(spec, "utf8")}`);
+      }
       sh(`${run} build ./lumen`, app);
       for (const file of ["lumen.js", "plugin/code.js", "plugin/manifest.json"]) {
         if (!existsSync(join(app, "lumen/out", file))) throw new Error(`no lumen/out/${file}`);
@@ -75,7 +118,8 @@ try {
       const installed = join(app, "node_modules/design-to-figma");
       if (pm === "npm" && install) {
         const shipped = readdirSync(installed).sort().join();
-        if (shipped !== "LICENSE,README.md,dist,docs,examples,index.d.ts,index.js,package.json,src") throw new Error(`the package ships ${shipped}`);
+        if (shipped !== "CHANGELOG.md,LICENSE,README.md,cli,dist,docs,examples,index.d.ts,index.js,package.json,src") throw new Error(`the package ships ${shipped}`);
+        importAPage(app, run);
         writeFileSync(join(app, "tsconfig.json"), JSON.stringify(consumerTsconfig));
         sh("npm install typescript", app);
         sh("npx tsc --noEmit", app);

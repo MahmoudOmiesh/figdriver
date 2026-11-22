@@ -4,8 +4,8 @@ import { createKit } from "./kit";
 import { isAbsolute, layoutOf, normalize, paintOrder, type Container, type Layout, type Parent, type Place } from "./layout";
 import { nameOf, textName } from "./naming";
 import { designOf, own, ownedBy, ownedItems, outputOf, read, write } from "./owned";
-import { migrate, partsByKey, usesOf } from "./migrate";
-import { blockers, decide, drafted, why } from "./rerun";
+import { migrate, partsOf, usesOf } from "./migrate";
+import { blockers, decide, drafted, why, type Outcome } from "./rerun";
 import { reuseGap } from "./reuse";
 import { auditOf, fingerprintOf } from "./review";
 import { selectorOf, textOf, walk, type El, type FrameEl, type ImageEl, type Run, type SvgEl, type TextEl } from "./snapshot";
@@ -78,88 +78,160 @@ const unedited = async (roots: SceneNode[], owner: string, skip?: ReadonlySet<st
 
 /** A step of a replace, with how to take it back. */
 type Step = { key: string; done: string; run(): unknown; undo(): unknown };
-/** Called before the edit check, before each step of a replace with its key, and with "moved" after each use a replace moves, so `bun run e2e` can edit or throw there. */
-type Hook = (key: string) => unknown;
+type Summary = Awaited<ReturnType<typeof importInto>>["summary"];
+type Audit = Awaited<ReturnType<typeof auditOf>>;
+/**
+ * Called with "check" and the build's summary before the edit check, before each step of a replace with its key, with "moved" after
+ * each use a replace moves, and with "removed" once the old output is gone, so `bun run e2e` can edit, throw or lose content there.
+ */
+type Hook = (key: string, summary?: Summary) => unknown;
+/** `page` names the page to build on when the file has no page of that name yet. */
+type Options = { force: boolean; page?: string; hook?: Hook };
+
+const NOTHING: Summary = {
+  variables: 0, textStyles: 0, effectStyles: 0, components: 0, componentSets: 0, instances: 0, fallbacks: 0, fallbackRules: [], fallbackReasons: [],
+  unknownTextProperties: [], dropped: [], lost: [], warnings: [],
+};
+const NO_AUDIT: Audit = {
+  frames: 0, texts: 0, instances: 0, problems: { framesWithoutAutoLayout: [], textsWithoutStyle: [], detachedInstances: [], rawPaintsOnTokenColors: [] },
+  rawPaints: { translucentTokenColors: 0, offToken: 0, offTokenColors: [] },
+};
+
+/** A page for the build. A file at its plan's page limit has no room for one. */
+function addPage(name: string) {
+  const count = figma.root.children.length;
+  try {
+    const page = figma.createPage();
+    page.name = name;
+    return page;
+  } catch (e) {
+    throw new Error(
+      `Figma could not add a page: ${e instanceof Error ? e.message : e}. A run builds on a page of its own, so it needs one page more than the ` +
+      `${count} this file has, and Figma's Starter plan allows 3. Delete a page you no longer need, or build in another file, and run again.`,
+    );
+  }
+}
 
 /**
  * Builds on a page of its own, checks the build, and replaces the previous import of this spec only as `decide` allows. Until then
- * the destination page is left as it was. Otherwise the build page becomes the draft. A failed build removes what it created and
- * rethrows. A replace removes the old output last: if a step before that throws, the steps taken are undone and the build becomes
- * the draft.
+ * the destination page is left as it was. Otherwise the build page becomes the draft. When the destination page does not exist yet,
+ * the build page becomes it, so a run never needs more than one free page. Every change after the checks is recorded: a failure
+ * anywhere returns outcome "failed" with what stayed changed and where the new build is, and leaves no empty page. A replace removes
+ * the old output last, and undoes its steps when one before that throws.
  */
-async function run(spec: ImportSpec, force: boolean, hook?: Hook) {
+async function run(spec: ImportSpec, { force, page, hook }: Options) {
   const root = normalize(spec.snapshot.root);
   const rules = assignRules(spec, root);
-  const home = figma.currentPage;
   const draftName = drafted(spec.name);
   const isDraft = ownedBy(draftName);
-  if (isDraft(home)) throw new Error(`"${home.name}" holds a draft. Open the page with ${spec.name}'s output, or another page, and run again.`);
+  const start = figma.currentPage;
+  const home = page === undefined ? start : undefined;
+  if (isDraft(start)) throw new Error(`"${start.name}" holds a draft. Open the page with ${spec.name}'s output, or another page, and run again.`);
   const previous = await ownedItems(spec.name, home);
   const anchored = previous.find((x) => read(x, "anchor"));
   const anchor: Vector | undefined = anchored && JSON.parse(read(anchored, "anchor"));
   const otherPage = await otherPageOf(spec.name, home);
   const ids = new Set(previous.map((x) => x.id));
-  const stage = figma.createPage();
-  stage.name = `${spec.name} (d2f build in progress)`;
-  const built = async () => (await ownedItems(spec.name, stage)).filter((x) => !ids.has(x.id));
-  await figma.setCurrentPageAsync(stage);
-  const { summary, source } = await importInto(spec, root, rules, home, anchor).catch(async (e) => {
-    for (const x of await built()) x.remove();
-    await figma.setCurrentPageAsync(home);
-    stage.remove();
-    throw e;
-  });
-  await figma.setCurrentPageAsync(home);
 
-  const fresh = await built();
-  const output = stage.children.filter(outputOf(spec.name));
-  const audit = await auditOf(output);
-  const clean = !summary.fallbacks && !summary.unknownTextProperties.length && !summary.dropped.length && Object.values(audit.problems).every((p) => !p.length);
-  // Checked after the build, so an edit made while it ran counts.
-  await hook?.("check");
-  // An earlier draft goes, unless someone changed it or uses its parts elsewhere: then it is theirs, and d2f lets go of it.
-  const drafts = figma.root.children.filter((p) => p !== stage && isDraft(p));
+  // An earlier draft goes, unless someone changed it or uses its parts elsewhere: then it is theirs, and d2f lets go of it. It goes
+  // before the build page is made, so it makes room for that page.
+  const drafts = figma.root.children.filter(isDraft);
   const unchanged: PageNode[] = [];
   for (const p of drafts) if (p.children.every(outputOf(draftName)) && (!p.children.length || (await unedited([...p.children], draftName)))) unchanged.push(p);
-  const draftParts = await ownedItems(draftName, stage);
-  const used = unchanged.length > 0 && (await usesOf([...unchanged.flatMap((p) => p.children), ...draftParts], [stage, ...unchanged])).length > 0;
+  const draftParts = await ownedItems(draftName);
+  const used = unchanged.length > 0 && (await usesOf([...unchanged.flatMap((p) => p.children), ...draftParts], unchanged)).length > 0;
   const stale = used ? [] : unchanged;
   const adopted = drafts.filter((p) => !stale.includes(p));
-  const roots = home.children.filter(outputOf(spec.name));
-  const edited = roots.length > 0 && !(await unedited(roots, spec.name, new Set(fresh.map((x) => x.id))));
-  const uses = previous.length ? await usesOf(previous, [stage, ...stale]) : [];
-  const observed = { otherPage, edited, inUse: blockers(uses, new Set((await partsByKey(fresh)).keys())), clean, force };
-  const decided = decide(observed);
-
-  if (used) summary.warnings.push(`Layers, variables or styles elsewhere in the file use parts of the earlier draft, so it stays, as page "${spec.name} (edited draft)", and is no longer d2f's.`);
-  if (adopted.length) {
-    for (const p of adopted) if (p.name === draftName) p.name = `${spec.name} (edited draft)`;
-    for (const x of [...adopted, ...adopted.flatMap((p) => p.children.filter(outputOf(draftName))), ...draftParts]) {
-      write(x, "owner", "");
-      write(x, "design", "");
-    }
-  } else for (const x of draftParts) x.remove();
-  for (const p of stale) p.remove();
 
   const committed: string[] = [];
-  let failure: string | undefined;
+  const warnings: string[] = [];
+  const stageName = `${spec.name} (d2f build in progress)`;
+  let stage: PageNode | undefined;
+  let built: Awaited<ReturnType<typeof importInto>> | undefined;
+  let audit: Audit | undefined;
+  let output: SceneNode[] = [];
+  let fresh: Awaited<ReturnType<typeof ownedItems>> = [];
+  let landed = false;
   let removed = 0;
-  if (decided === "replace") {
-    const flows = stage.flowStartingPoints;
-    const homeFlows = home.flowStartingPoints;
+  const pageRef = () => (home ? { name: home.name, id: home.id } : landed && stage ? { name: stage.name, id: stage.id } : { name: page!, id: null });
+  const result = (outcome: Outcome, message: string | undefined, draft: PageNode | null) => {
+    const summary = built?.summary ?? NOTHING;
+    const live = output.filter((n) => !n.removed);
+    return {
+      ...summary, warnings: [...warnings, ...summary.warnings], design: spec.name, outcome, committed, message, page: pageRef(), output: live.map((n) => n.id),
+      draft: draft && { name: draft.name, id: draft.id }, audit: { owners: live.length ? [draft ? draftName : spec.name] : [], ...(audit ?? NO_AUDIT) },
+    };
+  };
+  /** Makes the build page the draft, its build owned by the draft's name. */
+  const toDraft = async (p: PageNode) => {
+    p.name = draftName;
+    write(p, "owner", draftName);
+    for (const x of fresh) {
+      write(x, "owner", draftName);
+      if (designOf(x)) write(x, "design", drafted(designOf(x)));
+    }
+    const fingerprint = await fingerprintOf(output, draftName);
+    for (const n of output) write(n, "fingerprint", fingerprint);
+  };
+
+  try {
+    if (stale.length) {
+      for (const p of stale) p.remove();
+      committed.push(`removed the earlier draft page "${draftName}"`);
+    }
+    if (adopted.length) {
+      for (const p of adopted) if (p.name === draftName) p.name = `${spec.name} (edited draft)`;
+      for (const x of [...adopted, ...adopted.flatMap((p) => p.children.filter(outputOf(draftName))), ...draftParts]) {
+        write(x, "owner", "");
+        write(x, "design", "");
+      }
+      committed.push(`let go of the earlier draft, kept as page "${spec.name} (edited draft)", since someone edited it or uses its parts`);
+      if (used) warnings.push(`Layers, variables or styles elsewhere in the file use parts of the earlier draft, so it stays, as page "${spec.name} (edited draft)", and is no longer d2f's.`);
+    } else for (const x of draftParts) x.remove();
+
+    const build = (stage = addPage(stageName));
+    await figma.setCurrentPageAsync(build);
+    built = await importInto(spec, root, rules, home?.children.filter((n) => !outputOf(spec.name)(n)) ?? [], anchor);
+    await figma.setCurrentPageAsync(start);
+    const { summary, source } = built;
+
+    fresh = (await ownedItems(spec.name, build)).filter((x) => !ids.has(x.id));
+    output = build.children.filter(outputOf(spec.name));
+    audit = await auditOf(output);
+    // Checked after the build, so an edit made while it ran counts.
+    await hook?.("check", summary);
+    const clean = !summary.fallbacks && !summary.unknownTextProperties.length && !summary.dropped.length && !summary.lost.length &&
+      Object.values(audit.problems).every((p) => !p.length);
+    const roots = home?.children.filter(outputOf(spec.name)) ?? [];
+    const edited = roots.length > 0 && !(await unedited(roots, spec.name, new Set(fresh.map((x) => x.id))));
+    const uses = previous.length ? await usesOf(previous, [build]) : [];
+    const keys = async (items: typeof fresh) => (await partsOf(items)).map(([key]) => key);
+    const observed = { otherPage, edited, ...blockers(uses, await keys(fresh), await keys(previous)), clean, force };
+    const decided = decide(observed);
+
+    if (decided !== "replace") {
+      await toDraft(build);
+      const message = why(decided, spec.name, observed);
+      figma.notify(message, { error: true });
+      return result(decided, message, build);
+    }
+
+    const flows = build.flowStartingPoints;
+    const homeFlows = home?.flowStartingPoints ?? [];
     const parts = ["component", "variable", "style"];
+    const migration: Step[] = previous.length ? [{ key: "migrate", done: "moved the layers, variables and styles that used the old output to the new one",
+      run: () => migrate(previous, fresh, [build], parts, () => hook?.("moved")), undo: () => migrate(fresh, previous, [build], parts) }] : [];
     const inPrevious = (n: BaseNode) => {
       for (let p: BaseNode | null = n; p; p = p.parent) if (ids.has(p.id)) return true;
       return false;
     };
-    const steps: Step[] = [
-      ...(previous.length ? [{ key: "migrate", done: "moved the layers, variables and styles that used the old output to the new one",
-        run: () => migrate(previous, fresh, [stage], parts, () => hook?.("moved")), undo: () => migrate(fresh, previous, [stage], parts) }] : []),
+    const steps: Step[] = !home ? [...migration, { key: "place", done: `made the build page into page "${page}"`, run: () => (build.name = page!), undo: () => (build.name = stageName) }] : [
+      ...migration,
       { key: "place", done: "placed the new output on the page", run: () => output.forEach((n) => home.appendChild(n)),
-        undo: () => (output.forEach((n) => stage.appendChild(n)), (stage.flowStartingPoints = flows)) },
+        undo: () => (output.forEach((n) => build.appendChild(n)), (build.flowStartingPoints = flows)) },
       // Prototype links reach only layers on their own page, so they move once the new screens are on it.
       ...(previous.length ? [{ key: "links", done: "moved the prototype links and flows that led to the old screens to the new ones",
-        run: () => migrate(previous, fresh, [stage], ["screen"]), undo: () => migrate(fresh, previous, [stage], ["screen"]) }] : []),
+        run: () => migrate(previous, fresh, [build], ["screen"]), undo: () => migrate(fresh, previous, [build], ["screen"]) }] : []),
       { key: "flows", done: "merged its prototype flows into the page's",
         async run() {
           // Only the flows an earlier run made go: each starts at a screen of its output that carries the flow's name. A page holds one
@@ -182,16 +254,11 @@ async function run(spec: ImportSpec, force: boolean, hook?: Hook) {
         taken.unshift(step);
         await step.run();
       }
+      // Fingerprinted before the old output goes, without the old variables and styles, so little that can fail is left after it goes.
+      const fingerprint = await fingerprintOf(output, spec.name, ids);
+      for (const n of output) write(n, "fingerprint", fingerprint);
       await hook?.("remove");
-      for (const x of previous) {
-        x.remove();
-        removed++;
-      }
     } catch (e) {
-      failure = e instanceof Error ? e.message : String(e);
-    }
-    // Once old output is gone, the new output and the moved uses are all that is left, so they stay.
-    if (failure && !removed) {
       for (const step of [...taken]) {
         try {
           await step.undo();
@@ -200,45 +267,47 @@ async function run(spec: ImportSpec, force: boolean, hook?: Hook) {
           break;
         }
       }
+      throw e;
+    } finally {
+      committed.push(...taken.reverse().map((s) => s.done));
     }
-    committed.push(...taken.reverse().map((s) => s.done));
-    if (removed) committed.push(removed === previous.length ? "removed the old output" : `removed ${removed} of the old output's ${previous.length} layers, variable collections and styles`);
-  }
-
-  const outcome = failure ? "failed" : decided;
-  if (outcome === "replace" || (failure && removed)) {
-    stage.remove();
+    landed = true;
+    for (const x of previous) {
+      x.remove();
+      removed++;
+    }
+    if (previous.length) committed.push("removed the old output");
+    await hook?.("removed");
+    if (home) build.remove();
+    await figma.setCurrentPageAsync(home ?? build);
     figma.viewport.scrollAndZoomIntoView(output);
-  }
-  if (outcome === "replace") {
-    const fingerprint = await fingerprintOf(output, spec.name);
-    for (const n of output) write(n, "fingerprint", fingerprint);
     figma.notify(`${spec.name} imported: ${summary.components} components, ${summary.instances} instances`);
-    return { ...summary, design: spec.name, outcome, committed, draft: null, message: undefined, audit: { owners: [spec.name], ...audit } };
+    return result("replace", undefined, null);
+  } catch (e) {
+    const failure = e instanceof Error ? e.message : String(e);
+    if (removed < previous.length && removed) committed.push(`removed ${removed} of the old output's ${previous.length} layers, variable collections and styles`);
+    let draft: PageNode | null = null;
+    try {
+      await figma.setCurrentPageAsync(landed && !home && stage ? stage : start);
+      if (stage && !stage.removed) {
+        if (!built) {
+          for (const x of (await ownedItems(spec.name, stage)).filter((x) => !ids.has(x.id))) x.remove();
+          stage.remove();
+        } else if (!landed && output.some((n) => n.parent === stage)) {
+          await toDraft(stage);
+          draft = stage;
+        } else if (home && !stage.children.length) stage.remove();
+      }
+    } catch {}
+    const where = draft ? ` The new build is on page "${draftName}".` : landed ? ` The new output is on page "${pageRef().name}".` : "";
+    const message = `${built ? `Replacing ${spec.name}'s output` : `Building ${spec.name}`} failed: ${failure}. ` +
+      (committed.length ? `What stayed changed: ${committed.join("; ")}.` : "Every change was undone, so the file is as it was.") + where;
+    figma.notify(message, { error: true });
+    return result("failed", message, draft);
   }
-  const draft = !stage.removed;
-  if (draft) {
-    stage.name = draftName;
-    write(stage, "owner", draftName);
-    for (const x of fresh) {
-      write(x, "owner", draftName);
-      if (designOf(x)) write(x, "design", drafted(designOf(x)));
-    }
-    const fingerprint = await fingerprintOf(output, draftName);
-    for (const n of output) write(n, "fingerprint", fingerprint);
-  }
-  const message = outcome === "failed"
-    ? `Replacing ${spec.name}'s output failed: ${failure}. ${committed.length ? `What stayed changed: ${committed.join("; ")}.` : "Every change was undone, so the page is as it was."}` +
-      (draft ? ` The new build is on page "${draftName}".` : "")
-    : why(outcome, spec.name, observed);
-  figma.notify(message, { error: true });
-  return {
-    ...summary, design: spec.name, outcome, committed, draft: draft ? { name: stage.name, id: stage.id } : null, message,
-    audit: { owners: [draft ? draftName : spec.name], ...audit },
-  };
 }
 
-async function otherPageOf(owner: string, home: PageNode) {
+async function otherPageOf(owner: string, home?: PageNode) {
   for (const page of figma.root.children) {
     if (page === home) continue;
     await page.loadAsync();
@@ -247,11 +316,11 @@ async function otherPageOf(owner: string, home: PageNode) {
 }
 
 /**
- * Builds on the current page, placed where it will land on `home`. `kept` is where an earlier run put the rebuilt page.
- * Without it, a rebuild of a Figma Make embed takes the embed's place, and `source` is the embed, for the caller to hide.
+ * Builds on the current page, placed beside `others`, what the page it lands on holds besides earlier output of this name. `kept` is
+ * where an earlier run put the rebuilt page. Without it, a rebuild of a Figma Make embed takes the embed's place, and `source` is the
+ * embed, for the caller to hide.
  */
-async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof assignRules>, home: PageNode, kept?: Vector) {
-  const owned = outputOf(spec.name);
+async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof assignRules>, others: SceneNode[], kept?: Vector) {
   const tag = <N extends BaseNode>(n: N) => own(n, spec.name);
   const { libraryRules, sectionRules, assignments } = rules;
   const warnings = new Set(rules.warnings);
@@ -761,7 +830,6 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
   }
   const luminance = (c: RGB) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
 
-  const others = home.children.filter((n) => !owned(n));
   let x = Math.max(0, ...others.map((n) => n.x + n.width)) + 400;
   // A Make embed is the source of its own rebuild, so the rebuild takes its place. Any other page lands beside what the file holds.
   // The plugin typings do not list the embed's node type.
@@ -862,18 +930,33 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
     unknownTextProperties,
     /** Blocks of the source no section holds. Any fails the run. */
     dropped: dropped.sections,
+    /** Text and images lost inside a block the build drew. Any fails the run. */
+    lost: dropped.elements,
     warnings: [...warnings, ...dropped.sections, ...dropped.elements],
   };
   return { summary, source };
 }
 
-/** Entry point for an import bundle. Exposes the run as `designToFigma` for console and CDP callers. */
+/** What `d2f run` puts in the tab before it evaluates a bundle: how to run, and the run each importDesign call would start. */
+type Slot = Omit<Options, "hook"> & { calls: (() => ReturnType<typeof run>)[] };
+
+/**
+ * Entry point for an import bundle. Under `d2f run`, it queues the run in the slot the CLI made for this invocation, and the CLI starts
+ * it once the spec has called importDesign exactly once. In the console or a plugin, it runs at once and is exposed as `designToFigma`.
+ */
 export function importDesign(spec: ImportSpec) {
-  // `bun d2f run --force` sets d2fForce before it loads the bundle, and `bun run e2e` sets d2fHook.
-  const holder = globalThis as { d2fForce?: boolean; d2fHook?: Hook };
-  const result = run(spec, holder.d2fForce === true, holder.d2fHook);
-  delete holder.d2fForce;
-  delete holder.d2fHook;
+  // `bun run e2e` sets d2fHook before a run.
+  const holder = globalThis as { d2fImport?: Slot; d2fHook?: Hook };
+  const slot = holder.d2fImport;
+  if (slot) {
+    slot.calls.push(() => {
+      const hook = holder.d2fHook;
+      delete holder.d2fHook;
+      return run(spec, { force: slot.force, page: slot.page, hook });
+    });
+    return;
+  }
+  const result = run(spec, { force: false });
   if (typeof IS_PLUGIN !== "undefined" && IS_PLUGIN) {
     result.then((r) => figma.closePlugin(r.message), (e: Error) => figma.closePlugin(`Failed: ${e.message}`));
   }

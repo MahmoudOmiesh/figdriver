@@ -26,23 +26,21 @@ function users() {
 
 /**
  * Which file and page a command is about to touch, who else is in it, and whose output it already holds. `page`, a page's id or its
- * name, names the page to make current first. A name no page has is created when `create` is set.
+ * name, names the page to make current first. With `missing` set, a name no page has is no error: it comes back as `missing`, for
+ * `d2f run` to make its build page into that page.
  */
-async function status(page: string | null = null, create = false) {
+async function status(page: string | null = null, missing = false) {
+  let absent: string | null = null;
   if (page !== null) {
     const pages = figma.root.children.map((p) => `"${p.name}" (${p.id})`).join(", ");
     const matches = figma.root.children.filter((p) => p.id === page || p.name === page);
     if (matches.length > 1) throw new Error(`Several pages are named "${page}". Pass one's id to --page instead: ${pages}`);
-    let target = matches[0];
-    if (!target && (!create || /^\d+:\d+$/.test(page))) throw new Error(`The file has no page "${page}". Its pages: ${pages}`);
-    if (!target) {
-      target = figma.createPage();
-      target.name = page;
-    }
-    await figma.setCurrentPageAsync(target);
+    if (!matches.length && (!missing || /^\d+:\d+$/.test(page))) throw new Error(`The file has no page "${page}". Its pages: ${pages}`);
+    if (matches.length) await figma.setCurrentPageAsync(matches[0]);
+    else absent = page;
   }
   const owners = [...new Set((await ownedRoots(null)).map(ownerOf))];
-  return { file: figma.root.name, editor: figma.editorType, page: { name: figma.currentPage.name, id: figma.currentPage.id }, users: users(), owners };
+  return { file: figma.root.name, editor: figma.editorType, page: { name: figma.currentPage.name, id: figma.currentPage.id }, missing: absent, users: users(), owners };
 }
 
 async function audit(design: string | null) {
@@ -68,11 +66,12 @@ async function node(id: string, scale: number) {
   return png(n, scale);
 }
 
-/** Each section a design rebuilt, at 1x, beside the box it had in the source page, for a pixel comparison. */
-async function sections(design: string) {
+/** Each section of the build whose top-level nodes have these ids, at 1x, beside the box it had in the source page, for a pixel comparison. */
+async function sections(ids: string[]) {
   const out: { name: string; id: string; box: [number, number, number, number]; png: string }[] = [];
-  for (const root of await ownedRoots(design)) {
-    if (!("findAll" in root)) continue;
+  for (const id of ids) {
+    const root = await figma.getNodeByIdAsync(id);
+    if (!root || root.type === "DOCUMENT" || root.type === "PAGE" || !("findAll" in root) || root.removed) throw new Error(`The build has no node ${id} any more: a later run or a person removed it.`);
     for (const n of root.findAll((d) => d.type === "INSTANCE" && !!read(d, "box"))) {
       out.push({ name: n.name, id: n.id, box: JSON.parse(read(n, "box")), png: await png(n, 1) });
     }

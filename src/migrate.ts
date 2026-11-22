@@ -10,19 +10,22 @@ type Move = Use & { node?: SceneNode; apply(to: Part): unknown };
 
 const componentKey = (c: ComponentNode) => `component:${c.parent?.type === "COMPONENT_SET" ? `${c.parent.name}/` : ""}${c.name}`;
 
-/** Each component, screen, variable and style `items` hold, by the key the same part of another build has. A screen is a frame directly in a section. */
-export async function partsByKey(items: Items) {
-  const parts = new Map<string, Part>();
+/**
+ * Each component, screen, variable and style `items` hold, with the key the same part of another build has. Two parts can share a key.
+ * A screen is a frame directly in a section.
+ */
+export async function partsOf(items: Items) {
+  const parts: [string, Part][] = [];
   for (const x of items) {
     if ("variableIds" in x) {
       for (const id of x.variableIds) {
         const v = await figma.variables.getVariableByIdAsync(id);
-        if (v) parts.set(`variable:${x.name}/${v.name}`, v);
+        if (v) parts.push([`variable:${x.name}/${v.name}`, v]);
       }
-    } else if ("getStyleConsumersAsync" in x) parts.set(`style:${x.type}/${x.name}`, x);
+    } else if ("getStyleConsumersAsync" in x) parts.push([`style:${x.type}/${x.name}`, x]);
     else if ("findAll" in x) {
-      for (const c of x.findAll((n) => n.type === "COMPONENT") as ComponentNode[]) parts.set(componentKey(c), c);
-      if (x.type === "SECTION") for (const f of x.children) if (f.type === "FRAME") parts.set(`screen:${f.name}`, f);
+      for (const c of x.findAll((n) => n.type === "COMPONENT") as ComponentNode[]) parts.push([componentKey(c), c]);
+      if (x.type === "SECTION") for (const f of x.children) if (f.type === "FRAME") parts.push([`screen:${f.name}`, f]);
     }
   }
   return parts;
@@ -60,8 +63,8 @@ const retarget = (reactions: readonly Reaction[], from: string, to: string): Rea
  * move it to a counterpart. A prototype link or flow into `old` has one only when it leads to a screen.
  */
 export async function usesOf(old: Items, skip: PageNode[]) {
-  const parts = await partsByKey(old);
-  const keyOf = new Map([...parts].map(([key, part]) => [part.id, key]));
+  const parts = await partsOf(old);
+  const keyOf = new Map(parts.map(([key, part]) => [part.id, key]));
   const excluded = new Set([...old, ...skip].map((x) => x.id));
   const outside = (n: BaseNode) => {
     for (let p: BaseNode | null = n; p; p = p.parent) if (excluded.has(p.id)) return false;
@@ -91,7 +94,7 @@ export async function usesOf(old: Items, skip: PageNode[]) {
     if (dest && inOld(dest)) moves.push({ ...located(at), apply, what: `the layer "${dest.name}"`, key: null });
   };
 
-  for (const part of parts.values()) {
+  for (const [, part] of parts) {
     if (!("getInstancesAsync" in part)) continue;
     for (const inst of await part.getInstancesAsync()) if (outside(inst)) add(inst, part.id, (to) => inst.swapComponent(to as ComponentNode));
   }
@@ -145,10 +148,10 @@ export async function usesOf(old: Items, skip: PageNode[]) {
 
 /**
  * Moves every use outside `old` of its parts of the `kinds` given, such as "component" or "screen", to the part of `fresh` with the
- * same key. `moved` is called after each move, so `bun run e2e` can fail a migration part way.
+ * same key, which a replace makes sure is the only one. `moved` is called after each move, so `bun run e2e` can fail a migration part way.
  */
 export async function migrate(old: Items, fresh: Items, skip: PageNode[], kinds: string[], moved?: () => unknown) {
-  const to = await partsByKey(fresh);
+  const to = new Map(await partsOf(fresh));
   const apply = async (moves: Move[], components: boolean) => {
     for (const m of moves) {
       const kind = m.key?.slice(0, m.key.indexOf(":"));

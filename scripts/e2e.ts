@@ -1,7 +1,7 @@
 // The release check for reruns, in a live Figma file: a rerun replaces clean output, refuses edited output, moves what a person
 // built from it, prototype links and flows included, and leaves a person's work alone. It needs the Figma login of the debugging browser, so it cannot run in CI.
 //   D2F_FILE=<key of an empty scratch file> bun run e2e
-// It empties the file before and after, and refuses a file that holds anything d2f did not build.
+// It empties the file before and after. It runs only in an empty file, which it marks as its own, or in a file it marked before.
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -17,6 +17,8 @@ const temp = join(homedir(), ".cache", `d2f-e2e-${process.pid}`);
 
 type Result = {
   ok: boolean; error?: string; result?: unknown; outcome?: string; committed?: string[]; draft?: { id: string } | null; writing?: { command: string } | null;
+  reason?: string | null; output?: string[]; page?: { name: string; id: string | null }; built?: { lost: string[] }; build?: { owner: string };
+  sections?: { id: string }[]; browser?: string;
 };
 async function d2f(...args: string[]): Promise<Result> {
   const out = (await Bun.$`bun cli/main.ts ${args} --json`.quiet().nothrow()).stdout.toString();
@@ -63,6 +65,43 @@ const DISOWNED = `
 /** Whether an edit's check holds. A layer the check reads that no longer exists counts as the edit being gone. */
 const holds = (x: unknown, intact: string) => tab<boolean>(`const x = ${JSON.stringify(x)}; ${intact}`).catch(() => false);
 const same = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+/** Tab code: whether the file carries the mark this check sets, and when it is empty, sets it. */
+const CLAIM = `(async () => {
+  if (figma.root.getSharedPluginData("designtofigma", "e2e") === "scratch") return true;
+  await figma.loadAllPagesAsync();
+  const styles = [...(await figma.getLocalTextStylesAsync()), ...(await figma.getLocalPaintStylesAsync()), ...(await figma.getLocalEffectStylesAsync()), ...(await figma.getLocalGridStylesAsync())];
+  const empty = figma.root.children.length === 1 && !figma.root.children[0].children.length && !styles.length && !(await figma.variables.getLocalVariableCollectionsAsync()).length;
+  if (empty) figma.root.setSharedPluginData("designtofigma", "e2e", "scratch");
+  return empty;
+})()`;
+
+/** A copy of the Lumen example whose spec `edit` changes. */
+async function variant(name: string, edit: (spec: string) => string) {
+  const dir = join(temp, name);
+  mkdirSync(temp, { recursive: true });
+  await Bun.$`bun cli/main.ts example ${dir}`.quiet();
+  writeFileSync(join(dir, "index.ts"), edit(readFileSync(join(dir, "index.ts"), "utf8")));
+  return dir;
+}
+const named = (name: string) => (spec: string) => spec.replace(`name: "Lumen",`, `name: ${JSON.stringify(name)},`);
+
+/** Records the most pages the file holds while a run builds, in the tab's d2fPages, read back by `pages`. */
+const COUNT_PAGES = `globalThis.d2fHook = (key) => { if (key === "check") globalThis.d2fPages = figma.root.children.length; };`;
+const pages = () => tab<{ most: number; names: string[] }>(`return { most: globalThis.d2fPages, names: figma.root.children.map((p) => p.name) };`);
+
+/** Stamps Lumen's output with the fingerprint of what it now holds, as a run does, so an edit made here reads as the run's own. */
+async function stamp() {
+  const entry = join(temp, "stamp.ts");
+  mkdirSync(temp, { recursive: true });
+  writeFileSync(entry, `import { outputOf, write } from ${JSON.stringify(resolve("src/owned.ts"))};
+import { fingerprintOf } from ${JSON.stringify(resolve("src/review.ts"))};
+const roots = figma.currentPage.children.filter(outputOf("Lumen"));
+globalThis.d2fStamped = fingerprintOf(roots, "Lumen").then((f) => roots.forEach((r) => write(r, "fingerprint", f)));`);
+  const bundle = await Bun.build({ entrypoints: [entry], format: "iife", target: "browser" });
+  await Bun.write(join(temp, "stamp.js"), bundle.outputs[0]);
+  for (const r of [await d2f("eval", join(temp, "stamp.js"), "--page", HOME), await d2f("eval", "-e", "d2fStamped")]) if (!r.ok) throw new Error(r.error);
+}
 
 async function wipe() {
   const bundle = await Bun.build({ entrypoints: ["src/scratch.ts"], format: "iife", target: "browser" });
@@ -220,10 +259,31 @@ const prototypeOf = (p: Prototype) =>
 const isScreen = (id: string | null) =>
   tab<boolean>(`const n = ${JSON.stringify(id)} && (await node(${JSON.stringify(id)})); return !!n && n.type === "FRAME" && roots().includes(n.parent);`);
 
+const claimed = await d2f("eval", "-e", CLAIM);
+if (!claimed.ok || !claimed.result) {
+  console.log(`✗ ${claimed.error ?? `D2F_FILE names a file that holds work and that this check did not mark, so it empties nothing. Run it on an empty scratch file.`}`);
+  process.exit(1);
+}
 try {
   await wipe();
   const first = await run();
   if (first.outcome !== "replace") throw new Error(`the first build of examples/lumen did not land: ${first.error ?? first.outcome}`);
+
+  await check("a blank name is refused before anything changes, and a person's untagged variables and styles stay", async () => {
+    const mine = await tab<string[]>(`
+      const c = figma.variables.createVariableCollection("Untagged"); figma.variables.createVariable("ink", c, "COLOR");
+      const s = figma.createPaintStyle(); s.name = "Untagged"; return [c.id, s.id];`);
+    const before = await state();
+    const r = await d2f("run", await variant("blank", named("")), "--page", HOME);
+    const after = await state();
+    const kept = await tab<boolean>(`
+      const ids = ${JSON.stringify(mine)}; const c = (await figma.variables.getLocalVariableCollectionsAsync()).find((c) => c.id === ids[0]);
+      const s = (await figma.getLocalPaintStylesAsync()).find((s) => s.id === ids[1]); const kept = !!c && c.variableIds.length === 1 && !!s;
+      c?.remove(); s?.remove(); return kept;`);
+    if (r.ok || !r.error?.includes("name is blank")) return `it was not refused: ${r.error ?? r.outcome}`;
+    if (!kept) return "the untagged variable collection or style is gone";
+    if (!same(before.roots, after.roots) || after.drafts.length) return "the page changed";
+  });
 
   await check("clean rerun replaces", async () => {
     const before = await state();
@@ -257,7 +317,7 @@ try {
     const r = await run();
     const survives = await tab<boolean>(`const p = await node("${page}"); return !!p && p.children.some((n) => n.name === "Mine");`);
     await run("--force");
-    const still = await tab<boolean>(`const p = await node("${page}"); return !!p && p.children.some((n) => n.name === "Mine");`);
+    const still = await tab<boolean>(`const p = await node("${page}"); const kept = !!p && p.children.some((n) => n.name === "Mine"); p?.remove(); return kept;`);
     if (r.outcome !== "refuse-edited" || !r.draft || r.draft.id === page) return `outcome ${r.outcome}, draft ${r.draft?.id}`;
     if (!survives || !still) return "the person's page or its frame is gone";
   });
@@ -367,6 +427,8 @@ try {
   });
 
   await check("a replace that fails after it moved part of a person's work moves that part back", async () => {
+    // A clean run first removes the draft the last check left, so `committed` holds only what this replace did.
+    await run();
     const before = await state();
     const used = await targetsOf(outside);
     await tab(`globalThis.d2fHook = (key) => { if (key === "moved") throw new Error("failed on purpose"); };`);
@@ -377,6 +439,20 @@ try {
     if (r.committed?.length) return `it reports ${JSON.stringify(r.committed)} as committed`;
     if (!same(before.roots, after.roots)) return "the output changed";
     if (!same(used, now)) return `a person's layer, variable or style still uses the new build: ${JSON.stringify(used)} became ${JSON.stringify(now)}`;
+  });
+
+  await check("a replace that fails after it removed the old output says what stayed and where the new output is, and leaves no empty page", async () => {
+    await tab(`globalThis.d2fHook = (key) => { if (key === "removed") throw new Error("failed on purpose"); };`);
+    const r = await run();
+    const after = await state();
+    const names = (await pages()).names;
+    const next = await run();
+    if (r.outcome !== "failed") return `outcome ${r.outcome ?? r.error}`;
+    if (r.committed?.at(-1) !== "removed the old output") return `it reports ${JSON.stringify(r.committed)} as committed`;
+    if (!r.reason?.includes(`The new output is on page "${HOME}"`)) return `its reason does not say where the new output is: ${r.reason}`;
+    if (!same(after.roots, r.output ?? [])) return "the output on the page is not the output the result names";
+    if (names.some((n) => n.includes("in progress"))) return `it left its build page: ${names.join(", ")}`;
+    if (next.outcome !== "replace") return `the next run did not replace what it left: ${next.outcome}`;
   });
 
   await check("a reference that cannot move blocks the replace", async () => {
@@ -415,19 +491,106 @@ try {
     if (!same(before.roots, after.roots)) return "the output on the first page changed";
   });
 
-  await check("a build with fallbacks is drafted and leaves the previous output", async () => {
-    const dir = join(temp, "lumen");
-    mkdirSync(temp, { recursive: true });
-    await Bun.$`bun cli/main.ts example ${dir}`.quiet();
-    const spec = readFileSync(join(dir, "index.ts"), "utf8");
+  await check("a build with fallbacks is drafted and leaves the previous output, and parity compares the draft", async () => {
     // A feature icon joins the Primary buttons, and no icon can be built as a button.
-    writeFileSync(join(dir, "index.ts"), spec.replace(`match: has("button")`, `match: (el) => el.cls.includes("button") || el.cls.includes("feature__icon")`));
+    const dir = await variant("fallback", (spec) => spec.replace(`match: has("button")`, `match: (el) => el.cls.includes("button") || el.cls.includes("feature__icon")`));
     const before = await state();
     const r = await d2f("run", dir, "--page", HOME);
     const after = await state();
+    const parity = await d2f("parity", dir);
+    const inDraft = await tab<boolean>(`
+      const draft = await node(${JSON.stringify(r.draft?.id)}); const ids = ${JSON.stringify((parity.sections ?? []).map((x) => x.id))};
+      const pageOf = (n) => { while (n && n.type !== "PAGE") n = n.parent; return n; };
+      return ids.length > 0 && (await Promise.all(ids.map(node))).every((n) => n && pageOf(n) === draft);`);
     if (r.outcome !== "keep-and-draft") return `outcome ${r.outcome}`;
     if (!same(before.roots, after.roots)) return "the previous output changed";
     if (after.drafts.length !== 1) return "no draft page holds the build";
+    if (!parity.ok || parity.build?.owner !== DRAFT || !inDraft) return `parity did not compare the draft: ${parity.error ?? JSON.stringify(parity.build)}`;
+  });
+
+  await check("a build that loses an element inside a section is drafted, names it, and leaves the previous output", async () => {
+    // No capture loses an element inside a section today, so the hook loses one at the check.
+    const lost = "body > section.hero > p.hero__note: 1 text run reached no Figma layer.";
+    await tab(`globalThis.d2fHook = (key, summary) => { if (key === "check") summary.lost.push(${JSON.stringify(lost)}); };`);
+    const before = await state();
+    const r = await run();
+    const after = await state();
+    if (r.outcome !== "keep-and-draft" || r.ok) return `outcome ${r.outcome ?? r.error}`;
+    if (!r.built?.lost.includes(lost)) return `the result does not name the lost element: ${JSON.stringify(r.built?.lost)}`;
+    if (!same(before.roots, after.roots)) return "the previous output changed";
+    if (after.drafts.length !== 1 || after.drafts[0] !== r.draft?.id) return "no draft page holds the build";
+  });
+
+  await check("a part someone uses that shares its name with another part of the old output is kept, and the build drafted", async () => {
+    // Two components of one name, as an older spec could build: the copy comes last, so a lookup by name finds only the copy.
+    const mine = await tab<{ page: string; main: string; instance: string }>(`
+      const main = roots().flatMap((r) => r.findAll((n) => n.type === "COMPONENT" && n.parent.type !== "COMPONENT_SET" && n.name === "Nav Link"))[0];
+      main.parent.appendChild(main.clone());
+      const page = figma.createPage(); page.name = "Uses the first";
+      const frame = person(figma.createFrame()); page.appendChild(frame);
+      const instance = main.createInstance(); frame.appendChild(instance);
+      return { page: page.id, main: main.id, instance: instance.id };`);
+    await stamp();
+    const before = await state();
+    const r = await run();
+    const after = await state();
+    const main = await tab<string | null>(`const m = await (await node("${mine.instance}")).getMainComponentAsync(); return m && !m.removed ? m.id : null;`);
+    await tab(`(await node("${mine.page}")).remove();`);
+    const cleared = await run();
+    if (r.outcome !== "keep-and-draft") return `outcome ${r.outcome ?? r.error}`;
+    if (!r.reason?.includes("Uses the first")) return `its reason does not name the layer: ${r.reason}`;
+    if (!same(before.roots, after.roots)) return "the previous output changed";
+    if (main !== mine.main) return "the person's instance lost its main component";
+    if (cleared.outcome !== "replace") return `once nothing used it, the next run did not replace it: ${cleared.outcome}`;
+  });
+
+  await check("a run in a file of three pages, one of them its earlier draft, never holds a fourth", async () => {
+    const filler = await tab<string[]>(`const made = []; while (figma.root.children.length < 2) { const p = figma.createPage(); p.name = "Other"; made.push(p.id); } return made;`);
+    await d2f("run", join(temp, "fallback"), "--page", HOME);
+    const before = await pages();
+    await tab(COUNT_PAGES);
+    const r = await run();
+    const after = await pages();
+    await tab(`for (const id of ${JSON.stringify(filler)}) (await node(id)).remove();`);
+    if (before.names.length !== 3 || !before.names.includes(DRAFT)) return `the file held ${before.names.join(", ")} before the run`;
+    if (r.outcome !== "replace") return `outcome ${r.outcome ?? r.error}`;
+    if (after.most !== 3) return `the file held ${after.most} pages while the run built`;
+    if (after.names.length !== 2) return `the run left ${after.names.join(", ")}`;
+  });
+
+  await check("a run onto a page the file does not have makes its build page into that page", async () => {
+    const before = await pages();
+    await tab(COUNT_PAGES);
+    const r = await d2f("run", await variant("fresh", named("Lumen Fresh")), "--page", "Fresh");
+    const after = await pages();
+    const holds = await tab<boolean>(`const p = figma.root.children.find((p) => p.name === "Fresh"); await p?.loadAsync();
+      const ok = !!p && p.children.some((n) => owner(n) === "Lumen Fresh"); p?.remove(); return ok;`);
+    if (r.outcome !== "replace" || r.page?.name !== "Fresh" || !r.page.id) return `outcome ${r.outcome ?? r.error}, page ${JSON.stringify(r.page)}`;
+    if (after.most !== before.names.length + 1) return `the file held ${after.most} pages while the run built, from ${before.names.length}`;
+    if (after.names.length !== before.names.length + 1 || after.names.some((n) => n.includes("in progress"))) return `the run left ${after.names.join(", ")}`;
+    if (!holds) return 'page "Fresh" does not hold the build';
+  });
+
+  await check("a write refuses while the file is open in a second tab, and names the tabs", async () => {
+    const port = process.env.CDP_PORT ?? "9333";
+    const key = process.env.D2F_FILE!.match(/[A-Za-z0-9]{10,}/)![0];
+    const second = (await (await fetch(`http://127.0.0.1:${port}/json/new?https://www.figma.com/design/${key}/second-tab`, { method: "PUT" })).json()) as { id: string };
+    try {
+      const r = await d2f("eval", "-e", "1");
+      if (r.ok || !r.error?.includes("open in 2 tabs") || !r.error.includes("second-tab")) return `it was not refused: ${r.error ?? JSON.stringify(r.result)}`;
+    } finally {
+      await fetch(`http://127.0.0.1:${port}/json/close/${second.id}`);
+    }
+  });
+
+  await check("the check refuses a file it did not mark that holds d2f output, and empties nothing", async () => {
+    await tab(`figma.root.setSharedPluginData(ns, "e2e", "");`);
+    const before = await state();
+    const child = await Bun.$`bun scripts/e2e.ts`.quiet().nothrow();
+    await tab(`figma.root.setSharedPluginData(ns, "e2e", "scratch");`);
+    const after = await state();
+    if (child.exitCode === 0 || !child.stdout.toString().includes("did not mark")) return `it ran: ${child.stdout.toString().slice(0, 200)}`;
+    if (!before.roots.length || !same(before.roots, after.roots)) return "it emptied the file";
   });
 } catch (e) {
   console.log(`✗ setup: ${e instanceof Error ? e.message : e}`);

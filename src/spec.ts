@@ -66,8 +66,12 @@ const mainsOf = (occ: (Assigned & { el: El })[]) => {
  * nothing are dropped with a warning, and a spec that matches no section, or whose components contain themselves, throws.
  */
 export function assignRules(spec: ImportSpec, root: El) {
+  if (!spec.name.trim()) throw new Error("The spec's name is blank. The name owns what a run builds, so give it one, such as the product's name.");
   const sectionRules: ComponentRule[] = spec.sections.map((s) => ({ name: `Section/${s.name}`, match: s.match }));
   const rules = [...spec.components, ...sectionRules];
+  // A rerun moves what a person built from the old output to the new part of the same name, so two parts must never share one.
+  const twice = rules.map((r) => r.name).filter((name, i, names) => names.indexOf(name) !== i);
+  if (twice.length) throw new Error(`Two rules are named ${[...new Set(twice)].map((n) => `"${n}"`).join(", ")}. Give each component and section a name of its own.`);
   const assignments = new Map<El, Assigned>();
   const occurrences = new Map<ComponentRule, (Assigned & { el: El })[]>();
   walk(root, (el, parent) => {
@@ -79,6 +83,11 @@ export function assignRules(spec: ImportSpec, root: El) {
   });
   const warnings = rules.filter((r) => !occurrences.has(r)).map((r) => `Rule "${r.name}" matches no element, or only elements an earlier rule claims. It was skipped.`);
   if (!sectionRules.some((r) => occurrences.has(r))) throw new Error(`No section rule matches an element of the page. Sections: ${sectionRules.map((r) => r.name).join(", ") || "none"}.`);
+  // With screens, each element a section rule matches becomes a screen named after the rule.
+  const repeated = spec.screens ? sectionRules.filter((r) => (occurrences.get(r)?.length ?? 0) > 1) : [];
+  if (repeated.length) {
+    throw new Error(`With screens, each section becomes a screen named after it, and ${repeated.map((r) => `"${r.name.slice("Section/".length)}" matches ${occurrences.get(r)!.length} elements`).join(", ")}. Give each screen a section rule of its own.`);
+  }
 
   // A main is built before the instances inside it, so a rule whose main holds itself, directly or through another rule, never finishes.
   const inside = new Map<ComponentRule, Map<ComponentRule, string>>();

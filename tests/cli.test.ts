@@ -211,6 +211,12 @@ describe("the file a command acts on", () => {
     expect(() => pickFile(tabs, undefined, "eval", true)).toThrow("--file AbC123  Marketing\n  --file AbC1234  Marketing copy");
   });
 
+  test("refuses a write to a file open in two tabs, naming both, since the write lock lives in one tab", () => {
+    const twice = [tab("AbC123", "Marketing"), { title: "Marketing again", url: "https://www.figma.com/design/AbC123/Marketing?node-id=9-9" }];
+    expect(() => pickFile(twice, "AbC123", "run", true)).toThrow(/open in 2 tabs[^]*Marketing again/);
+    expect(pickFile(twice, "AbC123", "audit", false).title).toBe("Marketing");
+  });
+
   test("defaults to the only open file for a read, and refuses to guess between several", () => {
     expect(pickFile([tab("AbC123")], undefined, "audit", false).title).toBe("AbC123");
     expect(() => pickFile(tabs, undefined, "audit", false)).toThrow("Several Figma files are open");

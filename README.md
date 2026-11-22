@@ -38,24 +38,27 @@ To hand the work to a coding agent, give it a prompt like this one:
 ```text
 Rebuild <URL or path to an HTML file> in my Figma file <link> with design-to-figma.
 Install it with npm install design-to-figma, read node_modules/design-to-figma/README.md,
-and follow "Import a page". Pass --file "<link>" to every d2f command.
+and follow "Import a page". Set D2F_FILE="<link>" in the environment of every d2f command.
 Before you call it done, show me the exported screens and the parity images.
 ```
 
 ## Import a page
 
 ```bash
+export D2F_FILE="<link>"
 npx d2f capture ./landing https://example.com
 npx d2f outline ./landing
-npx d2f run ./landing --file "<link>"
-npx d2f parity ./landing --file "<link>"
+npx d2f run ./landing
+npx d2f parity ./landing
 ```
+
+`D2F_FILE` names the Figma file for every command that opens one, so none of them needs `--file`.
 
 1. `capture` renders a URL or a local HTML file at 1440x900 into `snapshot.json`, images, `ref/page.png`, and a starter `index.ts` if there is none. Each line that starts with `!` names something the importer cannot carry over.
 2. `outline` prints the page as a tree of tags and classes, with icon paths and color tokens.
 3. Write the spec in `./landing/index.ts`. See [Write the spec](#write-the-spec).
 4. `run` builds the design, audits it, and exports every screen to `./landing/out/screens/`. It exits 0 only when the build is clean and takes the place of earlier output. Otherwise it names the fallbacks, dropped blocks, audit problems, or reason it refused.
-5. `parity` writes the source, the rebuild, and their diff for each section to `./landing/out/parity/`. Open every image, since a low mismatch can hide a block that moved. Text-heavy sections bottom out at 1 to 2%, because Figma draws glyphs slightly wider than Chrome.
+5. `parity` writes the source, the rebuild, and their diff for each section to `./landing/out/parity/`. It compares the build the last `run` left, its draft included, and refuses another file than the one that run built in. Open every image, since a low mismatch can hide a block that moved. Text-heavy sections bottom out at 1 to 2%, because Figma draws glyphs slightly wider than Chrome.
 
 `--page` names the page to build on. Without a source, `capture` takes the Figma Make embed in the open file. `build` writes a console script and a development plugin, for use without the debugging browser.
 
@@ -102,7 +105,7 @@ importDesign({
 });
 ```
 
-- **`name`** owns the output. See [What a rerun does](#what-a-rerun-does).
+- **`name`** owns the output. See [What a rerun does](#what-a-rerun-does). It must not be blank, and no two components or sections may share a name.
 - **Sections** are the page's top-level parts, in order. With `screens: true`, each one becomes its own frame.
 - **Components.** Every element a rule matches becomes an instance. Elements with one variant value may differ in text, icons, colors, borders, corners, and shadows, but not in structure or layer sizes. Otherwise the run reports a fallback that names the element. Give it its own variant value, or narrow the match.
 - **Text properties.** Each text layer in a component becomes a text property named after its BEM element: `card__title` gives `Title`. Give each a placeholder in `text`, or editing the main's text rewrites every instance that shows the same text.
@@ -127,16 +130,19 @@ When you write the source page, these choices decide the quality of the result:
 A run builds on a page of its own, then checks the output of the same `name` on the target page:
 
 1. It refuses when that name has output on another page, when someone edited the output, or when a layer, variable, style, or prototype link elsewhere uses a part that the build has no namesake for or that d2f cannot move. `--force` skips these refusals. Ask the person first, since it discards their edits.
-2. It replaces the output when the build is clean: no fallbacks, unknown text placeholders, dropped blocks, or audit problems. It moves the outside uses to the new parts, then removes the old output.
-3. Otherwise it leaves the page as it was and puts the build on a page named `<name> (d2f draft)`.
+2. It replaces the output when the build is clean: no fallbacks, unknown text placeholders, dropped blocks, lost text or images, or audit problems, and every part that something elsewhere uses has exactly one namesake in the old output and in the build. It moves the outside uses to the new parts, then removes the old output.
+3. Otherwise it leaves the page as it was and puts the build on a page named `<name> (d2f draft)`. `--force` never replaces with a build that has problems.
 
-The next run removes that draft, unless someone edited it or uses its parts. Then the draft becomes `<name> (edited draft)`, and d2f lets go of it. A replace that fails before it removes the old output undoes its changes. A failure reports `outcome: "failed"` and lists each change that stayed in `committed`.
+Before it builds, a run removes the draft an earlier run of the name left, unless someone edited it or uses its parts. Then the draft becomes `<name> (edited draft)`, and d2f lets go of it. When `--page` names a page the file does not have, the build page becomes that page, and the file gets no page when the build stays a draft.
+
+A failure reports `outcome: "failed"`, lists each change that stayed in `committed`, and says in `reason` where the new build is. A replace that fails before it removes the old output undoes its own changes. A run never leaves an empty page behind.
 
 ## Output for agents
 
-- `--json` prints one JSON object on stdout, typed in [cli/result.ts](https://github.com/MahmoudOmiesh/design-to-figma/blob/main/cli/result.ts), and sends the lines for people to stderr. The exit status is 0 only when the object says `"ok": true`.
+- `--json` prints one JSON object on stdout, typed in [cli/result.ts](cli/result.ts), which the package ships, and sends the lines for people to stderr. The exit status is 0 only when the object says `"ok": true`.
+- `run` records the build it made, its file, page, and node ids, in `<dir>/out/design.json`. `audit <dir>` and `parity <dir>` read it.
 - Any error under `--json`, a bad command, flag, argument, or number included, prints `{ "command", "ok": false, "error" }` and exits 1.
-- `--file` takes the file's URL or key, matched exactly. `run` and `eval` write, so they need it. Read commands take the one open file without it.
+- `--file` takes the file's URL or key, matched exactly. `run` and `eval` write, so they need it or `D2F_FILE`. Read commands take the one open file without it. `outline`, `example`, `build`, and `browser` open no Figma file and take no `--file`.
 - `d2f --help` lists the commands. `d2f --version` and `doctor --json` give the version.
 - Keep the browser window visible. Chromium throttles a background tab, and commands can then time out.
 
@@ -144,16 +150,16 @@ The next run removes that draft, unless someone edited it or uses its parts. The
 
 - While the debugging browser runs, any program on this computer can drive its Figma login through the port, which listens on 127.0.0.1 only. Close the browser to end the session.
 - d2f sends code only to a browser that runs with its own profile, `~/.cache/design-to-figma-profile`, as `chrome://version` reports it. Delete that folder to log out.
-- Specs and `eval` scripts run in the Figma tab with the person's permissions, never in Node. Run only code you trust.
-- `capture` loads the page in a separate browser context without the Figma login.
-- A tab takes one `run` or `eval` at a time, and a second one refuses. A write that times out may still be running, so check `doctor` before you retry.
+- Specs and `eval` scripts run in the logged-in Figma page itself, never in Node. They have that page's full access: every file the account can open, its cookies, and Figma's own requests. Run only code you trust.
+- `capture` loads the page in a separate browser context without the Figma login. For a local HTML file, it serves the file's folder and everything below it to that page, so keep the page in a folder of its own.
+- A tab takes one `run` or `eval` at a time, and a second one refuses. A write refuses when its file is open in two tabs, and when the tab no longer shows that file. A write that times out may still be running, so check `doctor` before you retry.
 - `doctor` lists who else is in the file, when Figma reports it. Their edits can collide with a run.
 
 ## Requirements
 
 - Node.js 22.1 or later, on Linux, macOS, or Windows.
 - A Chromium-based browser. `d2f browser` looks for Chrome, Chromium, Edge, Brave, and Helium. Set `D2F_BROWSER` for any other.
-- A Figma account that can edit the file. Figma's free Starter plan allows three pages per file, and a run builds on a page of its own, so leave one page free.
+- A Figma account that can edit the file. A run builds on a page of its own, so it needs one page more than the file has, after it removes the earlier draft of its name. Figma's free Starter plan allows three pages per file.
 
 ## Environment variables
 
@@ -171,7 +177,7 @@ The next run removes that draft, unless someone edited it or uses its parts. The
 
 ## Contributing
 
-Report bugs and propose changes through [GitHub issues](https://github.com/MahmoudOmiesh/design-to-figma/issues) and pull requests. A pull request must pass `bun run check`. [AGENTS.md](AGENTS.md) lists the checks for engine changes. Report security problems as [SECURITY.md](https://github.com/MahmoudOmiesh/design-to-figma/blob/main/SECURITY.md) describes.
+Report bugs and propose changes through [GitHub issues](https://github.com/MahmoudOmiesh/design-to-figma/issues) and pull requests. A pull request must pass `bun run check`. [AGENTS.md](https://github.com/MahmoudOmiesh/design-to-figma/blob/main/AGENTS.md) lists the checks for engine changes. [CHANGELOG.md](CHANGELOG.md) lists what changed in each version. Report security problems as [SECURITY.md](https://github.com/MahmoudOmiesh/design-to-figma/blob/main/SECURITY.md) describes.
 
 ## License
 

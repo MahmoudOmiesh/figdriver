@@ -2,7 +2,9 @@
 // clean, and the exit status follows it. `files` lists every path the command wrote.
 import type { Api } from "../src/inspect";
 import type { Outcome } from "../src/rerun";
-import { Problem } from "./cdp";
+
+/** A failure the user can act on. Printed as one message, without a stack. */
+export class Problem extends Error {}
 
 export type FileRef = { name: string; key: string; url: string };
 export type PageRef = { name: string; id: string };
@@ -19,15 +21,28 @@ export type Audit = Awaited<ReturnType<Api["audit"]>>;
 export type AuditReport = Audit & { found: boolean; clean: boolean };
 
 /**
- * What a design's import built, from src/import.ts. `dropped` names each block of the source page that no section holds, which fails
- * the run. `warnings` repeats those, and names content lost inside a section and colors bound to a token by value alone.
+ * What a design's import built, from src/import.ts. `dropped` names each block of the source page that no section holds, and `lost`
+ * each text or image lost inside a block the build drew. Either fails the run, and keeps the build as a draft. `warnings` repeats
+ * those, and names colors bound to a token by value alone.
  */
 export type ImportSummary = {
   variables: number; textStyles: number; effectStyles: number; components: number; componentSets: number; instances: number;
-  fallbacks: number; fallbackRules: string[]; fallbackReasons: string[]; unknownTextProperties: string[]; dropped: string[]; warnings: string[];
+  fallbacks: number; fallbackRules: string[]; fallbackReasons: string[]; unknownTextProperties: string[]; dropped: string[]; lost: string[]; warnings: string[];
 };
-/** What a design's import resolves to in the tab: the build, its audit, and whether it replaced the previous output. */
-export type Imported = ImportSummary & { design: string; outcome: Outcome; committed: string[]; draft: PageRef | null; message?: string; audit: Audit };
+/**
+ * The page a run built on. `id` is null when --page named a page the file does not have and the run did not make its build page into
+ * it, because the build did not replace anything.
+ */
+export type RunPage = { name: string; id: string | null };
+/**
+ * What a design's import resolves to in the tab: the build, its audit, and whether it replaced the previous output. `output` holds
+ * the ids of the new build's top-level nodes, on `page` or on `draft`, and is empty when nothing of it stayed.
+ */
+export type Imported = ImportSummary & {
+  design: string; outcome: Outcome; committed: string[]; draft: PageRef | null; message?: string; audit: Audit; page: RunPage; output: string[];
+};
+/** What `d2f run` records in <dir>/out/design.json, so the commands that read a build compare the one that run made. */
+export type BuiltDesign = { name: string; file: string; page: PageRef; owner: string; nodes: string[] };
 
 export type Screen = { name: string; id: string; file: string };
 export type SkippedImage = { url: string; reason: string };
@@ -50,17 +65,18 @@ export type CaptureResult = Common & {
 };
 /**
  * `page` is where the run built. `outcome` is "replace" when the build replaced the previous output of its name there. Otherwise that
- * output stays as it was, the build is on `draft`, and `reason` says why and what to do. "failed" is a replace that threw part way:
- * `committed` lists each change to the file that stayed, empty when every change was undone. `ok` is true only for "replace" with
- * its screens exported.
+ * output stays as it was, the build is on `draft`, and `reason` says why and what to do. "failed" is a run that threw part way:
+ * `committed` lists each change to the file that stayed, empty when every change was undone, and `reason` says where the new build
+ * is, if anywhere. `output` holds the ids of the new build's top-level nodes. `ok` is true only for "replace" with its screens exported.
  */
-export type RunResult = Common & InFile & {
-  command: "run"; design: string; pageSource: "flag" | "current"; outcome: Outcome; committed: string[]; draft: PageRef | null; reason: string | null;
-  built: ImportSummary; audit: AuditReport; screens: Screen[];
+export type RunResult = Common & {
+  command: "run"; file: FileRef; page: RunPage; design: string; pageSource: "flag" | "current"; outcome: Outcome; committed: string[]; draft: PageRef | null;
+  reason: string | null; output: string[]; built: ImportSummary; audit: AuditReport; screens: Screen[];
 };
 export type AuditResult = Common & InFile & { command: "audit"; design: string | null; audit: AuditReport };
 export type ExportResult = Common & InFile & { command: "export"; screens: Screen[] };
-export type ParityResult = Common & InFile & { command: "parity"; design: string; sections: ParitySection[] };
+/** `build` is the build compared: the one the last `d2f run` of the folder made, on its page or its draft page. */
+export type ParityResult = Common & InFile & { command: "parity"; design: string; build: BuiltDesign; sections: ParitySection[] };
 /** `page` is null when the tab was shot without a node and its plugin API was down, as in a view-only file. */
 export type ShotResult = Common & { command: "shot"; file: FileRef; page: PageRef | null; node: string | null };
 export type EvalResult = Common & InFile & { command: "eval"; pageSource: "flag" | "current"; result: unknown };

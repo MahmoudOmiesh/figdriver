@@ -13,7 +13,8 @@ export const write = (n: Holder, key: keyof typeof KEYS, value: string) => n.set
 export const ownerOf = (n: Holder) => read(n, "owner");
 /** The folder an earlier version recorded. The owner, the spec's `name`, is now the design's only identity. */
 export const designOf = (n: Holder) => read(n, "design");
-export const ownedBy = (owner: string) => (n: Holder) => ownerOf(n) === owner;
+/** Unset plugin data reads as "", so a blank owner owns nothing. */
+export const ownedBy = (owner: string) => (n: Holder) => owner !== "" && ownerOf(n) === owner;
 /** `owner`'s top-level output. An instance of one of its components reads as `owner`'s too, but belongs to whoever placed it. */
 export const outputOf = (owner: string) => (n: SceneNode) => n.type !== "INSTANCE" && ownedBy(owner)(n);
 
@@ -22,8 +23,8 @@ export function own<N extends Holder>(n: N, owner: string): N {
   return n;
 }
 
-/** What `owner` has built: its nodes on `page`, its variable collections and its styles. */
-export async function ownedItems(owner: string, page: PageNode) {
+/** What `owner` has built: its nodes on `page`, when one is given, its variable collections and its styles. */
+export async function ownedItems(owner: string, page?: PageNode) {
   const styles = [...(await figma.getLocalTextStylesAsync()), ...(await figma.getLocalEffectStylesAsync()), ...(await figma.getLocalPaintStylesAsync())];
-  return [...page.children.filter(outputOf(owner)), ...[...(await figma.variables.getLocalVariableCollectionsAsync()), ...styles].filter(ownedBy(owner))];
+  return [...(page?.children.filter(outputOf(owner)) ?? []), ...[...(await figma.variables.getLocalVariableCollectionsAsync()), ...styles].filter(ownedBy(owner))];
 }

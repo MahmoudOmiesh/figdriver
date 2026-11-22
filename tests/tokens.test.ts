@@ -45,4 +45,19 @@ describe("variables as CSS", () => {
     expect(css).not.toContain("#000000");
     expect(warnings).toEqual(["Other/brand/primary-500 is left out of :root: --brand-primary-500 already holds another variable."]);
   });
+
+  test("gives an alias to a variable the CSS does not declare that variable's value, or leaves it out and says so", () => {
+    const words: Collection = { name: "Words", id: "c4", modes: ["Default"], variables: [variable("gap", "STRING", { Default: "12" }), variable("size", "FLOAT", { Default: 4 })] };
+    const brand: Collection = {
+      name: "Brand", id: "c5", modes: ["Default"],
+      variables: [
+        variable("brand", "COLOR", { Default: { alias: "Library/Primary" } }),
+        variable("space", "FLOAT", { Default: { alias: "gap" } }),
+        variable("tight", "FLOAT", { Default: { alias: "size" } }),
+      ],
+    };
+    const { css, warnings } = cssOf([words, brand]);
+    expect(css).toBe(":root {\n  --size: 4px;\n  --space: 12;\n  --tight: var(--size);\n}\n");
+    expect(warnings).toEqual(["Brand/brand is left out of :root: it aliases Library/Primary, which this file does not hold, such as a library's variable."]);
+  });
 });

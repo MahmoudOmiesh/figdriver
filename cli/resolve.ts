@@ -1,5 +1,5 @@
 // Where an import in a spec resolves. The bundle runs in Figma's browser sandbox, so a package's browser entry wins over its Node one.
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
 type Manifest = { exports?: unknown; browser?: unknown; module?: string; main?: string };
@@ -30,7 +30,7 @@ function browserAlias(root: string | undefined, keys: string[]): string | false 
 }
 
 /**
- * The file an import resolves to for the browser, or false when a package's "browser" field replaces it with an empty module. A
+ * The real path of the file an import resolves to for the browser, or false when a package's "browser" field replaces it with an empty module. A
  * "browser" object applies to the bare names the package imports and to its own files, as esbuild applies it.
  */
 export function resolveImport(specifier: string, from: string, kind: "import" | "require", bare: boolean): string | false | undefined {
@@ -41,8 +41,10 @@ export function resolveImport(specifier: string, from: string, kind: "import" | 
     if (alias && alias !== specifier) return alias.startsWith(".") ? probe(join(root!, alias)) : resolveImport(alias, from, kind, true);
   }
   const base = bare ? packagePath(specifier, from, kind) : resolve(from, specifier);
-  const file = base && probe(base);
-  if (!file) return undefined;
+  const found = base && probe(base);
+  if (!found) return undefined;
+  // pnpm links each package into node_modules from its own store folder, beside its dependencies, so its imports resolve from there.
+  const file = realpathSync(found);
   const root = packageOf(dirname(file));
   if (!root) return file;
   const own = `./${relative(root, file).split(sep).join("/")}`;

@@ -9,13 +9,13 @@ import { PNG } from "pngjs";
 import type { Api } from "../src/inspect";
 import { drafted } from "../src/rerun";
 import type { Capture, Snapshot } from "../src/snapshot";
-import { connect, figma, figmaTarget, fileKeyOf, inProgress, isMakePreview, isolatedTab, launch, Problem, running, targets, type Session, type Write } from "./cdp";
+import { connect, figma, figmaTarget, fileKeyOf, inProgress, isMakePreview, isolatedTab, launch, running, targets, type Session, type Write } from "./cdp";
 import { lint } from "./lint";
 import { outline } from "./outline";
 import { compareSection } from "./parity";
 import { resolveImport } from "./resolve";
 import {
-  auditReport, screenFiles, slug, type AuditReport, type AuditResult, type BuildResult, type CaptureResult, type DoctorResult, type ErrorResult,
+  auditReport, Problem, screenFiles, slug, type AuditReport, type BuiltDesign, type AuditResult, type BuildResult, type CaptureResult, type DoctorResult, type ErrorResult,
   type EvalResult, type ExampleResult, type ExportResult, type FileRef, type Imported, type InspectResult, type PageRef, type ParityResult, type ParitySection, type Result, type RunResult,
   type Screen, type ShotResult, type VersionResult,
 } from "./result";
@@ -55,16 +55,15 @@ function folderOf(dir: string | undefined) {
 }
 
 /**
- * A design is a folder whose index.ts calls importDesign(). The spec's `name` owns what a run builds, and every command finds the
- * design's output by it. `d2f run` records the name the Figma tab reports in out/design.json, for the commands that read output.
+ * A design is a folder whose index.ts calls importDesign(). The spec's `name` owns what a run builds. `d2f run` records the name, the
+ * Figma file, the page and the nodes of the build it made in out/design.json, for the commands that read that build.
  */
-type Design = { dir: string; name: string };
-
-function builtDesign(typed: string | undefined): Design {
-  const dir = folderOf(typed);
+function builtDesign(dir: string): BuiltDesign {
   const manifest = `${dir}/out/design.json`;
   if (!existsSync(manifest)) throw new Problem(`No ${manifest}, which names the design. Run it first: d2f run ${dir} --file <Figma URL or key>`);
-  return { dir, name: JSON.parse(readFileSync(manifest, "utf8")).name };
+  const built: Partial<BuiltDesign> = JSON.parse(readFileSync(manifest, "utf8"));
+  if (!built.file || !built.nodes) throw new Problem(`${manifest} comes from an older d2f and does not say which build it is. Run it again: d2f run ${dir} --file <Figma URL or key>`);
+  return built as BuiltDesign;
 }
 
 // ---------- Building ----------
@@ -232,12 +231,22 @@ async function exportScreens(s: Session, dir: string, design: string | null, sca
 }
 
 /** Figma's own message for the commonest import failure does not say what to change. */
-function explain(e: unknown): never {
-  if (e instanceof Error && /padding\w* .*expected number to be >= ?0/i.test(e.message)) {
-    throw new Problem(`${e.message}\nA negative margin in the source page became negative padding. Replace it with padding or absolute positioning, then capture again.`);
-  }
-  throw e;
-}
+const explain = (message: string) =>
+  /padding\w* .*expected number to be >= ?0/i.test(message)
+    ? `${message}\nA negative margin in the source page became negative padding. Replace it with padding or absolute positioning, then capture again.`
+    : message;
+
+/**
+ * Starts the one run the spec queued in the slot `d2f run` made for this invocation, so a spec that never calls importDesign, or
+ * calls it twice, writes nothing and reports no earlier run's result.
+ */
+const START = `(() => {
+  const slot = globalThis.d2fImport;
+  delete globalThis.d2fImport;
+  const calls = slot ? slot.calls.length : 0;
+  if (calls !== 1) throw new Error(calls ? "index.ts calls importDesign " + calls + " times, so nothing was built. Call it once, at the top level of index.ts." : "index.ts never called importDesign, so nothing was built. Call it once, at the top level of index.ts.");
+  return slot.calls[0]();
+})()`;
 
 // ---------- Capture ----------
 
@@ -340,11 +349,18 @@ async function capture(dir: string, source: string | undefined, viewport: string
 
 // ---------- Parity ----------
 
-async function parity({ dir, name }: Design): Promise<ParityResult> {
+async function parity(dir: string): Promise<ParityResult> {
+  const build = builtDesign(dir);
   const reference = `${dir}/ref/page.png`;
   if (!existsSync(reference)) throw new Problem(`No ${reference}. \`d2f capture\` saves one from a URL or file. For a Figma Make embed, export it as docs/figma-api.md describes.`);
-  const [file, page, found] = await withFigma("parity", async (s, file, page) => [file, page, await inspect(s, "sections", name)] as const);
-  if (!found.length) throw new Problem(`${file.name} holds no sections of the design "${name}". Build it first: d2f run ${dir} --file ${file.key}`);
+  const [file, page, found] = await withFigma("parity", async (s, file, page) => {
+    if (file.key !== build.file) {
+      throw new Problem(`${dir}/out/design.json records a build in the Figma file ${build.file}, but the open file is ${file.name} (${file.key}). Name that file with --file, or run the design here first.`);
+    }
+    return [file, page, await inspect(s, "sections", build.nodes)] as const;
+  });
+  if (!found.length) throw new Problem(`The build of "${build.name}" on page "${build.page.name}" holds no sections. Build it again: d2f run ${dir} --file ${file.key}`);
+  say(`Comparing the build of ${build.name} that the last run left on page "${build.page.name}"${build.owner === build.name ? "" : ", its draft"}.`);
 
   const out = `${dir}/out/parity`;
   rmSync(out, { recursive: true, force: true });
@@ -360,7 +376,7 @@ async function parity({ dir, name }: Design): Promise<ParityResult> {
   });
   for (const p of sections) say(`${p.name}  source ${p.source.join("×")}, rebuilt ${p.rebuilt.join("×")}, ${(100 * p.mismatch).toFixed(2)}% differs  ${p.file}`);
   say("Each file shows source | rebuilt | diff over the larger of the two sizes. Read the images: a low percentage can still hide a shifted block.");
-  return { command: "parity", ok: true, design: name, file, page, sections, warnings: [], files: sections.map((p) => p.file) };
+  return { command: "parity", ok: true, design: build.name, build, file, page, sections, warnings: [], files: sections.map((p) => p.file) };
 }
 
 // ---------- Commands ----------
@@ -448,19 +464,25 @@ const COMMANDS: Record<string, Command> = {
         const pageSource = flags.page === undefined ? "current" : "flag";
         let status!: Awaited<ReturnType<Api["status"]>>;
         const warnings: string[] = [];
-        const imported = await s.write("run", async () => {
+        const imported = (await s.write("run", async () => {
           status = await inspect(s, "status", flags.page ?? null, true);
-          say(`Building ${dir} in "${status.file}" (${fileKeyOf(s.target.url)}), page "${status.page.name}" (${pageSource === "flag" ? "--page" : "the file's current page"})`);
+          const where = status.missing === null ? `page "${status.page.name}"` : `page "${status.missing}", which the run makes from its build page`;
+          say(`Building ${dir} in "${status.file}" (${fileKeyOf(s.target.url)}), ${where} (${pageSource === "flag" ? "--page" : "the file's current page"})`);
           if (status.users && status.users.length > 1) warnings.push(`${status.users.join(", ")} are in this file. Edits made during the run can collide with it.`);
           for (const warning of warnings) say(`! ${warning}`);
-          await s.evaluate(`globalThis.d2fForce = ${flags.force === true}`);
+          await s.evaluate(`globalThis.d2fImport = ${JSON.stringify({ force: flags.force === true, page: status.missing ?? undefined, calls: [] })}`);
           await s.evaluate(readFileSync(out, "utf8"));
-        }, "designToFigma", 900).catch(explain);
+        }, START, 900).catch((e: Error) => {
+          throw e instanceof Problem ? new Problem(explain(e.message)) : e;
+        })) as Imported;
         const file = fileOf(s, status.file);
-        const { design: name, outcome, committed, draft, message, audit: checked, ...built } = imported as Imported;
-        const manifest = `${dir}/out/design.json`;
-        write(manifest, `${JSON.stringify({ name })}\n`);
-        files.push(manifest);
+        const { design: name, outcome, committed, draft, message, audit: checked, page, output, ...built } = imported;
+        const at = draft ?? (page.id === null ? null : { name: page.name, id: page.id });
+        if (output.length && at) {
+          const manifest = `${dir}/out/design.json`;
+          write(manifest, `${JSON.stringify({ name, file: file.key, page: at, owner: draft ? drafted(name) : name, nodes: output } satisfies BuiltDesign)}\n`);
+          files.push(manifest);
+        }
         say(JSON.stringify(built));
         if (built.fallbacks) {
           say(`  ✗ ${built.fallbacks} fallbacks in ${built.fallbackRules.join(", ")}: these elements match a component rule but are built differently from its main, so they became plain frames. Give them their own variant, or narrow the rule's match.`);
@@ -472,14 +494,15 @@ const COMMANDS: Record<string, Command> = {
         report(audit);
         say(draft ? `screens of the draft on page "${draft.name}":` : "screens:");
         // The Figma file already holds the result, so a failed export is reported beside it, not in its place.
-        const screens = await exportScreens(s, `${dir}/out/screens`, draft ? drafted(name) : name, 1, true).catch((e: Error) => {
+        const screens = !output.length ? [] : await exportScreens(s, `${dir}/out/screens`, draft ? drafted(name) : name, 1, true).catch((e: Error) => {
           warnings.push(`The screens could not be exported: ${e.message}. The file holds the build as this result says. Retry with d2f export ${dir}/out/screens --file ${file.key}`);
           return null;
         });
-        if (message) say(`✗ ${message}`);
+        const reason = message === undefined ? null : explain(message);
+        if (reason) say(`✗ ${reason}`);
         if (!screens) say(`✗ ${warnings[warnings.length - 1]}`);
         return {
-          command: "run", ok: outcome === "replace" && !!screens, design: name, file, page: status.page, pageSource, outcome, committed, draft, reason: message ?? null, built,
+          command: "run", ok: outcome === "replace" && !!screens, design: name, file, page, pageSource, outcome, committed, draft, reason, output, built,
           audit, screens: screens ?? [], warnings: [...warnings, ...built.warnings], files: [...files, ...(screens ?? []).map((x) => x.file)],
         };
       } finally {
@@ -493,7 +516,7 @@ const COMMANDS: Record<string, Command> = {
     flags: ["file", "json"],
     about: "Check what d2f built on every page of the file, or one design of it: auto layout, text styles, instances, variable-bound colors. Fails when a named design has no output.",
     async run([dir]): Promise<AuditResult> {
-      const design = dir ? builtDesign(dir).name : null;
+      const design = dir ? builtDesign(folderOf(dir)).name : null;
       const [file, page, raw] = await withFigma("audit", async (s, file, page) => [file, page, await inspect(s, "audit", design)] as const);
       const audit = auditReport(raw, design);
       report(audit);
@@ -516,7 +539,7 @@ const COMMANDS: Record<string, Command> = {
     most: 1,
     flags: ["file", "json"],
     about: "Diff each rebuilt section against the source page, into <dir>/out/parity/.",
-    run: ([dir]) => parity(builtDesign(dir)),
+    run: ([dir]) => parity(folderOf(dir)),
   },
   shot: {
     args: `<out.png> [node-id] [--scale 1] ${FILE} [--json]`,
@@ -634,7 +657,8 @@ const usage = () =>
     "",
     "--file takes a Figma file's URL or key, matched exactly. D2F_FILE does the same. run and eval write, so they need one.",
     "The other commands read, and without one take the only Figma file open in the debugging browser.",
-    "--json, where a command lists it, prints one JSON object on stdout, typed in cli/result.ts, and sends the lines for people to stderr.",
+    "--json, where a command lists it, prints one JSON object on stdout, and sends the lines for people to stderr.",
+    `${resolve(import.meta.dirname, "../cli/result.ts")} types each object.`,
     "Exit status 0 means ok: true. Any error, a bad command or flag included, prints { command, ok: false, error } under --json and exits 1.",
   ].join("\n");
 

@@ -4,8 +4,8 @@ import { assignRules, droppedContent, type ComponentRule, type ImportSpec } from
 import { block, frame, page, words } from "./fixture";
 
 const byClass = (cls: string) => (el: El) => el.cls.includes(cls);
-const assign = (root: El, components: ComponentRule[], sections = [{ name: "Page", match: byClass("page") }]) =>
-  assignRules({ name: "Test", snapshot: page(root), images: {}, sections, components } satisfies ImportSpec, root);
+const assign = (root: El, components: ComponentRule[], sections = [{ name: "Page", match: byClass("page") }], more: Partial<ImportSpec> = {}) =>
+  assignRules({ name: "Test", snapshot: page(root), images: {}, sections, components, ...more } satisfies ImportSpec, root);
 
 describe("assignRules", () => {
   const root = block("div.page", [block("div.card", [block("span.badge")])]);
@@ -24,6 +24,22 @@ describe("assignRules", () => {
 
   test("a page no section matches fails before any write, naming the sections", () => {
     expect(() => assign(root, [], [{ name: "Hero", match: byClass("hero") }])).toThrow(/No section rule matches .* Section\/Hero/);
+  });
+
+  test("a blank name fails before any write, since a blank owner would claim every untagged layer, variable and style", () => {
+    for (const name of ["", "  "]) expect(() => assign(root, [], undefined, { name })).toThrow("The spec's name is blank");
+  });
+
+  test("two rules of one name fail before any write, since a rerun moves a person's work to the part of the same name", () => {
+    expect(() => assign(root, [{ name: "Card", match: byClass("card") }, { name: "Card", match: byClass("badge") }])).toThrow('Two rules are named "Card"');
+    expect(() => assign(root, [{ name: "Section/Page", match: byClass("card") }])).toThrow('Two rules are named "Section/Page"');
+  });
+
+  test("with screens, a section that matches two elements fails, since both screens would share its name", () => {
+    const two = block("div.page", [block("div.screen"), block("div.screen")]);
+    const sections = [{ name: "Screen", match: byClass("screen") }];
+    expect(() => assign(two, [], sections, { screens: true })).toThrow('"Screen" matches 2 elements');
+    expect(() => assign(two, [], sections)).not.toThrow();
   });
 
   test("a rule whose main holds another of its matches fails, naming the rule and the elements", () => {
