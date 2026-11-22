@@ -1,0 +1,14 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 120,
+  "ignorePatterns": [
+    "examples/*/snapshot.json",
+    "examples/*/source/**",
+    "examples/*/out/**",
+    "examples/*/assets.gen.ts",
+    "tools/oxlint/anti-slop/**",
+    "bun.lock",
+    ".claude/**",
+    ".agents/**"
+  ]
+}
