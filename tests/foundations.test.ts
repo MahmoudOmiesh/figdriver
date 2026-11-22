@@ -39,6 +39,28 @@ describe("colorTokens", () => {
   });
 });
 
+describe("colorTokens with the token a paint was set with", () => {
+  const { tokenFor, guessedAmong } = colorTokens({ text: "#0f172a", footer: "#0f172a", primary: "#4f46e5", accent: "var(--primary)", bg: "#ffffff" });
+
+  test("binds each paint to the token the page used, though another token holds the same color", () => {
+    expect(tokenFor("#0f172a", "fill", "footer")).toBe("footer");
+    expect(tokenFor("#0f172a", "fill", "text")).toBe("text");
+    expect(tokenFor("#4f46e5", "fill", "primary")).toBe("palette/primary");
+    expect(tokenFor("#4f46e5", "fill", "accent")).toBe("accent");
+  });
+
+  test("falls back to the value, as a guess it reports, when the token the page used does not hold the color", () => {
+    expect(tokenFor("#0f172a", "fill", "bg")).toBe("text");
+    expect(guessedAmong("#0f172a", "bg")).toEqual(["text", "footer"]);
+    expect(guessedAmong("#0f172a")).toEqual(["text", "footer"]);
+  });
+
+  test("reports no guess when the page used a token, or the color has only one", () => {
+    expect(guessedAmong("#0f172a", "footer")).toEqual([]);
+    expect(guessedAmong("#ffffff")).toEqual([]);
+  });
+});
+
 describe("text styles", () => {
   test("are named by role, size and weight, one per distinct type setting", () => {
     const root = block("main", [

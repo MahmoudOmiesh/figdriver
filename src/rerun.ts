@@ -8,7 +8,7 @@ export type Observed = {
   edited: boolean;
   /** Layers outside the output that use a component, variable or style of it the new build has no counterpart for. */
   inUse: string[];
-  /** The new build has no fallbacks, no unknown text placeholders and no audit problems. */
+  /** The new build has no fallbacks, no unknown text placeholders, no dropped sections and no audit problems. */
   clean: boolean;
   force: boolean;
 };

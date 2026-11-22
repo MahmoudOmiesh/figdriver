@@ -8,6 +8,8 @@ export type Snapshot = {
   root: El;
   /** Images by name. Elements reference them through `image` and `bgImages`. The bytes live in `assets/img/<name>.<ext>`. */
   assets: Record<string, Asset>;
+  /** The id of the Figma Make embed a capture of one came from, when the page held only that one. A rebuild replaces only it. */
+  embed?: string;
 };
 
 export type Asset = { url: string; mime: string; /** Natural [width, height]. */ size: [number, number] };
@@ -46,10 +48,16 @@ export type Run = {
   color: string; upper: boolean; underline: boolean; italic: boolean;
 };
 
-/** A ::before or ::after box that paints something, resolved to a box in page space. Flow pseudos sit first or last among the children. */
-export type Pseudo = { which: "before" | "after"; box: Box; style: Style; flow: boolean };
+/**
+ * The `:root` token each color an element paints came from, keyed by the color as captured. Only for tokens that share their value
+ * with another, since a value names a unique token by itself.
+ */
+export type Vars = Record<string, string>;
 
-type Common = { tag: string; cls: string[]; box: Box; style: Style; label?: string };
+/** A ::before or ::after box that paints something, resolved to a box in page space. Flow pseudos sit first or last among the children. */
+export type Pseudo = { which: "before" | "after"; box: Box; style: Style; flow: boolean; vars?: Vars };
+
+type Common = { tag: string; cls: string[]; box: Box; style: Style; label?: string; vars?: Vars };
 
 export type El =
   | (Common & { kind: "frame"; children: El[]; pseudos: Pseudo[]; bgImages: string[] })

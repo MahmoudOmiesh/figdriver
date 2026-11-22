@@ -18,10 +18,13 @@ export type Audit = Awaited<ReturnType<Api["audit"]>>;
 /** The audit in full. `clean` is true when every problem list is empty. */
 export type AuditReport = Audit & { found: boolean; clean: boolean };
 
-/** What a design's import built, from src/import.ts. */
+/**
+ * What a design's import built, from src/import.ts. `dropped` names each block of the source page that no section holds, which fails
+ * the run. `warnings` repeats those, and names content lost inside a section and colors bound to a token by value alone.
+ */
 export type ImportSummary = {
   variables: number; textStyles: number; effectStyles: number; components: number; componentSets: number; instances: number;
-  fallbacks: number; fallbackRules: string[]; fallbackReasons: string[]; unknownTextProperties: string[]; warnings: string[];
+  fallbacks: number; fallbackRules: string[]; fallbackReasons: string[]; unknownTextProperties: string[]; dropped: string[]; warnings: string[];
 };
 /** What a design's import resolves to in the tab: the build, its audit, and whether it replaced the previous output. */
 export type Imported = ImportSummary & { design: string; outcome: Outcome; committed: string[]; draft: PageRef | null; message?: string; audit: Audit };
@@ -74,8 +77,18 @@ export function auditReport(audit: Audit, design: string | null): AuditReport {
 
 export const slug = (name: string) => name.replace(/[^\w]+/g, "-").replace(/^-|-$/g, "").toLowerCase();
 
-/** A PNG path per screen. Screens whose names slug alike all take their node id as a suffix, so no file overwrites another. */
+/**
+ * A PNG path per screen, no two alike. Screens whose names slug alike take their node id as a suffix, and a name another screen
+ * already took gets a number.
+ */
 export function screenFiles(dir: string, screens: { name: string; id: string }[]) {
   const bases = screens.map((s) => slug(s.name) || "screen");
-  return screens.map((s, i) => `${dir}/${bases[i]}${bases.indexOf(bases[i]) !== bases.lastIndexOf(bases[i]) ? `-${slug(s.id)}` : ""}.png`);
+  const taken = new Set<string>();
+  return screens.map((s, i) => {
+    const base = bases.indexOf(bases[i]) !== bases.lastIndexOf(bases[i]) ? `${bases[i]}-${slug(s.id)}` : bases[i];
+    let name = base;
+    for (let n = 2; taken.has(name); n++) name = `${base}-${n}`;
+    taken.add(name);
+    return `${dir}/${name}.png`;
+  });
 }

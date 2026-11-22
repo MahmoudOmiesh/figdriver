@@ -1,5 +1,5 @@
 // The release check for reruns, in a live Figma file: a rerun replaces clean output, refuses edited output, moves what a person
-// built from it, and leaves a person's work alone. It needs the Figma login of the debugging browser, so it cannot run in CI.
+// built from it, prototype links and flows included, and leaves a person's work alone. It needs the Figma login of the debugging browser, so it cannot run in CI.
 //   D2F_FILE=<key of an empty scratch file> bun run e2e
 // It empties the file before and after, and refuses a file that holds anything d2f did not build.
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -191,6 +191,28 @@ const targetsOf = (o: Outside) =>
     return [(await instance.getMainComponentAsync()).id, rect.fills[0].boundVariables.color.id, text.textStyleId,
       Object.values((await figma.variables.getVariableByIdAsync(o.accent)).valuesByMode)[0].id, (await figma.getStyleByIdAsync(o.paint)).paints[0].boundVariables.color.id];`);
 
+/** A person's prototype on the home page: a frame that links to Lumen's screen, a flow of the design's name that starts at it, and a flow that starts at the screen. */
+const PROTOTYPE = `
+  const screen = roots().flatMap((r) => (r.type === "SECTION" ? r.children : [])).find((n) => n.type === "FRAME");
+  const mine = person(figma.createFrame()); mine.name = "Person's prototype"; mine.x = -1000;
+  await mine.setReactionsAsync([{ trigger: { type: "ON_CLICK" }, actions: [{ type: "NODE", destinationId: screen.id, navigation: "NAVIGATE", transition: null }] }]);
+  // The link made Figma start a flow at the frame, and a page holds one flow per start.
+  figma.currentPage.flowStartingPoints = [...figma.currentPage.flowStartingPoints.filter((f) => f.nodeId !== mine.id), { nodeId: mine.id, name: "Lumen" }, { nodeId: screen.id, name: "Tour" }];
+  return { mine: mine.id, screen: screen.id };
+`;
+type Prototype = { mine: string; screen: string };
+
+/** Where the person's link and flows lead: [link destination, start of the flow named Lumen, start of the flow named Tour]. */
+const prototypeOf = (p: Prototype) =>
+  tab<(string | null)[]>(`
+    const mine = await node("${p.mine}");
+    const flow = (name) => figma.currentPage.flowStartingPoints.find((f) => f.name === name)?.nodeId ?? null;
+    return [mine?.reactions[0]?.actions?.[0]?.destinationId ?? null, flow("Lumen"), flow("Tour")];`);
+
+/** Whether `id` is the screen of Lumen's current output. */
+const isScreen = (id: string | null) =>
+  tab<boolean>(`const n = ${JSON.stringify(id)} && (await node(${JSON.stringify(id)})); return !!n && n.type === "FRAME" && roots().includes(n.parent);`);
+
 try {
   await wipe();
   const first = await run();
@@ -274,9 +296,19 @@ try {
     await check(`${what} survives a replace and uses the new part`, async () => (replaced.outcome !== "replace" ? `outcome ${replaced.outcome}` : where === "ok" ? undefined : `it uses ${where}`));
   }
 
+  const prototype = await tab<Prototype>(PROTOTYPE);
+  const linked = await run();
+  const [link, ownFlow, tour] = await prototypeOf(prototype);
+  await check("a person's prototype link to a screen survives a replace and leads to the new screen", async () =>
+    (linked.outcome !== "replace" ? `outcome ${linked.outcome}` : link === prototype.screen || !(await isScreen(link)) ? `it leads to ${link}` : undefined));
+  await check("a person's flow named like the design survives a replace", async () => (ownFlow === prototype.mine ? undefined : `it starts at ${ownFlow}`));
+  await check("a person's flow that starts at a screen survives a replace and starts at the new screen", async () =>
+    (tour === prototype.screen || !(await isScreen(tour)) ? `it starts at ${tour}` : undefined));
+
   await check("a replace that fails before it removes the old output undoes every change and drafts the build", async () => {
     const before = await state();
     const used = await targetsOf(outside);
+    const leads = await prototypeOf(prototype);
     await tab(`globalThis.d2fHook = (key) => { if (key === "remove") throw new Error("failed on purpose"); };`);
     const r = await run();
     const after = await state();
@@ -285,6 +317,8 @@ try {
     if (r.committed?.length) return `it reports ${JSON.stringify(r.committed)} as committed`;
     if (!same(before.roots, after.roots)) return "the output changed";
     if (!same(used, now)) return `a person's layer, variable or style still uses the new build: ${JSON.stringify(used)} became ${JSON.stringify(now)}`;
+    const later = await prototypeOf(prototype);
+    if (!same(leads.map(String), later.map(String))) return `a person's prototype still leads to the new build: ${JSON.stringify(leads)} became ${JSON.stringify(later)}`;
     if (after.drafts.length !== 1 || after.drafts[0] !== r.draft?.id) return "no draft page holds the new build";
   });
 
@@ -300,6 +334,18 @@ try {
     const r = await run();
     const after = await state();
     await tab(`(await figma.getStyleByIdAsync("${style}")).remove();`);
+    if (r.outcome !== "refuse-in-use") return `outcome ${r.outcome}`;
+    if (!same(before.roots, after.roots)) return "the output was replaced";
+  });
+
+  await check("a prototype link to a layer inside the output blocks the replace", async () => {
+    await tab(`
+      const layer = roots().flatMap((r) => (r.type === "SECTION" ? r.children : [])).find((n) => n.type === "FRAME").children[0];
+      await (await node("${prototype.mine}")).setReactionsAsync([{ trigger: { type: "ON_CLICK" }, actions: [{ type: "NODE", destinationId: layer.id, navigation: "SCROLL_TO", transition: null }] }]);`);
+    const before = await state();
+    const r = await run();
+    const after = await state();
+    await tab(`await (await node("${prototype.mine}")).setReactionsAsync([]);`);
     if (r.outcome !== "refuse-in-use") return `outcome ${r.outcome}`;
     if (!same(before.roots, after.roots)) return "the output was replaced";
   });
@@ -331,6 +377,9 @@ try {
   failed++;
 } finally {
   rmSync(temp, { recursive: true, force: true });
-  await wipe().catch((e: Error) => console.log(`✗ emptying the file: ${e.message}`));
+  await wipe().catch((e: Error) => {
+    console.log(`✗ emptying the file: ${e.message}`);
+    failed++;
+  });
 }
 process.exit(failed ? 1 : 0);

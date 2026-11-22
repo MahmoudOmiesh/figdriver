@@ -54,6 +54,11 @@ Read this before writing a `npx d2f eval` script or changing the code that build
 - Setting a TEXT property rewrites the layer in one style. Leave mixed-style text unbound.
 - `isExposedInstance` throws unless the instance already sits inside its component.
 
+**Prototypes**
+
+- A page holds one flow per start node. Setting `flowStartingPoints` with two flows at one node throws "Found duplicate input nodeIds".
+- Giving a top-level frame its first reaction makes Figma start a flow there. Replace that flow, rather than add a second one at the frame.
+
 **Paints and effects**
 
 - Instances draw a variable-bound paint at full opacity, whatever the main sets. Keep translucent colors as raw paints.

@@ -30,9 +30,12 @@ export type Run = {
 };
 
 /** A ::before or ::after box that paints something, resolved to a box in page space. */
-export type Pseudo = { which: "before" | "after"; box: Box; style: Style; flow: boolean };
+/** The `:root` token each color an element paints came from, keyed by the color as captured, for tokens that share a value. */
+export type Vars = Record<string, string>;
 
-type Common = { tag: string; cls: string[]; box: Box; style: Style; label?: string };
+export type Pseudo = { which: "before" | "after"; box: Box; style: Style; flow: boolean; vars?: Vars };
+
+type Common = { tag: string; cls: string[]; box: Box; style: Style; label?: string; vars?: Vars };
 
 /** One element of the captured page. Coordinates are CSS px in page space. */
 export type El =
@@ -79,8 +82,9 @@ export type ImportSpec = {
   /** Each section becomes its own top-level frame, side by side, instead of one page that stacks them. */
   screens?: boolean;
   /**
-   * Put the rebuilt page in place of the page's Figma Make embed and hide the embed. With no embed on the page, the output
-   * lands beside what the page holds. Defaults to true for a capture of a Figma Make embed, and to false for any other page.
+   * Put the rebuilt page in place of the Figma Make embed it was captured from and hide that embed. When the capture names no
+   * embed on the page, the output lands beside what the page holds. Defaults to true for a capture of a Figma Make embed, and to
+   * false for any other page.
    */
   replace?: boolean;
   /** Dimension variables by name. Paddings and gaps bind to the spacing variable of equal value, corners to the radius of equal value. */

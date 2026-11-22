@@ -1,16 +1,16 @@
-// On a replace, layers outside the old output that use its components, variables or styles move to the new build's parts of the
-// same name, so removing the old output breaks nothing a person made from it.
-import type { ownedItems } from "./owned";
+// On a replace, layers outside the old output that use its components, variables or styles, or link to its screens, move to the
+// new build's parts of the same name, so removing the old output breaks nothing a person made from it.
+import { read, type ownedItems } from "./owned";
 import { aliasesIn, movableAlias, type Path, type Use } from "./rerun";
 
 type Items = Awaited<ReturnType<typeof ownedItems>>;
-type Part = ComponentNode | Variable | PaintStyle | TextStyle | EffectStyle;
+type Part = ComponentNode | FrameNode | Variable | PaintStyle | TextStyle | EffectStyle;
 type Style = PaintStyle | TextStyle | EffectStyle | GridStyle;
 type Move = Use & { node?: SceneNode; apply(to: Part): unknown };
 
 const componentKey = (c: ComponentNode) => `component:${c.parent?.type === "COMPONENT_SET" ? `${c.parent.name}/` : ""}${c.name}`;
 
-/** Each component, variable and style `items` hold, by the key the same part of another build has. */
+/** Each component, screen, variable and style `items` hold, by the key the same part of another build has. A screen is a frame directly in a section. */
 export async function partsByKey(items: Items) {
   const parts = new Map<string, Part>();
   for (const x of items) {
@@ -20,7 +20,10 @@ export async function partsByKey(items: Items) {
         if (v) parts.set(`variable:${x.name}/${v.name}`, v);
       }
     } else if ("getStyleConsumersAsync" in x) parts.set(`style:${x.type}/${x.name}`, x);
-    else if ("findAll" in x) for (const c of x.findAll((n) => n.type === "COMPONENT") as ComponentNode[]) parts.set(componentKey(c), c);
+    else if ("findAll" in x) {
+      for (const c of x.findAll((n) => n.type === "COMPONENT") as ComponentNode[]) parts.set(componentKey(c), c);
+      if (x.type === "SECTION") for (const f of x.children) if (f.type === "FRAME") parts.set(`screen:${f.name}`, f);
+    }
   }
   return parts;
 }
@@ -48,7 +51,14 @@ function rebindAlias(x: Variable | Style, [field, at, , key]: Path, to: Variable
   else if (x.type === "GRID") x.layoutGrids = replace(x.layoutGrids, (g) => figma.variables.setBoundVariableForLayoutGrid(g, key as VariableBindableLayoutGridField, to));
 }
 
-/** Every use of `old`'s parts by a layer, variable or style outside `old`'s nodes and the pages in `skip`, with how to move it to a counterpart. */
+/** The same reactions with every action that navigates to `from` sent to `to` instead. */
+const retarget = (reactions: readonly Reaction[], from: string, to: string): Reaction[] =>
+  reactions.map((r) => ({ trigger: r.trigger, actions: r.actions?.map((a) => (a.type === "NODE" && a.destinationId === from ? { ...a, destinationId: to } : a)) }));
+
+/**
+ * Every use of `old`'s parts by a layer, variable, style or prototype flow outside `old`'s nodes and the pages in `skip`, with how to
+ * move it to a counterpart. A prototype link or flow into `old` has one only when it leads to a screen.
+ */
 export async function usesOf(old: Items, skip: PageNode[]) {
   const parts = await partsByKey(old);
   const keyOf = new Map([...parts].map(([key, part]) => [part.id, key]));
@@ -63,10 +73,22 @@ export async function usesOf(old: Items, skip: PageNode[]) {
     return names.join(" › ");
   };
   const moves: Move[] = [];
+  const located = (at: SceneNode | string) => (typeof at === "string" ? { where: at } : { node: at, where: where(at) });
   const add = (at: SceneNode | string, id: string, apply: Move["apply"], movable = true) => {
     const key = keyOf.get(id)!;
     const kind = key.slice(0, key.indexOf(":"));
-    moves.push({ ...(typeof at === "string" ? { where: at } : { node: at, where: where(at) }), apply, what: `${kind} "${key.slice(kind.length + 1)}"`, key: movable ? key : null });
+    moves.push({ ...located(at), apply, what: `${kind} "${key.slice(kind.length + 1)}"`, key: movable ? key : null });
+  };
+  const oldIds = new Set(old.map((x) => x.id));
+  const inOld = (n: BaseNode) => {
+    for (let p: BaseNode | null = n; p; p = p.parent) if (oldIds.has(p.id)) return true;
+    return false;
+  };
+  /** A link from `at` to the node `id`: movable when it is a screen of `old`, and a blocker when it is another layer of it. */
+  const link = async (at: SceneNode | string, id: string, apply: Move["apply"]) => {
+    if (keyOf.has(id)) return add(at, id, apply);
+    const dest = await figma.getNodeByIdAsync(id);
+    if (dest && inOld(dest)) moves.push({ ...located(at), apply, what: `the layer "${dest.name}"`, key: null });
   };
 
   for (const part of parts.values()) {
@@ -90,6 +112,21 @@ export async function usesOf(old: Items, skip: PageNode[]) {
       } else if ("fillStyleId" in n && typeof n.fillStyleId === "string" && keyOf.has(n.fillStyleId)) add(n, n.fillStyleId, (to) => n.setFillStyleIdAsync(to.id));
       if ("strokeStyleId" in n && keyOf.has(n.strokeStyleId)) add(n, n.strokeStyleId, (to) => n.setStrokeStyleIdAsync(to.id));
       if ("effectStyleId" in n && keyOf.has(n.effectStyleId)) add(n, n.effectStyleId, (to) => n.setEffectStyleIdAsync(to.id));
+      if (!("reactions" in n)) continue;
+      for (const r of n.reactions) {
+        for (const a of r.actions ?? []) {
+          const from = a.type === "NODE" && a.destinationId;
+          if (from) await link(n, from, (to) => n.setReactionsAsync(retarget(n.reactions, from, to.id)));
+        }
+      }
+    }
+    for (const f of page.flowStartingPoints) {
+      const start = await figma.getNodeByIdAsync(f.nodeId);
+      // A flow a run started belongs to that run's output, and goes with it.
+      if (!start || read(start, "flow") === f.name) continue;
+      await link(`Flow "${f.name}" on page "${page.name}"`, f.nodeId, (to) => {
+        page.flowStartingPoints = page.flowStartingPoints.map((x) => (x.nodeId === f.nodeId && x.name === f.name ? { ...x, nodeId: to.id } : x));
+      });
     }
   }
   const collection = new Map((await figma.variables.getLocalVariableCollectionsAsync()).map((c) => [c.id, c.name]));
@@ -106,13 +143,16 @@ export async function usesOf(old: Items, skip: PageNode[]) {
   return moves;
 }
 
-/** Moves every use of `old`'s parts outside it to the part of `fresh` with the same key. */
-export async function migrate(old: Items, fresh: Items, skip: PageNode[]) {
+/** Moves every use outside `old` of its parts of the `kinds` given, such as "component" or "screen", to the part of `fresh` with the same key. */
+export async function migrate(old: Items, fresh: Items, skip: PageNode[], kinds: string[]) {
   const to = await partsByKey(fresh);
   const apply = async (moves: Move[], components: boolean) => {
-    for (const m of moves) if (m.key && m.key.startsWith("component:") === components && !m.node?.removed && to.has(m.key)) await m.apply(to.get(m.key)!);
+    for (const m of moves) {
+      const kind = m.key?.slice(0, m.key.indexOf(":"));
+      if (m.key && kind && kinds.includes(kind) && (kind === "component") === components && !m.node?.removed && to.has(m.key)) await m.apply(to.get(m.key)!);
+    }
   };
-  await apply(await usesOf(old, skip), true);
+  if (kinds.includes("component")) await apply(await usesOf(old, skip), true);
   // A swap replaces the instance's layers, and the overrides it carries over can still use the old variables and styles.
   await apply(await usesOf(old, skip), false);
 }

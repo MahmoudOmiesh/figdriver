@@ -89,6 +89,11 @@ describe("screen files", () => {
     const files = screenFiles("out", [{ name: "Home", id: "1:2" }, { name: "home!", id: "3:4" }, { name: "Pricing", id: "5:6" }]);
     expect(files).toEqual(["out/home-1-2.png", "out/home-3-4.png", "out/pricing.png"]);
   });
+
+  test("a screen whose name slugs like another's name and id still gets a file of its own", () => {
+    const files = screenFiles("out", [{ name: "Home", id: "1:2" }, { name: "Home", id: "1:3" }, { name: "Home 1 2", id: "4:5" }]);
+    expect(new Set(files).size).toBe(3);
+  });
 });
 
 describe("starter spec", () => {

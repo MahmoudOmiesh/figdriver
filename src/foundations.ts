@@ -48,20 +48,30 @@ export function colorTokens(tokens: Record<string, string>) {
   }
   const tokensByHex = new Map<string, string[]>();
   for (const [name, hex] of Object.entries(colors)) tokensByHex.set(hex, [...(tokensByHex.get(hex) ?? []), name]);
+  /** The variable of `declared`, the token the page set the paint with, when it holds `hex`. */
+  const declaredFor = (hex: string, declared?: string) => (declared && colors[varName(declared)] === hex ? varName(declared) : undefined);
   /**
-   * Picks among tokens that share a color by where the paint goes: text prefers a "foreground" token, strokes a "border" or
-   * "ring" token, and fills avoid both. Semantic aliases win over the palette entries they point at.
+   * The token the page set the paint with, when the capture recorded it. Otherwise picks among tokens that share a color by where the
+   * paint goes: text prefers a "foreground" token, strokes a "border" or "ring" token, and fills avoid both. Semantic aliases win
+   * over the palette entries they point at.
    */
-  const tokenFor = (hex: string, use: PaintUse = "fill") => {
+  const tokenFor = (hex: string, use: PaintUse = "fill", declared?: string) => {
     const names = tokensByHex.get(hex);
     if (!names) return;
+    const known = declaredFor(hex, declared);
+    if (known) return known;
     const hint = { text: /foreground/, stroke: /border|ring/, fill: /^$/ }[use];
     const fits = names.filter((n) => hint.test(n));
     const pool = fits.length ? fits : use === "fill" ? names.filter((n) => !/foreground|border|ring/.test(n)) : names;
     const candidates = pool.length ? pool : names;
     return candidates.find((n) => n in colorAliases) ?? candidates[0];
   };
-  return { colors, colorAliases, tokenFor };
+  /** Every token of `hex` when `tokenFor` had to guess among several, because `declared` names none of them. */
+  const guessedAmong = (hex: string, declared?: string) => {
+    const names = tokensByHex.get(hex) ?? [];
+    return names.length > 1 && !declaredFor(hex, declared) ? names : [];
+  };
+  return { colors, colorAliases, tokenFor, guessedAmong };
 }
 
 const ROLE_ORDER = ["Heading", "Body", "Eyebrow", "Label", "Button", "Link", "Text"];
@@ -71,7 +81,7 @@ const ROLE_ORDER = ["Heading", "Body", "Eyebrow", "Label", "Button", "Link", "Te
  * `styleOf` gives a run's style name in `font`.
  */
 export function foundationsOf(spec: ImportSpec, root: El, font: string, styleOf: (r: Run) => string) {
-  const { colors, colorAliases, tokenFor } = colorTokens(spec.snapshot.tokens);
+  const { colors, colorAliases, tokenFor, guessedAmong } = colorTokens(spec.snapshot.tokens);
 
   const typeRuns = new Map<string, { run: Run; roles: Map<string, number> }>();
   const shadows = new Map<string, ElevationSpec>();
@@ -137,7 +147,7 @@ export function foundationsOf(spec: ImportSpec, root: El, font: string, styleOf:
     svgs[name] = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="${viewBox(el)}" ${paint}>${svgInner(el.svg).replace(/ (stroke|fill)="(?!none)[^"]*"/g, "")}</svg>`;
     const { r, g, b } = parseColor(svgColor(el)) ?? { r: 0, g: 0, b: 0 };
     rawIconColor ??= { r, g, b };
-    const token = tokenFor(hexOf({ r, g, b }), "text");
+    const token = tokenFor(hexOf({ r, g, b }), "text", el.vars?.[svgColor(el)]);
     if (token) iconColorCounts.set(token, (iconColorCounts.get(token) ?? 0) + 1);
   }
   // A page with no color tokens draws its icons in the first icon's own color.
@@ -147,5 +157,5 @@ export function foundationsOf(spec: ImportSpec, root: El, font: string, styleOf:
     font, colors, colorAliases, spacing: spec.spacing ?? {}, radii: spec.radii ?? {}, textStyles, elevations,
     icons: themeIcons, iconColor, iconLibrary: spec.name, svgs, images: spec.images,
   };
-  return { theme, tokenFor, textStyleNames, iconNames: new Map([...icons].map(([key, { name }]) => [key, name])) };
+  return { theme, tokenFor, guessedAmong, textStyleNames, iconNames: new Map([...icons].map(([key, { name }]) => [key, name])) };
 }

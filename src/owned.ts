@@ -3,7 +3,7 @@
 
 const NS = "designtofigma";
 // The owner's key is "import", and files built by earlier versions carry it.
-const KEYS = { owner: "import", design: "design", anchor: "anchor", box: "box", fingerprint: "fingerprint" } as const;
+const KEYS = { owner: "import", design: "design", anchor: "anchor", box: "box", fingerprint: "fingerprint", flow: "flow" } as const;
 
 type Holder = Pick<BaseNode, "getSharedPluginData" | "setSharedPluginData">;
 

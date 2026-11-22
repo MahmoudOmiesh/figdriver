@@ -1,5 +1,6 @@
 // What a design's index.ts passes to importDesign(): the designer's calls the importer cannot infer from the page.
-import { selectorOf, walk, type El, type Snapshot } from "./snapshot";
+import { SYNTHETIC_TAGS } from "./layout";
+import { selectorOf, textOf, walk, type El, type Snapshot } from "./snapshot";
 
 /** `parent` is the parent in the normalized tree, so synthetic stacks can sit between an element and its DOM parent. */
 export type Match = (el: El, parent?: El) => boolean;
@@ -38,8 +39,9 @@ export type ImportSpec = {
   /** Each section becomes its own top-level frame, side by side, instead of one page that stacks them. */
   screens?: boolean;
   /**
-   * Put the rebuilt page in place of the page's Figma Make embed and hide the embed. With no embed on the page, the output
-   * lands beside what the page holds. Defaults to true for a capture of a Figma Make embed, and to false for any other page.
+   * Put the rebuilt page in place of the Figma Make embed it was captured from and hide that embed. When the capture names no
+   * embed on the page, the output lands beside what the page holds. Defaults to true for a capture of a Figma Make embed, and to
+   * false for any other page.
    */
   replace?: boolean;
   /** Dimension variables by name. Paddings and gaps bind to the spacing variable of equal value, corners to the radius of equal value. */
@@ -114,4 +116,46 @@ export function assignRules(spec: ImportSpec, root: El) {
     /** The element each variant's main is built from: the first occurrence that gives its value. */
     mains: new Map([...occurrences].map(([rule, occ]) => [rule, mainsOf(occ)])),
   };
+}
+
+/**
+ * Source content no Figma layer shows: text runs, images and icons outside every element in `reached`, the elements the build drew.
+ * Content off the page's top or left edge, or a pixel or less across, is hidden in the page too and does not count. `sections` names
+ * each block lost whole because no section holds it, and `elements` each element lost inside a block the build drew.
+ */
+export function droppedContent(root: El, reached: ReadonlySet<El>) {
+  const parentOf = new Map<El, El>();
+  walk(root, (el, parent) => parent && parentOf.set(el, parent));
+  const ancestors = (el: El) => {
+    const out: El[] = [];
+    for (let p = parentOf.get(el); p; p = parentOf.get(p)) out.push(p);
+    return out;
+  };
+  /** The elements the build drew and every ancestor of one. */
+  const live = new Set([...reached].flatMap((el) => [el, ...ancestors(el)]));
+  const synthetic = (el: El) => el.tag in SYNTHETIC_TAGS || el.tag.startsWith("::");
+  const lost = new Map<El, { runs: number; images: number; sample?: string }>();
+  walk(root, (el) => {
+    const [x, y, w, h] = el.box;
+    const runs = el.kind === "text" ? el.runs.filter((r) => r.text.trim()).length : 0;
+    const images = el.kind === "image" || el.kind === "svg" ? 1 : el.kind === "frame" ? el.bgImages.length : 0;
+    if ((!runs && !images) || reached.has(el) || x + w <= 0 || y + h <= 0 || w <= 1 || h <= 1) return;
+    let top = el;
+    for (let p = parentOf.get(top); p && !live.has(p) && !synthetic(p); p = parentOf.get(top)) top = p;
+    const entry = lost.get(top) ?? { runs: 0, images: 0 };
+    entry.runs += runs;
+    entry.images += images;
+    if (el.kind === "text") entry.sample ??= textOf(el).replace(/\s+/g, " ").slice(0, 40);
+    lost.set(top, entry);
+  });
+  const pathOf = (el: El) => [...ancestors(el).reverse(), el].filter((a) => !synthetic(a)).map(selectorOf).join(" > ");
+  const sections: string[] = [];
+  const elements: string[] = [];
+  for (const [top, { runs, images, sample }] of lost) {
+    const what = [runs && `${runs} text run${runs > 1 ? "s" : ""}`, images && `${images} image${images > 1 ? "s" : ""}`].filter(Boolean).join(" and ") +
+      (sample ? ` ("${sample}")` : "");
+    if (live.has(top) || ancestors(top).some((a) => reached.has(a))) elements.push(`${pathOf(top)}: ${what} reached no Figma layer.`);
+    else sections.push(`${pathOf(top)} was dropped: no section rule matches it, so its ${what} reached no Figma layer. Add it to the spec's sections.`);
+  }
+  return { sections, elements };
 }

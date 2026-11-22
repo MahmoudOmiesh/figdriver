@@ -1,6 +1,6 @@
 // Reads built output back, for `bun d2f audit` and `tree` and for a run that checks its own build before replacing anything.
 import { colorTokens, hexOf } from "./css";
-import { ownedBy, ownerOf } from "./owned";
+import { ownedBy, ownerOf, read } from "./owned";
 import { hash } from "./rerun";
 
 const ARTWORK = new Set(["VECTOR", "BOOLEAN_OPERATION", "ELLIPSE", "RECTANGLE", "LINE", "POLYGON", "STAR", "GROUP"]);
@@ -164,12 +164,13 @@ function propertiesOf(x: object) {
 
 /**
  * Changes when anything a person can edit in `roots` changes, or in `owner`'s variables and styles other than those in `skip`, or in
- * the flows that start in `roots`. Figma's own REST representation of each root holds every node property except vector paths.
+ * the flows a run started in `roots`. Figma's own REST representation of each root holds every node property except vector paths.
+ * A flow a person starts at a screen is their work, which a replace moves to the new screen, so it is not an edit.
  */
 export async function fingerprintOf(roots: SceneNode[], owner: string, skip: ReadonlySet<string> = new Set()) {
   const mine = (x: VariableCollection | BaseStyle) => ownedBy(owner)(x) && !skip.has(x.id);
   const nodes = roots.flatMap((r) => [r, ...("findAll" in r ? r.findAll() : [])]);
-  const ids = new Set(nodes.map((n) => n.id));
+  const byId = new Map(nodes.map((n) => [n.id, n]));
   const page = roots[0]?.parent;
   const collections = (await figma.variables.getLocalVariableCollectionsAsync()).filter(mine);
   const owned = new Set(collections.map((c) => c.id));
@@ -180,6 +181,6 @@ export async function fingerprintOf(roots: SceneNode[], owner: string, skip: Rea
     collections: collections.map(propertiesOf),
     variables: (await figma.variables.getLocalVariablesAsync()).filter((v) => owned.has(v.variableCollectionId)).map(propertiesOf),
     styles: styles.map(propertiesOf),
-    flows: page?.type === "PAGE" ? page.flowStartingPoints.filter((f) => ids.has(f.nodeId)) : [],
+    flows: page?.type === "PAGE" ? page.flowStartingPoints.filter((f) => byId.has(f.nodeId) && read(byId.get(f.nodeId)!, "flow") === f.name) : [],
   }));
 }

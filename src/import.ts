@@ -9,7 +9,7 @@ import { blockers, decide, drafted, why } from "./rerun";
 import { reuseGap } from "./reuse";
 import { auditOf, fingerprintOf } from "./review";
 import { selectorOf, textOf, walk, type El, type FrameEl, type ImageEl, type Run, type SvgEl, type TextEl } from "./snapshot";
-import { assignRules, type Assigned, type ComponentRule, type ImportSpec } from "./spec";
+import { assignRules, droppedContent, type Assigned, type ComponentRule, type ImportSpec } from "./spec";
 
 export type { ComponentRule, ImportSpec, Match } from "./spec";
 export type { El } from "./snapshot";
@@ -33,12 +33,13 @@ function mergeRuns(runs: Run[]) {
   return out;
 }
 
+const varsKey = (el: El) => JSON.stringify(el.vars ?? {});
 const at = (el: El, path: number[]) => path.reduce((e, i) => (e as FrameEl).children[i], el);
 const mainIdOf = (id: string) => id.slice(id.lastIndexOf(";") + 1);
 /** Everything applyBox() draws from an element. */
 const boxKey = ({ style: s, ...el }: El) =>
   JSON.stringify([s.bg, s.bgImage, s.bgSize, s.bgPos, s.objectFit, el.kind === "frame" ? el.bgImages : el.kind === "image" ? el.image : 0,
-    s.border, s.borderColor, s.borderStyle, s.radius, s.opacity, s.shadow, s.backdrop]);
+    s.border, s.borderColor, s.borderStyle, s.radius, s.opacity, s.shadow, s.backdrop, el.vars]);
 
 const ICONS_GROUP = "Icons";
 
@@ -113,7 +114,7 @@ async function run(spec: ImportSpec, force: boolean, hook?: Hook) {
   const fresh = await built();
   const output = stage.children.filter(outputOf(spec.name));
   const audit = await auditOf(output);
-  const clean = !summary.fallbacks && !summary.unknownTextProperties.length && Object.values(audit.problems).every((p) => !p.length);
+  const clean = !summary.fallbacks && !summary.unknownTextProperties.length && !summary.dropped.length && Object.values(audit.problems).every((p) => !p.length);
   // An earlier draft goes, unless someone changed it: then it is theirs, and d2f lets go of it.
   const drafts = figma.root.children.filter((p) => p !== stage && isDraft(p));
   const stale: PageNode[] = [];
@@ -143,15 +144,28 @@ async function run(spec: ImportSpec, force: boolean, hook?: Hook) {
   if (decided === "replace") {
     const flows = stage.flowStartingPoints;
     const homeFlows = home.flowStartingPoints;
+    const parts = ["component", "variable", "style"];
+    const inPrevious = (n: BaseNode) => {
+      for (let p: BaseNode | null = n; p; p = p.parent) if (ids.has(p.id)) return true;
+      return false;
+    };
     const steps: Step[] = [
       ...(previous.length ? [{ key: "migrate", done: "moved the layers, variables and styles that used the old output to the new one",
-        run: () => migrate(previous, fresh, [stage]), undo: () => migrate(fresh, previous, [stage]) }] : []),
+        run: () => migrate(previous, fresh, [stage], parts), undo: () => migrate(fresh, previous, [stage], parts) }] : []),
       { key: "place", done: "placed the new output on the page", run: () => output.forEach((n) => home.appendChild(n)),
         undo: () => (output.forEach((n) => stage.appendChild(n)), (stage.flowStartingPoints = flows)) },
+      // Prototype links reach only layers on their own page, so they move once the new screens are on it.
+      ...(previous.length ? [{ key: "links", done: "moved the prototype links and flows that led to the old screens to the new ones",
+        run: () => migrate(previous, fresh, [stage], ["screen"]), undo: () => migrate(fresh, previous, [stage], ["screen"]) }] : []),
       { key: "flows", done: "merged its prototype flows into the page's",
         async run() {
+          // Only the flows an earlier run made go: each starts at a screen of its output that carries the flow's name. A page holds one
+          // flow per start, so at a screen where this run starts one, its own takes the place of a flow moved there.
           const kept = [];
-          for (const f of homeFlows) if (f.name !== spec.name && (await figma.getNodeByIdAsync(f.nodeId))) kept.push(f);
+          for (const f of home.flowStartingPoints) {
+            const start = await figma.getNodeByIdAsync(f.nodeId);
+            if (start && !(inPrevious(start) && read(start, "flow") === f.name) && !flows.some((g) => g.nodeId === f.nodeId)) kept.push(f);
+          }
           home.flowStartingPoints = [...kept, ...flows];
         },
         undo: () => (home.flowStartingPoints = homeFlows) },
@@ -243,7 +257,7 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
   /** The family's name for a run's style, so "Semi Bold" finds a family that spells it "SemiBold". */
   const styleOf = (r: Run) => fontStyles.find((s) => squash(s) === squash(fontStyle(r))) ?? fontStyle(r);
 
-  const { theme, tokenFor, textStyleNames, iconNames } = foundationsOf(spec, root, font, styleOf);
+  const { theme, tokenFor, guessedAmong, textStyleNames, iconNames } = foundationsOf(spec, root, font, styleOf);
   await Promise.all([...new Set(Object.values(theme.textStyles).map((t) => t.style))].map((style) => figma.loadFontAsync({ family: font, style })));
   const kit = createKit(theme, spec.name);
   const textStyleIds = new Map([...textStyleNames].map(([key, name]) => [key, kit.textStyles[name].id]));
@@ -255,12 +269,30 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
 
   // ---------- Paints ----------
 
-  function solidOf(css: string, use?: PaintUse): SolidPaint | undefined {
+  const parentOf = new Map<El, FrameEl>();
+  walk(root, (el, parent) => parent?.kind === "frame" && parentOf.set(el, parent));
+
+  /** Paints bound by value to one of several tokens of their color, because the capture did not record which, by color and token. */
+  const guesses = new Map<string, { among: string[]; at: Set<string> }>();
+
+  /** `el` paints `css`, so the token it was set with, when the capture recorded one, decides the variable. */
+  function solidOf(css: string, el: El, use?: PaintUse): SolidPaint | undefined {
     const c = parseColor(css);
     if (!c || c.a === 0) return;
-    const token = tokenFor(hexOf(c), use);
+    const hex = hexOf(c);
+    const declared = el.vars?.[css];
+    const token = tokenFor(hex, use, declared);
     // Instances render a variable-bound paint at full opacity whatever the main says, so translucent token colors stay raw.
-    return token && c.a === 1 ? kit.solid(token) : { type: "SOLID", color: { r: c.r, g: c.g, b: c.b }, opacity: c.a };
+    if (!token || c.a !== 1) return { type: "SOLID", color: { r: c.r, g: c.g, b: c.b }, opacity: c.a };
+    const among = guessedAmong(hex, declared);
+    if (among.length) {
+      const key = `${hex} ${token}`;
+      const guess = guesses.get(key) ?? { among, at: new Set<string>() };
+      const parent = parentOf.get(el);
+      guess.at.add(el.tag === "#text" && parent ? `text in ${selectorOf(parent)}` : selectorOf(el));
+      guesses.set(key, guess);
+    }
+    return kit.solid(token);
   }
 
   function imageFill(name: string, fit: string, position: string, w: number, h: number): ImagePaint {
@@ -280,7 +312,7 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
     const [, , w, h] = el.box;
     if (el.kind === "image") return [imageFill(el.image, s.objectFit, "50% 50%", w, h)];
     const out: Paint[] = [];
-    const bg = solidOf(s.bg);
+    const bg = solidOf(s.bg, el);
     if (bg) out.push(bg);
     if (s.bgImage === "none") return out;
     const sizes = splitTop(s.bgSize), positions = splitTop(s.bgPos);
@@ -296,8 +328,8 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
 
   function applyStrokes(n: FrameNode | ComponentNode | RectangleNode | InstanceNode, el: El) {
     const [t, r, b, l] = el.style.border;
-    const paint = solidOf(el.style.borderColor, "stroke");
-    if (!paint || !(t || r || b || l)) {
+    const paint = (t || r || b || l) && solidOf(el.style.borderColor, el, "stroke");
+    if (!paint) {
       n.strokes = [];
       return;
     }
@@ -327,7 +359,7 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
     for (const r of mergeRuns(el.runs)) {
       const to = from + r.text.length;
       await t.setRangeTextStyleIdAsync(from, to, textStyleIds.get(typeKey(r))!);
-      const fill = solidOf(r.color, "text");
+      const fill = solidOf(r.color, el, "text");
       t.setRangeFills(from, to, fill ? [fill] : []);
       t.setRangeTextDecoration(from, to, r.underline ? "UNDERLINE" : "NONE");
       from = to;
@@ -345,7 +377,7 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
   }
 
   function tintIcon(inst: InstanceNode, el: SvgEl) {
-    const paint = solidOf(svgColor(el), "text");
+    const paint = solidOf(svgColor(el), el, "text");
     const weight = (strokeWidth(el) * el.box[2]) / parseFloat(viewBox(el).split(" ")[2]);
     for (const v of inst.findAll((n) => n.type === "VECTOR") as VectorNode[]) {
       if (filled(el)) {
@@ -468,7 +500,11 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
     return f;
   }
 
+  /** The elements a layer stands for, so content that reached none is reported. */
+  const reached = new Set<El>();
+
   async function build(el: El, parent: Parent | undefined, path: number[], scope: Scope): Promise<{ node: SceneNode; layout: Layout }> {
+    reached.add(el);
     const layout = layoutOf(el, parent);
     const assigned = el === scope.root ? undefined : assignments.get(el);
     const node = assigned ? await instanceNode(el, assigned, parent, path, scope)
@@ -527,6 +563,8 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
       }
     }
     figma.currentPage.flowStartingPoints = [{ nodeId: pages[0].id, name: spec.name }];
+    // A rerun removes only the flows it finds tagged so, and leaves a person's flows alone.
+    write(pages[0], "flow", spec.name);
   }
 
   async function buildRule(rule: ComponentRule): Promise<BuiltRule> {
@@ -600,6 +638,7 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
       return (await build(el, parent, path, { ...scope, root: el, component: false })).node;
     }
     const inst = v.comp.createInstance();
+    reached.add(el);
     await override(inst, v.el, el, v.paths);
     return inst;
   }
@@ -617,6 +656,7 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
   }
 
   async function diff(owner: InstanceNode, n: SceneNode, s: El, w: El) {
+    reached.add(w);
     if (n.type === "TEXT" && s.kind === "text" && w.kind === "text") {
       const key = n.componentPropertyReferences?.characters;
       // Against the node, not the main's occurrence: a shared TEXT property gives every variant the first variant's text.
@@ -624,7 +664,7 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
         if (key) owner.setProperties({ [key]: textOf(w) });
         else n.characters = textOf(w);
       }
-      if (s.runs.map(runKey).join() !== w.runs.map(runKey).join()) await styleRuns(n, w);
+      if (s.runs.map(runKey).join() !== w.runs.map(runKey).join() || varsKey(s) !== varsKey(w)) await styleRuns(n, w);
       if (s.style.textAlign !== w.style.textAlign) n.textAlignHorizontal = TEXT_ALIGN[w.style.textAlign] ?? "LEFT";
       return;
     }
@@ -638,7 +678,7 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
         if (key) owner.setProperties({ [key]: comp.id });
         else n.swapComponent(comp);
       }
-      if (swap || svgColor(s) !== svgColor(w) || strokeWidth(s) !== strokeWidth(w)) tintIcon(n, w);
+      if (swap || svgColor(s) !== svgColor(w) || strokeWidth(s) !== strokeWidth(w) || varsKey(s) !== varsKey(w)) tintIcon(n, w);
       return;
     }
     const nested = assignments.get(w);
@@ -670,8 +710,8 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
 
   let background: Paint[] = [{ type: "SOLID", color: { r: 1, g: 1, b: 1 } }];
   walk(root, (el) => {
-    const bg = solidOf(el.style.bg);
-    if (bg && el.box[2] >= spec.snapshot.viewport[0] && el.box[3] >= spec.snapshot.viewport[1] - 1) background = [bg];
+    const bg = el.box[2] >= spec.snapshot.viewport[0] && el.box[3] >= spec.snapshot.viewport[1] - 1 && solidOf(el.style.bg, el);
+    if (bg) background = [bg];
   });
   const frameOf = async (name: string, els: typeof sectionEls, width: number) => {
     const page = tag(figma.createFrame());
@@ -699,18 +739,19 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
 
   // ---------- Placement ----------
 
-  const parentOf = new Map<El, FrameEl>();
-  walk(root, (el, parent) => parent?.kind === "frame" && parentOf.set(el, parent));
   const covers = (a: El, b: El) => a.box[0] <= b.box[0] && a.box[1] <= b.box[1] && a.box[0] + a.box[2] >= b.box[0] + b.box[2] && a.box[1] + a.box[3] >= b.box[1] + b.box[3];
-  /** The color an element is painted over: the nearest opaque paint among its ancestors and the absolute layers stacked under it. */
-  function backdropOf(el: El): RGB | undefined {
+  /** The paint an element is painted over: the nearest opaque paint among its ancestors and the absolute layers stacked under it. */
+  function backdropOf(el: El): SolidPaint | undefined {
     for (let child = el, a = parentOf.get(el); a; child = a, a = parentOf.get(a)) {
       const under = a.children.slice(0, a.children.indexOf(child)).filter((c) => isAbsolute(c) && covers(c, el));
       for (const layer of [...under.reverse(), a]) {
         const fills = fillsOf(layer);
         const top = fills[fills.length - 1];
-        if (top?.type === "SOLID" && (top.opacity ?? 1) >= 0.5) return top.color;
-        if (top?.type === "GRADIENT_LINEAR" && top.gradientStops[0].color.a >= 0.5) return top.gradientStops[0].color;
+        if (top?.type === "SOLID" && (top.opacity ?? 1) >= 0.5) return top;
+        if (top?.type === "GRADIENT_LINEAR" && top.gradientStops[0].color.a >= 0.5) {
+          const { r, g, b } = top.gradientStops[0].color;
+          return { type: "SOLID", color: { r, g, b } };
+        }
       }
     }
   }
@@ -721,7 +762,10 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
   // A Make embed is the source of its own rebuild, so the rebuild takes its place. Any other page lands beside what the file holds.
   // The plugin typings do not list the embed's node type.
   const replace = spec.replace ?? spec.snapshot.url.includes(".figma.site");
-  const source = kept || !replace ? undefined : others.find((n) => (n.type as string) === "CODE_INSTANCE");
+  const source = kept || !replace ? undefined : others.find((n) => (n.type as string) === "CODE_INSTANCE" && n.id === spec.snapshot.embed);
+  if (replace && !kept && !source) {
+    warnings.add("The rebuild was to take the place of the Figma Make embed it was captured from, but the capture names no embed on this page, so it lands beside the page's content and hides nothing.");
+  }
   const anchor = kept ?? (source && { x: source.x, y: source.y });
   const y = anchor?.y ?? 0;
   const PAD = 80;
@@ -782,8 +826,8 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
       const rule = libraryRules.find((r) => r.name === group.name);
       if (!rule) continue;
       const backdrops = [...resolved.get(rule)!.variants.values()].map((v) => backdropOf(v.el));
-      const dark = backdrops.filter((c): c is RGB => !!c && luminance(c) < 0.4).sort((a, b) => luminance(a) - luminance(b));
-      if (dark.length * 2 > backdrops.length) group.fills = [solidOf(`rgb(${[dark[0].r, dark[0].g, dark[0].b].map((v) => v * 255).join(", ")})`)!];
+      const dark = backdrops.filter((p): p is SolidPaint => !!p && luminance(p.color) < 0.4).sort((a, b) => luminance(a.color) - luminance(b.color));
+      if (dark.length * 2 > backdrops.length) group.fills = [{ ...dark[0], opacity: 1 }];
     }
   });
   if (spec.links) await linkScreens(spec.links, pages);
@@ -794,6 +838,13 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
     for (let p = n.parent; p; p = p.parent) if (p.type === "INSTANCE") return true;
     return false;
   };
+  const dropped = droppedContent(root, reached);
+  for (const [key, { among, at }] of guesses) {
+    const [hex, token] = key.split(" ");
+    warnings.add(`${at.size} element${at.size > 1 ? "s paint" : " paints"} ${hex}, which the page names ${among.join(", ")}, and the capture did not record which token ` +
+      `${at.size > 1 ? "they use" : "it uses"}, so ${at.size > 1 ? "they bind" : "it binds"} to ${token} by value: ${[...at].slice(0, 5).join(", ")}${at.size > 5 ? ", …" : ""}. ` +
+      "Set the color with var(--token) in the page and capture it again.");
+  }
   const summary = {
     variables: kit.variableCount,
     textStyles: kit.textStyleCount,
@@ -805,7 +856,9 @@ async function importInto(spec: ImportSpec, root: El, rules: ReturnType<typeof a
     fallbackRules: [...new Set(fallbacks.map((f) => f.rule))],
     fallbackReasons: [...new Set(fallbacks.map((f) => `${f.rule}: ${f.reason}`))],
     unknownTextProperties,
-    warnings: [...warnings],
+    /** Blocks of the source no section holds. Any fails the run. */
+    dropped: dropped.sections,
+    warnings: [...warnings, ...dropped.sections, ...dropped.elements],
   };
   return { summary, source };
 }

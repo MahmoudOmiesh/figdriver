@@ -255,7 +255,7 @@ const synthetic = (tag: keyof typeof SYNTHETIC_TAGS, box: Box, children: El[], s
   ({ kind: "frame", tag, cls: [], box: box.map(round) as Box, style: { ...SYNTHETIC, ...style }, children, pseudos: [], bgImages: [] });
 
 const pseudoEl = (p: Pseudo): FrameEl =>
-  ({ kind: "frame", tag: `::${p.which}`, cls: [], box: p.box, style: { ...p.style, position: p.flow ? "static" : "absolute" }, children: [], pseudos: [], bgImages: [] });
+  ({ kind: "frame", tag: `::${p.which}`, cls: [], box: p.box, style: { ...p.style, position: p.flow ? "static" : "absolute" }, children: [], pseudos: [], bgImages: [], vars: p.vars });
 
 /** A flow child moved by translateY: wrap it in a box whose padding reproduces the offset under the parent's alignment. */
 function offsetWrapper(c: El, parent: FrameEl): El {

@@ -257,6 +257,8 @@ async function capture(dir: string, source: string | undefined, viewport: string
   let server: Awaited<ReturnType<typeof serve>> | undefined;
   let tab: Awaited<ReturnType<typeof isolatedTab>> | undefined;
   let page: Session | undefined;
+  /** The Figma Make embeds on the file's current page, when the capture is of one. */
+  let embeds: string[] | undefined;
   try {
     if (source) {
       server = /^https?:/.test(source) ? undefined : await serve(source);
@@ -269,13 +271,15 @@ async function capture(dir: string, source: string | undefined, viewport: string
       await navigate(page, server?.url ?? source);
     } else {
       const file = await figma(await target("capture", false));
-      file.close();
+      embeds = (await file.evaluate(`figma.currentPage.findAll((n) => n.type === "CODE_INSTANCE").map((n) => n.id)`).finally(file.close)) as string[];
       const embed = (await targets()).find((t) => t.type === "iframe" && isMakePreview(t.url) && (!t.parentId || t.parentId === file.target.id));
       if (!embed) throw new Problem("No Figma Make preview is running in the open file. Open the file that holds the Make embed, or pass a URL or an HTML file to capture.");
       page = await connect(embed);
     }
     await page.evaluate(await bundle(`${SRC}/capture.ts`));
     const { snapshot, bytes, skipped } = (await page.evaluate("designCapture", 180)) as Capture;
+    // A preview does not say which embed runs it, so a rebuild may replace an embed only when the page holds just the one.
+    if (embeds?.length === 1) snapshot.embed = embeds[0];
 
     const moved = ["assets/img", "snapshot.json", "assets.gen.ts"];
     mkdirSync(`${stage}/assets/img`, { recursive: true });
@@ -309,6 +313,9 @@ async function capture(dir: string, source: string | undefined, viewport: string
     }
     const skippedImages = skipped.map(({ url, reason }) => ({ url: stable(url), reason }));
     const warnings = [...skippedImages.map(({ url, reason }) => `Image ${url} was left out: ${reason}.`), ...lint(snapshot)];
+    if (embeds && embeds.length !== 1) {
+      warnings.push(`The file's current page holds ${embeds.length} Figma Make embeds, so the capture cannot tell which one it is. A rebuild lands beside them and hides none.`);
+    }
     for (const warning of warnings) say(`! ${warning}`);
     if (spec) {
       files.push(spec);

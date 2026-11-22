@@ -1,6 +1,6 @@
 // Serializes the rendered page it runs in. `bun d2f capture` bundles this file and evaluates it in the page.
 import { splitTop } from "./css";
-import type { Asset, Box, Capture, El, Pseudo, Run, Style } from "./snapshot";
+import type { Asset, Box, Capture, El, Pseudo, Run, Style, Vars } from "./snapshot";
 
 const px = (v: string) => parseFloat(v) || 0;
 const round = (v: number) => Math.round(v * 100) / 100;
@@ -226,6 +226,7 @@ async function capture(): Promise<Capture> {
   };
 
   const root = el(document.body)!;
+  recordVars(root, Object.keys(tokens), () => el(document.body)!);
   const assets: Record<string, Asset> = {};
   const bytes: Record<string, string> = {};
   const skipped: { url: string; reason: string }[] = [];
@@ -243,6 +244,73 @@ async function capture(): Promise<Capture> {
   }
   const snapshot = { url: location.href, viewport: [innerWidth, document.documentElement.scrollHeight] as [number, number], tokens, root: withoutImages(root, (name) => !assets[name]), assets };
   return { snapshot, bytes, skipped };
+}
+
+/**
+ * Records on each element of `root` which token its colors came from, where several opaque tokens share a value. It gives each of
+ * those tokens a color of its own on the root element, walks the page again with `walk`, reads the colors back, and restores them.
+ */
+function recordVars(root: El, names: string[], walk: () => El) {
+  const probe = document.body.appendChild(document.createElement("i"));
+  const rootStyle = getComputedStyle(document.documentElement);
+  const byValue = new Map<string, string[]>();
+  for (const name of names) {
+    const value = rootStyle.getPropertyValue(`--${name}`).trim();
+    probe.style.color = "";
+    probe.style.color = /^(inherit|initial|unset|revert|revert-layer|currentcolor)$/i.test(value) ? "" : value;
+    const color = getComputedStyle(probe).color;
+    if (probe.style.color && !/rgba|\//.test(color)) byValue.set(color, [...(byValue.get(color) ?? []), name]);
+  }
+  probe.remove();
+  const shared = [...byValue.values()].filter((n) => n.length > 1).flat();
+  if (!shared.length) return;
+
+  const sentinel = (i: number) => `rgb(${1 + (i >> 8)}, ${i & 255}, 253)`;
+  const tokenOf = new Map(shared.map((n, i) => [sentinel(i), n]));
+  const style = document.documentElement.style;
+  const saved = shared.map((n) => [style.getPropertyValue(`--${n}`), style.getPropertyPriority(`--${n}`)] as const);
+  // Without transitions, so the probe colors apply at once and the real ones come back without animating from them.
+  const still = document.head.appendChild(Object.assign(document.createElement("style"), { textContent: "*, ::before, ::after { transition: none !important; }" }));
+  shared.forEach((n, i) => style.setProperty(`--${n}`, sentinel(i), "important"));
+  let probed: El;
+  try {
+    probed = walk();
+  } finally {
+    shared.forEach((n, i) => (saved[i][0] ? style.setProperty(`--${n}`, ...saved[i]) : style.removeProperty(`--${n}`)));
+    document.documentElement.getBoundingClientRect();
+    still.remove();
+  }
+
+  /** A color that a token set in `probed` and another token of the same value set elsewhere in the element is left out. */
+  const varsOf = (pairs: [string, string | undefined][]) => {
+    const vars: Vars = {};
+    for (const [real, seen] of pairs) {
+      const token = seen && tokenOf.get(seen);
+      if (token) vars[real] = real in vars && vars[real] !== token ? "" : token;
+    }
+    for (const color in vars) if (!vars[color]) delete vars[color];
+    return Object.keys(vars).length ? vars : undefined;
+  };
+  const boxPairs = (a: Style, b: Style): [string, string][] => [[a.bg, b.bg], ...(a.border.some((w) => w > 0) ? [[a.borderColor, b.borderColor] as [string, string]] : [])];
+  const colorsIn = (svg: string) => svg.match(/rgba?\([^)]*\)/g) ?? [];
+  const zip = (a: El, b: El | undefined) => {
+    if (!b || a.kind !== b.kind) return;
+    const pairs: [string, string | undefined][] = boxPairs(a.style, b.style);
+    if (a.kind === "text" && b.kind === "text") a.runs.forEach((r, i) => pairs.push([r.color, b.runs[i]?.color]));
+    if (a.kind === "svg" && b.kind === "svg") {
+      const seen = colorsIn(b.svg);
+      colorsIn(a.svg).forEach((c, i) => pairs.push([c, seen[i]]));
+    }
+    const vars = varsOf(pairs);
+    if (vars) a.vars = vars;
+    if (a.kind !== "frame" || b.kind !== "frame") return;
+    a.children.forEach((c, i) => zip(c, b.children[i]));
+    a.pseudos.forEach((p, i) => {
+      const vars = b.pseudos[i] && varsOf(boxPairs(p.style, b.pseudos[i].style));
+      if (vars) p.vars = vars;
+    });
+  };
+  zip(root, probed);
 }
 
 /**
@@ -275,7 +343,7 @@ async function imageOf(url: string) {
 function withoutImages(e: El, missing: (name: string) => boolean): El {
   if (e.kind === "image") {
     if (!missing(e.image)) return e;
-    return { tag: e.tag, cls: e.cls, box: e.box, style: e.style, label: e.label, kind: "frame", children: [], pseudos: [], bgImages: [] };
+    return { tag: e.tag, cls: e.cls, box: e.box, style: e.style, label: e.label, vars: e.vars, kind: "frame", children: [], pseudos: [], bgImages: [] };
   }
   if (e.kind !== "frame") return e;
   const children = e.children.map((c) => withoutImages(c, missing));
