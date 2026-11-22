@@ -78,7 +78,7 @@ const unedited = async (roots: SceneNode[], owner: string, skip?: ReadonlySet<st
 
 /** A step of a replace, with how to take it back. */
 type Step = { key: string; done: string; run(): unknown; undo(): unknown };
-/** Called before the edit check and before each step of a replace with its key, so `bun run e2e` can edit or throw there. */
+/** Called before the edit check, before each step of a replace with its key, and with "moved" after each use a replace moves, so `bun run e2e` can edit or throw there. */
 type Hook = (key: string) => unknown;
 
 /**
@@ -115,20 +115,23 @@ async function run(spec: ImportSpec, force: boolean, hook?: Hook) {
   const output = stage.children.filter(outputOf(spec.name));
   const audit = await auditOf(output);
   const clean = !summary.fallbacks && !summary.unknownTextProperties.length && !summary.dropped.length && Object.values(audit.problems).every((p) => !p.length);
-  // An earlier draft goes, unless someone changed it: then it is theirs, and d2f lets go of it.
-  const drafts = figma.root.children.filter((p) => p !== stage && isDraft(p));
-  const stale: PageNode[] = [];
-  for (const p of drafts) if (p.children.every(outputOf(draftName)) && (!p.children.length || (await unedited([...p.children], draftName)))) stale.push(p);
-  const adopted = drafts.filter((p) => !stale.includes(p));
   // Checked after the build, so an edit made while it ran counts.
   await hook?.("check");
+  // An earlier draft goes, unless someone changed it or uses its parts elsewhere: then it is theirs, and d2f lets go of it.
+  const drafts = figma.root.children.filter((p) => p !== stage && isDraft(p));
+  const unchanged: PageNode[] = [];
+  for (const p of drafts) if (p.children.every(outputOf(draftName)) && (!p.children.length || (await unedited([...p.children], draftName)))) unchanged.push(p);
+  const draftParts = await ownedItems(draftName, stage);
+  const used = unchanged.length > 0 && (await usesOf([...unchanged.flatMap((p) => p.children), ...draftParts], [stage, ...unchanged])).length > 0;
+  const stale = used ? [] : unchanged;
+  const adopted = drafts.filter((p) => !stale.includes(p));
   const roots = home.children.filter(outputOf(spec.name));
   const edited = roots.length > 0 && !(await unedited(roots, spec.name, new Set(fresh.map((x) => x.id))));
   const uses = previous.length ? await usesOf(previous, [stage, ...stale]) : [];
   const observed = { otherPage, edited, inUse: blockers(uses, new Set((await partsByKey(fresh)).keys())), clean, force };
   const decided = decide(observed);
 
-  const draftParts = await ownedItems(draftName, stage);
+  if (used) summary.warnings.push(`Layers, variables or styles elsewhere in the file use parts of the earlier draft, so it stays, as page "${spec.name} (edited draft)", and is no longer d2f's.`);
   if (adopted.length) {
     for (const p of adopted) if (p.name === draftName) p.name = `${spec.name} (edited draft)`;
     for (const x of [...adopted, ...adopted.flatMap((p) => p.children.filter(outputOf(draftName))), ...draftParts]) {
@@ -151,7 +154,7 @@ async function run(spec: ImportSpec, force: boolean, hook?: Hook) {
     };
     const steps: Step[] = [
       ...(previous.length ? [{ key: "migrate", done: "moved the layers, variables and styles that used the old output to the new one",
-        run: () => migrate(previous, fresh, [stage], parts), undo: () => migrate(fresh, previous, [stage], parts) }] : []),
+        run: () => migrate(previous, fresh, [stage], parts, () => hook?.("moved")), undo: () => migrate(fresh, previous, [stage], parts) }] : []),
       { key: "place", done: "placed the new output on the page", run: () => output.forEach((n) => home.appendChild(n)),
         undo: () => (output.forEach((n) => stage.appendChild(n)), (stage.flowStartingPoints = flows)) },
       // Prototype links reach only layers on their own page, so they move once the new screens are on it.
@@ -175,8 +178,9 @@ async function run(spec: ImportSpec, force: boolean, hook?: Hook) {
     try {
       for (const step of steps) {
         await hook?.(step.key);
-        await step.run();
+        // Listed before it runs, so a step that throws part way, such as a migration after its first move, is undone too.
         taken.unshift(step);
+        await step.run();
       }
       await hook?.("remove");
       for (const x of previous) {

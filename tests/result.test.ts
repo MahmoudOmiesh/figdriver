@@ -1,6 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { auditReport, screenFiles, type Audit } from "../cli/result";
 import { starter } from "../cli/starter";
@@ -56,10 +56,67 @@ describe("--json", () => {
     [["--help", "--json"], "", "Run it without --json"],
     [["audit", "tests", "--json"], "audit", "d2f run tests"],
     [["parity", "tests", "--json"], "parity", "d2f run tests"],
+    [["doctor", "extra", "--json"], "doctor", "doctor takes no arguments, and got 1"],
+    [["build", "examples/lumen", "extra", "--json"], "build", "build takes at most 1 argument, and got 2"],
+    [["inspect", "--depth", "x", "--json"], "inspect", '--depth takes a whole number, such as 3, not "x"'],
+    [["export", "--scale", "0", "--json"], "export", "--scale takes a number above 0"],
+    [["capture", "tests/.never", "--viewport", "1440", "--json"], "capture", "--viewport takes WIDTHxHEIGHT"],
+    [["run", "examples/lumen", "--version", "--json"], "run", "run takes no --version"],
   ])("d2f %j prints the error object and exits 1", (args, command, error) => {
     const { stdout, status } = d2f(...args);
     expect(status).toBe(1);
     expect(JSON.parse(stdout)).toEqual({ command, ok: false, error: expect.stringContaining(error) });
+  });
+});
+
+describe("the command line", () => {
+  test("--version prints the package's version, as text or as one JSON object", () => {
+    const { version } = JSON.parse(readFileSync(resolve(import.meta.dirname, "../package.json"), "utf8"));
+    expect(d2f("--version").stdout.trim()).toBe(version);
+    expect(JSON.parse(d2f("--version", "--json").stdout)).toMatchObject({ command: "version", ok: true, version });
+  });
+
+  test("an extra argument or a bad number fails before the command does anything", () => {
+    const dir = join(import.meta.dirname, ".never");
+    expect(d2f("example", dir, "extra").status).toBe(1);
+    expect(existsSync(dir)).toBe(false);
+    const { stderr, status } = d2f("outline", "examples/lumen", "--depth", "2.5");
+    expect(status).toBe(1);
+    expect(stderr).toContain("--depth takes a whole number");
+  });
+
+  test("refuses a debugging port that some other program answers on, before sending it anything", async () => {
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("<!doctype html><p>a dev server</p>") });
+    try {
+      const child = Bun.spawn(["bun", resolve(import.meta.dirname, "../cli/main.ts"), "audit", "--json"], { env: { ...process.env, CDP_PORT: String(server.port) }, stdout: "pipe" });
+      const out = await new Response(child.stdout).text();
+      expect(await child.exited).toBe(1);
+      expect(JSON.parse(out).error).toContain("not the d2f browser");
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test("bundles a dependency whose browser map replaces its Node entry", () => {
+    const dir = mkdtempSync(join(import.meta.dirname, ".mapped-"));
+    try {
+      const files: Record<string, string> = {
+        "node_modules/mapped/package.json": JSON.stringify({ main: "./node.js", browser: { "./node.js": "./browser.js", fs: false } }),
+        "node_modules/mapped/node.js": `import "node:fs";\nexport const where = "node";\n`,
+        "node_modules/mapped/browser.js": `import "fs";\nexport const where = "the browser entry";\n`,
+        "index.ts": `import { where } from "mapped";\nconsole.log(where);\n`,
+      };
+      for (const [path, text] of Object.entries(files)) {
+        mkdirSync(join(dir, path, ".."), { recursive: true });
+        writeFileSync(join(dir, path), text);
+      }
+      const { stdout, status } = d2f("build", dir, "--json");
+      expect(JSON.parse(stdout)).toMatchObject({ command: "build", ok: true });
+      expect(status).toBe(0);
+      expect(readFileSync(join(dir, "out", `${basename(dir)}.js`), "utf8")).toContain("the browser entry");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

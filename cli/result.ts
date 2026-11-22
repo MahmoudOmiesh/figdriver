@@ -40,7 +40,10 @@ export type ParitySection = {
   file: string;
 };
 
-export type DoctorResult = Common & InFile & { command: "doctor"; browser: string; editor: string; users: string[] | null; built: string[] };
+/** `writing` is the d2f run or eval still writing to the file from this browser tab, and how many seconds it has run. */
+export type DoctorResult = Common & InFile & {
+  command: "doctor"; version: string; browser: string; editor: string; users: string[] | null; built: string[]; writing: { command: string; seconds: number } | null;
+};
 export type CaptureResult = Common & {
   command: "capture"; dir: string; source: string; snapshot: string; viewport: [number, number]; tokens: number;
   images: string[]; skippedImages: SkippedImage[]; reference: string | null; starter: string | null;
@@ -65,6 +68,8 @@ export type EvalResult = Common & InFile & { command: "eval"; pageSource: "flag"
 export type InspectResult = Common & InFile & { command: "inspect"; result: Awaited<ReturnType<Api["inventory"]>> | Awaited<ReturnType<Api["layers"]>> };
 export type BuildResult = Common & { command: "build"; dir: string };
 export type ExampleResult = Common & { command: "example"; dir: string };
+/** What `d2f --version --json` prints. */
+export type VersionResult = Common & { command: "version"; version: string };
 export type ErrorResult = { command: string; ok: false; error: string };
 
 export type Result = DoctorResult | CaptureResult | RunResult | AuditResult | ExportResult | ParityResult | ShotResult | EvalResult | InspectResult | BuildResult | ExampleResult;

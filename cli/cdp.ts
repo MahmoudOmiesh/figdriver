@@ -2,11 +2,13 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, isAbsolute, join } from "node:path";
+import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 /** A failure the user can act on. Printed as one message, without a stack. */
 export class Problem extends Error {}
+/** The tab did not answer in time. What it was asked to do may still be running there. */
+class Timeout extends Problem {}
 
 const PORT = process.env.CDP_PORT ?? "9333";
 /** Loopback only: the debugging port drives the logged-in Figma session. */
@@ -71,8 +73,54 @@ export async function launch(url: string) {
   throw new Problem(`${browser} started, but nothing answers on port ${PORT}. ${fix}`);
 }
 
+/** Whether `profilePath`, a profile folder as chrome://version names it, is one inside d2f's own browser profile. */
+export function isD2fProfile(profilePath: string | undefined, profile = PROFILE) {
+  if (!profilePath) return false;
+  const same = (a: string, b: string) => (process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b);
+  return same(resolve(profilePath, ".."), resolve(profile));
+}
+
+/**
+ * Refuses a debugging port that another browser or program answers on, before any code goes to it: the browser must run with
+ * d2f's profile, which chrome://version names, in a background tab opened and closed for the check.
+ */
+async function verify() {
+  const fix = `Close that program, or set CDP_PORT to a free port and run d2f browser.`;
+  const answer = await (await fetch(`${BASE}/json/version`)).text();
+  let version: { Browser?: string; webSocketDebuggerUrl?: string } = {};
+  try {
+    version = JSON.parse(answer);
+  } catch {}
+  if (!version.webSocketDebuggerUrl?.startsWith(`ws://127.0.0.1:${PORT}/devtools/browser/`)) {
+    throw new Problem(`Port ${PORT} answers, but not as a Chromium debugging port, so it is not the d2f browser. It answered: ${answer.slice(0, 120).trim() || "nothing"}. ${fix}`);
+  }
+  const browser = await connect({ url: "the browser", webSocketDebuggerUrl: version.webSocketDebuggerUrl });
+  let profile: string | undefined;
+  try {
+    const { targetId } = await browser.send<{ targetId: string }>("Target.createTarget", { url: "chrome://version", background: true });
+    const page = await connect({ url: "chrome://version", webSocketDebuggerUrl: `ws://127.0.0.1:${PORT}/devtools/page/${targetId}` });
+    try {
+      for (let i = 0; i < 50 && !profile; i++) {
+        profile = (await page.evaluate(`document.getElementById("profile_path")?.textContent?.trim()`)) as string | undefined;
+        if (!profile) await sleep(100);
+      }
+    } finally {
+      page.close();
+      await browser.send("Target.closeTarget", { targetId });
+    }
+  } finally {
+    browser.close();
+  }
+  if (!isD2fProfile(profile)) {
+    throw new Problem(`The browser on port ${PORT}, ${version.Browser ?? "of unknown make"}, runs with ${profile ? `the profile ${profile}` : "a profile it does not name"}, so it is not the d2f browser, whose profile is ${PROFILE}. ${fix}`);
+  }
+}
+
+let verified: Promise<void> | undefined;
+
 export async function targets(): Promise<Target[]> {
   if (!(await running())) throw new Problem(`No debugging browser on port ${PORT}. Start it with: d2f browser`);
+  await (verified ??= verify());
   return (await fetch(`${BASE}/json`)).json() as Promise<Target[]>;
 }
 
@@ -135,7 +183,12 @@ export async function figmaTarget(wanted: string | undefined, command: string, w
   return pickFile((await targets()).filter((t) => t.type === "page"), key, command, writes);
 }
 
-type Evaluated = { result: { value?: unknown; objectId?: string }; exceptionDetails?: { exception?: { description?: string }; text: string } };
+type Evaluated = { result: { value?: unknown; objectId?: string; subtype?: string }; exceptionDetails?: { exception?: { description?: string }; text: string } };
+
+/** The write a d2f command holds the Figma tab for, as `write` records it there in `globalThis.d2fWrite`. */
+export type Write = { command: string; started: number };
+
+export const inProgress = (w: Write, now = Date.now()) => `d2f ${w.command}, started ${Math.max(0, Math.round((now - w.started) / 1000))}s ago`;
 
 export async function connect<T extends Pick<Target, "url" | "webSocketDebuggerUrl">>(t: T) {
   const ws = new WebSocket(t.webSocketDebuggerUrl);
@@ -159,7 +212,7 @@ export async function connect<T extends Pick<Target, "url" | "webSocketDebuggerU
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(id);
-        reject(new Problem(`The tab did not answer ${method} within ${seconds}s. A tab in the background is throttled: keep the browser window visible and rerun.`));
+        reject(new Timeout(`The tab did not answer ${method} within ${seconds}s. A tab in the background is throttled: keep the browser window visible and rerun.`));
       }, seconds * 1000);
       pending.set(id, (m) => {
         clearTimeout(timer);
@@ -176,8 +229,7 @@ export async function connect<T extends Pick<Target, "url" | "webSocketDebuggerU
    * Evaluates code in the tab, awaits its result, and returns it as JSON data. Symbols, such as figma.mixed, come back as "MIXED",
    * since CDP cannot return them by value.
    */
-  async function evaluate(expression: string, seconds = 120): Promise<unknown> {
-    const r = await send<Evaluated>("Runtime.evaluate", { expression, awaitPromise: true, userGesture: true }, seconds);
+  async function valueOf(r: Evaluated, seconds: number) {
     const error = thrown(r);
     if (error) throw error;
     if (!r.result.objectId) return r.result.value;
@@ -190,7 +242,42 @@ export async function connect<T extends Pick<Target, "url" | "webSocketDebuggerU
     return typeof json.result.value === "string" ? JSON.parse(json.result.value) : undefined;
   }
 
-  return { target: t, send, evaluate, front: () => send("Page.bringToFront"), close: () => ws.close() };
+  async function evaluate(expression: string, seconds = 120): Promise<unknown> {
+    return valueOf(await send<Evaluated>("Runtime.evaluate", { expression, awaitPromise: true, userGesture: true }, seconds), seconds);
+  }
+
+  /**
+   * Runs a write: `before`, then `expression`, whose value it awaits and returns as `evaluate` does. The tab holds a lock from the
+   * start until that value settles there, even when this process stops waiting, and a second write refuses while it is held.
+   */
+  async function write(command: string, before: () => Promise<unknown>, expression: string, seconds: number): Promise<unknown> {
+    const id = crypto.randomUUID();
+    const release = `if (globalThis.d2fWrite?.id === ${JSON.stringify(id)}) delete globalThis.d2fWrite;`;
+    const other = (await evaluate(`globalThis.d2fWrite ?? void (globalThis.d2fWrite = { id: ${JSON.stringify(id)}, command: ${JSON.stringify(command)}, started: Date.now() })`)) as Write | undefined;
+    if (other) throw new Problem(`${inProgress(other)}, is still writing to this file. Wait until d2f doctor no longer lists it, then retry. Two writes at once can undo each other. If no d2f command is running, reload the Figma tab to clear it.`);
+    let held = true;
+    try {
+      await before();
+      const r = await send<Evaluated>("Runtime.evaluate", { expression, userGesture: true }, seconds);
+      held = false;
+      if (r.result.subtype !== "promise") {
+        await evaluate(release);
+        return await valueOf(r, seconds);
+      }
+      const settled = await send<Evaluated>("Runtime.callFunctionOn", {
+        objectId: r.result.objectId, awaitPromise: true, functionDeclaration: `function () { return this.finally(() => { ${release} }); }`,
+      }, seconds);
+      return await valueOf(settled, seconds);
+    } catch (e) {
+      if (e instanceof Timeout) {
+        throw new Problem(`${command} did not finish within ${seconds}s and may still be writing to the file. Run d2f doctor before you retry: it shows a write still in progress.`);
+      }
+      if (held) await evaluate(release);
+      throw e;
+    }
+  }
+
+  return { target: t, send, evaluate, write, front: () => send("Page.bringToFront"), close: () => ws.close() };
 }
 
 /** Attaches to a Figma file's tab, in front, once its plugin API is up. */

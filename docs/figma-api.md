@@ -1,13 +1,13 @@
 # Working in Figma through the Plugin API
 
-Read this before writing a `npx d2f eval` script or changing the code that builds nodes. Each item cost an earlier session at least one failed attempt. `eval` writes, so it needs the file: the commands below assume `D2F_FILE=<the file's URL or key>` is set.
+Read this before writing a `npx d2f eval` script or changing the code that builds nodes. Each item cost an earlier session at least one failed attempt. `eval` writes, so it needs the file: the commands below assume `D2F_FILE=<the file's URL or key>` is set. They use npm's `npx d2f`. The README's quick start gives the form for pnpm, Yarn, and Bun, and `bun d2f` runs the CLI inside this repo.
 
 ## Before you edit a file a person owns
 
 - **Save a restore point.** `npx d2f eval -e 'figma.saveVersionHistoryAsync("Before d2f")'`.
 - **Record what you do not own.** List the top-level nodes with their ids, positions, and sizes before you start. It is the only way to put things back if someone asks.
   `npx d2f eval -e 'figma.currentPage.children.map((n) => [n.id, n.type, n.name, n.x, n.y, n.width, n.height, n.visible])'`
-- **Check who else is in the file** with `npx d2f doctor` before you blame your own code for a change. Collaborators and other tools edit the same file.
+- **Check who else is in the file** with `npx d2f doctor` before you blame your own code for a change. Collaborators and other tools edit the same file. `doctor` also shows a d2f write still running in the tab, and a second `run` or `eval` refuses until it ends.
 
 ## Behaviours that surprise
 

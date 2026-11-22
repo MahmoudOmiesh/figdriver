@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { PNG } from "pngjs";
-import { fileKeyOf, isFigmaFile, isMakePreview, parseFile, pickFile } from "../cli/cdp";
+import { fileKeyOf, isD2fProfile, isFigmaFile, isMakePreview, parseFile, pickFile } from "../cli/cdp";
 import { lint } from "../cli/lint";
 import { outline } from "../cli/outline";
 import { compareSection } from "../cli/parity";
@@ -174,6 +174,16 @@ describe("Figma tab matching", () => {
     for (const url of ["https://evil.example/?x=.figma.site", "https://figma.site.evil.example/", "http://app.figma.site/", "https://evilfigma.site/"]) {
       expect(isMakePreview(url)).toBe(false);
     }
+  });
+});
+
+describe("the debugging browser", () => {
+  const profile = "/home/a/.cache/design-to-figma-profile";
+
+  test("is d2f's only when chrome://version names a profile inside d2f's profile folder", () => {
+    expect(isD2fProfile(`${profile}/Default`, profile)).toBe(true);
+    expect(isD2fProfile(`${profile}/Profile 2`, profile)).toBe(true);
+    for (const other of ["/home/a/.config/google-chrome/Default", `${profile}-old/Default`, profile, undefined]) expect(isD2fProfile(other, profile)).toBe(false);
   });
 });
 

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { packagePath } from "../cli/resolve";
+import { packagePath, resolveImport } from "../cli/resolve";
 import { serve, servedFile, STABLE_ORIGIN } from "../cli/serve";
 import { swapIn } from "../cli/swap";
 
@@ -94,5 +94,32 @@ describe("a spec's bare imports", () => {
     expect(packagePath("@scope/plain/extra", join(app, "src"), "import")).toBe(join(app, "node_modules/@scope/plain/extra"));
     expect(packagePath("required", join(app, "src"), "require")).toBe(join(app, "node_modules/required/cjs.js"));
     expect(packagePath("missing", join(app, "src"), "import")).toBeUndefined();
+  });
+});
+
+describe("a package's browser map", () => {
+  const app = tree(join(root, "mapped"), {
+    "node_modules/mapped/package.json": JSON.stringify({ main: "./node.js", browser: { "./node.js": "./browser.js", "./lib/disk.js": false, fs: false, os: "./shim/os.js" } }),
+    "node_modules/mapped/node.js": "",
+    "node_modules/mapped/browser.js": "",
+    "node_modules/mapped/lib/disk.js": "",
+    "node_modules/mapped/shim/os.js": "",
+    "src/index.ts": "",
+  });
+  const pkg = join(app, "node_modules/mapped");
+
+  test("sends the package's Node entry to its browser file", () => {
+    expect(resolveImport("mapped", join(app, "src"), "import", true)).toBe(join(pkg, "browser.js"));
+  });
+
+  test("applies to the package's own files and the names it imports, and false leaves an empty module", () => {
+    expect(resolveImport("./lib/disk", pkg, "import", false)).toBe(false);
+    expect(resolveImport("fs", pkg, "import", true)).toBe(false);
+    expect(resolveImport("os", pkg, "require", true)).toBe(join(pkg, "shim/os.js"));
+  });
+
+  test("does not reach imports from outside the package, or files in no package at all", () => {
+    expect(resolveImport("fs", join(app, "src"), "import", true)).toBeUndefined();
+    expect(resolveImport("./index.ts", join(app, "src"), "import", false)).toBe(join(app, "src/index.ts"));
   });
 });

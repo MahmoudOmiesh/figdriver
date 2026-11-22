@@ -15,7 +15,9 @@ const HOME = "Page 1";
 const DRAFT = "Lumen (d2f draft)";
 const temp = join(homedir(), ".cache", `d2f-e2e-${process.pid}`);
 
-type Result = { ok: boolean; error?: string; result?: unknown; outcome?: string; committed?: string[]; draft?: { id: string } | null };
+type Result = {
+  ok: boolean; error?: string; result?: unknown; outcome?: string; committed?: string[]; draft?: { id: string } | null; writing?: { command: string } | null;
+};
 async function d2f(...args: string[]): Promise<Result> {
   const out = (await Bun.$`bun cli/main.ts ${args} --json`.quiet().nothrow()).stdout.toString();
   return JSON.parse(out);
@@ -53,6 +55,11 @@ async function check(name: string, test: () => Promise<string | undefined>) {
   console.log(problem ? `✗ ${name}: ${problem}` : `✓ ${name}`);
   if (problem) failed++;
 }
+/** Removes the variable collections and styles nobody owns, such as those of a draft d2f let go of, so the wipe accepts the file. */
+const DISOWNED = `
+  for (const c of await figma.variables.getLocalVariableCollectionsAsync()) if (!owner(c)) c.remove();
+  for (const s of [...(await figma.getLocalTextStylesAsync()), ...(await figma.getLocalEffectStylesAsync()), ...(await figma.getLocalPaintStylesAsync())]) if (!owner(s)) s.remove();`;
+
 /** Whether an edit's check holds. A layer the check reads that no longer exists counts as the edit being gone. */
 const holds = (x: unknown, intact: string) => tab<boolean>(`const x = ${JSON.stringify(x)}; ${intact}`).catch(() => false);
 const same = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
@@ -265,16 +272,53 @@ try {
     const kept = await tab<{ name: string; owner: string; text: string } | null>(`
       const p = await node("${draft}"); const t = await node("${x}"); return p && t && { name: p.name, owner: owner(p), text: t.characters };`);
     // The kept draft and the variables and styles it uses are now a person's, so this check removes them before it ends.
-    await tab(`
-      (await node("${draft}"))?.remove();
-      for (const c of await figma.variables.getLocalVariableCollectionsAsync()) if (!owner(c)) c.remove();
-      for (const s of [...(await figma.getLocalTextStylesAsync()), ...(await figma.getLocalEffectStylesAsync()), ...(await figma.getLocalPaintStylesAsync())]) if (!owner(s)) s.remove();`);
+    await tab(`(await node("${draft}"))?.remove(); ${DISOWNED}`);
     await run("--force");
     if (first.outcome !== "refuse-edited" || second.outcome !== "refuse-edited") return `outcomes ${first.outcome}, ${second.outcome}`;
     if (!kept) return "the edited draft or its text is gone";
     if (!kept.text.startsWith("Mine: ")) return "the draft edit is gone";
     if (kept.name === DRAFT || kept.owner) return `the edited draft is still "${kept.name}", owned by "${kept.owner}"`;
     if (!second.draft || second.draft.id === draft) return "the new build did not go on a new page";
+  });
+
+  await check("a draft whose component a person uses elsewhere is kept and renamed, not removed", async () => {
+    await tab(EDITS[0].edit);
+    const first = await run();
+    const draft = first.draft?.id;
+    const mine = await tab<{ page: string; instance: string; main: string }>(`
+      const main = (await node("${draft}")).findAll((n) => n.type === "COMPONENT" && n.parent.type === "COMPONENT_SET")[0];
+      const page = figma.createPage(); page.name = "Uses the draft";
+      const frame = person(figma.createFrame()); page.appendChild(frame);
+      const instance = main.createInstance(); frame.appendChild(instance);
+      return { page: page.id, instance: instance.id, main: main.id };`);
+    const second = await run();
+    const kept = await tab<{ page: string | null; main: string | null }>(`
+      const p = await node("${draft}"); const main = await (await node("${mine.instance}"))?.getMainComponentAsync();
+      return { page: p && !p.removed ? p.name : null, main: main && !main.removed ? main.id : null };`);
+    await tab(`(await node("${mine.page}"))?.remove(); (await node("${draft}"))?.remove(); ${DISOWNED}`);
+    await run("--force");
+    if (first.outcome !== "refuse-edited" || second.outcome !== "refuse-edited") return `outcomes ${first.outcome}, ${second.outcome}`;
+    if (kept.page !== "Lumen (edited draft)") return `the draft page is ${kept.page ? `named "${kept.page}"` : "gone"}`;
+    if (kept.main !== mine.main) return "the person's instance lost its main component";
+  });
+
+  await check("a write refuses while another runs in the tab, and doctor shows the one running", async () => {
+    // The first run waits 10 seconds at its check, so the others start while it holds the tab.
+    await tab(`globalThis.d2fHook = (key) => key === "check" && new Promise((done) => setTimeout(done, 10000));`);
+    const first = run();
+    let seen: Result | undefined;
+    for (let i = 0; i < 40 && !seen?.writing; i++) seen = await d2f("doctor");
+    const second = await run();
+    const other = await d2f("eval", "-e", "1");
+    const done = await first;
+    const after = await d2f("eval", "-e", "1");
+    const idle = await d2f("doctor");
+    if (seen?.writing?.command !== "run") return `doctor did not show the run: ${JSON.stringify(seen?.writing ?? seen?.error)}`;
+    for (const [what, r] of [["run", second], ["eval", other]] as const) {
+      if (r.ok || !r.error?.includes("still writing")) return `a second ${what} was not refused: ${r.error ?? r.outcome}`;
+    }
+    if (done.outcome !== "replace") return `the first run ended ${done.outcome ?? done.error}`;
+    if (!after.ok || idle.writing !== null) return "the tab was still held after the first run ended";
   });
 
   await check("an edit made after the build started is refused, drafted, and kept", async () => {
@@ -320,6 +364,19 @@ try {
     const later = await prototypeOf(prototype);
     if (!same(leads.map(String), later.map(String))) return `a person's prototype still leads to the new build: ${JSON.stringify(leads)} became ${JSON.stringify(later)}`;
     if (after.drafts.length !== 1 || after.drafts[0] !== r.draft?.id) return "no draft page holds the new build";
+  });
+
+  await check("a replace that fails after it moved part of a person's work moves that part back", async () => {
+    const before = await state();
+    const used = await targetsOf(outside);
+    await tab(`globalThis.d2fHook = (key) => { if (key === "moved") throw new Error("failed on purpose"); };`);
+    const r = await run();
+    const after = await state();
+    const now = await targetsOf(outside);
+    if (r.outcome !== "failed") return `outcome ${r.outcome}`;
+    if (r.committed?.length) return `it reports ${JSON.stringify(r.committed)} as committed`;
+    if (!same(before.roots, after.roots)) return "the output changed";
+    if (!same(used, now)) return `a person's layer, variable or style still uses the new build: ${JSON.stringify(used)} became ${JSON.stringify(now)}`;
   });
 
   await check("a reference that cannot move blocks the replace", async () => {

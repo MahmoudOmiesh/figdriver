@@ -143,13 +143,19 @@ export async function usesOf(old: Items, skip: PageNode[]) {
   return moves;
 }
 
-/** Moves every use outside `old` of its parts of the `kinds` given, such as "component" or "screen", to the part of `fresh` with the same key. */
-export async function migrate(old: Items, fresh: Items, skip: PageNode[], kinds: string[]) {
+/**
+ * Moves every use outside `old` of its parts of the `kinds` given, such as "component" or "screen", to the part of `fresh` with the
+ * same key. `moved` is called after each move, so `bun run e2e` can fail a migration part way.
+ */
+export async function migrate(old: Items, fresh: Items, skip: PageNode[], kinds: string[], moved?: () => unknown) {
   const to = await partsByKey(fresh);
   const apply = async (moves: Move[], components: boolean) => {
     for (const m of moves) {
       const kind = m.key?.slice(0, m.key.indexOf(":"));
-      if (m.key && kind && kinds.includes(kind) && (kind === "component") === components && !m.node?.removed && to.has(m.key)) await m.apply(to.get(m.key)!);
+      if (m.key && kind && kinds.includes(kind) && (kind === "component") === components && !m.node?.removed && to.has(m.key)) {
+        await m.apply(to.get(m.key)!);
+        await moved?.();
+      }
     }
   };
   if (kinds.includes("component")) await apply(await usesOf(old, skip), true);

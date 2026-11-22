@@ -9,15 +9,15 @@ import { PNG } from "pngjs";
 import type { Api } from "../src/inspect";
 import { drafted } from "../src/rerun";
 import type { Capture, Snapshot } from "../src/snapshot";
-import { connect, figma, figmaTarget, fileKeyOf, isMakePreview, isolatedTab, launch, Problem, running, targets, type Session } from "./cdp";
+import { connect, figma, figmaTarget, fileKeyOf, inProgress, isMakePreview, isolatedTab, launch, Problem, running, targets, type Session, type Write } from "./cdp";
 import { lint } from "./lint";
 import { outline } from "./outline";
 import { compareSection } from "./parity";
-import { packagePath } from "./resolve";
+import { resolveImport } from "./resolve";
 import {
   auditReport, screenFiles, slug, type AuditReport, type AuditResult, type BuildResult, type CaptureResult, type DoctorResult, type ErrorResult,
   type EvalResult, type ExampleResult, type ExportResult, type FileRef, type Imported, type InspectResult, type PageRef, type ParityResult, type ParitySection, type Result, type RunResult,
-  type Screen, type ShotResult,
+  type Screen, type ShotResult, type VersionResult,
 } from "./result";
 import { serve } from "./serve";
 import { starter } from "./starter";
@@ -26,13 +26,21 @@ import { cssOf } from "./tokens";
 
 /** The engine's own files. Every path the user types is relative to where they stand. */
 const SRC = resolve(import.meta.dirname, "../src");
+const VERSION: string = JSON.parse(readFileSync(resolve(import.meta.dirname, "../package.json"), "utf8")).version;
 
 type Flags = {
   viewport?: string; scale?: string; depth?: string; expression?: string; page?: string; json?: boolean; force?: boolean; node?: string[]; selection?: boolean;
   css?: string; file?: string;
 };
-/** `flags` lists every flag the command takes. Any other is an error. */
-type Command = { args: string; flags: (keyof Flags)[]; about: string; run(args: string[], flags: Flags): Promise<Result | void> };
+/** `flags` lists every flag the command takes, and `most` how many arguments. Anything more is an error. */
+type Command = { args: string; most: number; flags: (keyof Flags)[]; about: string; run(args: string[], flags: Flags): Promise<Result | void> };
+
+/** The flags that take a number, with the form each must have. */
+const NUMBERS: Partial<Record<keyof Flags, [string, (value: string) => boolean]>> = {
+  depth: ["a whole number, such as 3", (v) => /^\d+$/.test(v)],
+  scale: ["a number above 0, such as 2", (v) => Number(v) > 0 && Number.isFinite(Number(v))],
+  viewport: ["WIDTHxHEIGHT, such as 1440x900", (v) => /^[1-9]\d*x[1-9]\d*$/.test(v)],
+};
 
 const BUNDLE_SECONDS = 60;
 
@@ -62,7 +70,6 @@ function builtDesign(typed: string | undefined): Design {
 // ---------- Building ----------
 
 const require = createRequire(import.meta.url);
-const EXTENSIONS = [".tsx", ".ts", ".jsx", ".js", ".css", ".json"];
 const LOADERS: Record<string, Loader> = { ".ts": "ts", ".mts": "ts", ".cts": "ts", ".tsx": "tsx", ".jsx": "jsx", ".json": "json", ".css": "css", ".txt": "text" };
 const isFile = (path: string) => statSync(path, { throwIfNoEntry: false })?.isFile();
 
@@ -76,13 +83,12 @@ const files: Plugin = {
     b.onResolve({ filter: /^design-to-figma$/ }, () => ({ path: join(SRC, "import.ts") }));
     b.onResolve({ filter: /.*/ }, ({ path, resolveDir, kind }) => {
       const bare = kind !== "entry-point" && !path.startsWith(".") && !isAbsolute(path);
-      const base = bare ? packagePath(path, resolveDir, kind === "require-call" ? "require" : "import") : resolve(resolveDir, path);
-      if (!base) return { errors: [{ text: `Could not resolve "${path}"` }] };
-      const found = [base, base.replace(/\.([mc]?)js(x?)$/, ".$1ts$2"), ...EXTENSIONS.map((ext) => base + ext), ...EXTENSIONS.map((ext) => join(base, `index${ext}`))]
-        .find(isFile);
+      const found = resolveImport(path, resolveDir, kind === "require-call" ? "require" : "import", bare);
+      if (found === false) return { path, namespace: "empty" };
       return found ? { path: found } : { errors: [{ text: `Could not resolve "${path}"` }] };
     });
-    b.onLoad({ filter: /.*/ }, ({ path }) => ({ contents: readFileSync(path), loader: LOADERS[extname(path)] ?? "js", resolveDir: dirname(path) }));
+    b.onLoad({ filter: /.*/, namespace: "empty" }, () => ({ contents: "" }));
+    b.onLoad({ filter: /.*/, namespace: "file" }, ({ path }) => ({ contents: readFileSync(path), loader: LOADERS[extname(path)] ?? "js", resolveDir: dirname(path) }));
   },
 };
 
@@ -251,7 +257,6 @@ async function navigate(page: Session, url: string) {
  */
 async function capture(dir: string, source: string | undefined, viewport: string): Promise<CaptureResult> {
   const [width, height] = viewport.split("x").map(Number);
-  if (!width || !height) throw new Problem("--viewport takes WIDTHxHEIGHT, such as 1440x900");
   mkdirSync(dir, { recursive: true });
   const stage = mkdtempSync(join(dir, ".capture-"));
   let server: Awaited<ReturnType<typeof serve>> | undefined;
@@ -365,6 +370,7 @@ const FILE = "[--file <url|key>]";
 const COMMANDS: Record<string, Command> = {
   browser: {
     args: "[url]",
+    most: 1,
     flags: [],
     about: "Start the debugging browser. Log in to Figma in it once, and open the file to work on.",
     async run([url]) {
@@ -379,12 +385,14 @@ const COMMANDS: Record<string, Command> = {
   },
   doctor: {
     args: `${FILE} [--json]`,
+    most: 0,
     flags: ["file", "json"],
     about: "Check the browser, the Figma file, and edit access, and list who else is in the file. Says what to fix.",
     async run(): Promise<DoctorResult> {
       const s = await figma(await target("doctor", false));
-      const status = await inspect(s, "status").finally(s.close);
+      const [status, write] = await Promise.all([inspect(s, "status"), s.evaluate("globalThis.d2fWrite ?? null") as Promise<Write | null>]).finally(s.close);
       const file = fileOf(s, status.file);
+      say(`✓ d2f      ${VERSION}`);
       say(`✓ browser  attached to ${s.target.url}`);
       say(`✓ file     "${status.file}" (${status.editor}), key ${file.key}, current page "${status.page.name}"`);
       say("✓ access   the plugin API is up, so this account can edit the file");
@@ -393,17 +401,27 @@ const COMMANDS: Record<string, Command> = {
       else if (!status.users) say("· people   this editor does not say who else is in the file");
       const { owners } = status;
       say(owners.length ? `· built    ${owners.join(", ")}. A run of the same name replaces that output only when it is unedited.` : "· built    nothing from d2f yet");
-      return { command: "doctor", ok: true, browser: s.target.url, file, page: status.page, editor: status.editor, users: status.users, built: owners, warnings, files: [] };
+      const writing = write && { command: write.command, seconds: Math.round((Date.now() - write.started) / 1000) };
+      if (write) {
+        warnings.push(`${inProgress(write)}, is still writing to this file. Wait for it to finish before the next run or eval.`);
+        say(`! writing  ${warnings[warnings.length - 1]}`);
+      } else say("· writing  no d2f write is in progress in this tab");
+      return {
+        command: "doctor", ok: true, version: VERSION, browser: s.target.url, file, page: status.page, editor: status.editor, users: status.users, built: owners, writing,
+        warnings, files: [],
+      };
     },
   },
   capture: {
     args: `<dir> [url | file.html[#hash]] [--viewport 1440x900] ${FILE} [--json]`,
+    most: 2,
     flags: ["viewport", "file", "json"],
     about: "Save a rendered page as <dir>/snapshot.json, and a starter <dir>/index.ts when there is none. Without a source, captures the Figma Make embed in the Figma file.",
     run: ([dir, source], flags) => capture(folderOf(dir), source, flags.viewport ?? "1440x900"),
   },
   outline: {
     args: "<dir> [--depth n]",
+    most: 1,
     flags: ["depth"],
     about: "Print the captured page as a tree of tags and classes, to write the spec's rules against. For the structure as data, read <dir>/snapshot.json.",
     async run([dir], flags) {
@@ -415,26 +433,31 @@ const COMMANDS: Record<string, Command> = {
   },
   run: {
     args: "<dir> --file <url|key> [--page name|id] [--force] [--json]",
+    most: 1,
     flags: ["file", "page", "force", "json"],
     about:
       "Build the design in the Figma file named with --file (or D2F_FILE), on the page named or with that id (created if missing) or else the file's current page, audit it, and export its screens to <dir>/out/screens/. " +
       "Replaces the previous output of its spec name only when the build is clean, that output is unedited, and every layer, variable and style outside it that uses its components, variables or styles can move to the new ones. " +
-      "Otherwise keeps the build on a draft page, leaves the page as it was, and fails. --force replaces anyway.",
+      "Otherwise keeps the build on a draft page, leaves the page as it was, and fails. --force replaces edited or in-use output anyway, but never with a build that has problems.",
     async run([typed], flags): Promise<RunResult> {
       folderOf(typed);
       const tab = await target("run", true);
       const { dir, out, files } = await build(typed);
       const s = await figma(tab);
       try {
-        const status = await inspect(s, "status", flags.page ?? null, true);
-        const file = fileOf(s, status.file);
         const pageSource = flags.page === undefined ? "current" : "flag";
-        say(`Building ${dir} in "${status.file}" (${file.key}), page "${status.page.name}" (${pageSource === "flag" ? "--page" : "the file's current page"})`);
-        const warnings = status.users && status.users.length > 1 ? [`${status.users.join(", ")} are in this file. Edits made during the run can collide with it.`] : [];
-        for (const warning of warnings) say(`! ${warning}`);
-        await s.evaluate(`globalThis.d2fForce = ${flags.force === true}`);
-        await s.evaluate(readFileSync(out, "utf8"));
-        const { design: name, outcome, committed, draft, message, audit: checked, ...built } = (await s.evaluate("designToFigma", 900).catch(explain)) as Imported;
+        let status!: Awaited<ReturnType<Api["status"]>>;
+        const warnings: string[] = [];
+        const imported = await s.write("run", async () => {
+          status = await inspect(s, "status", flags.page ?? null, true);
+          say(`Building ${dir} in "${status.file}" (${fileKeyOf(s.target.url)}), page "${status.page.name}" (${pageSource === "flag" ? "--page" : "the file's current page"})`);
+          if (status.users && status.users.length > 1) warnings.push(`${status.users.join(", ")} are in this file. Edits made during the run can collide with it.`);
+          for (const warning of warnings) say(`! ${warning}`);
+          await s.evaluate(`globalThis.d2fForce = ${flags.force === true}`);
+          await s.evaluate(readFileSync(out, "utf8"));
+        }, "designToFigma", 900).catch(explain);
+        const file = fileOf(s, status.file);
+        const { design: name, outcome, committed, draft, message, audit: checked, ...built } = imported as Imported;
         const manifest = `${dir}/out/design.json`;
         write(manifest, `${JSON.stringify({ name })}\n`);
         files.push(manifest);
@@ -466,6 +489,7 @@ const COMMANDS: Record<string, Command> = {
   },
   audit: {
     args: `[dir] ${FILE} [--json]`,
+    most: 1,
     flags: ["file", "json"],
     about: "Check what d2f built on every page of the file, or one design of it: auto layout, text styles, instances, variable-bound colors. Fails when a named design has no output.",
     async run([dir]): Promise<AuditResult> {
@@ -478,6 +502,7 @@ const COMMANDS: Record<string, Command> = {
   },
   export: {
     args: `[dir] [--scale 1] ${FILE} [--json]`,
+    most: 1,
     flags: ["scale", "file", "json"],
     about: "Save every screen d2f built, on every page, as a PNG in dir, out/screens/ by default.",
     async run([dir = "out/screens"], flags): Promise<ExportResult> {
@@ -488,12 +513,14 @@ const COMMANDS: Record<string, Command> = {
   },
   parity: {
     args: `<dir> ${FILE} [--json]`,
+    most: 1,
     flags: ["file", "json"],
     about: "Diff each rebuilt section against the source page, into <dir>/out/parity/.",
     run: ([dir]) => parity(builtDesign(dir)),
   },
   shot: {
     args: `<out.png> [node-id] [--scale 1] ${FILE} [--json]`,
+    most: 2,
     flags: ["scale", "file", "json"],
     about: "Save one node as a PNG, or the Figma tab itself when no node is given.",
     async run([out, id], flags): Promise<ShotResult> {
@@ -516,6 +543,7 @@ const COMMANDS: Record<string, Command> = {
   },
   eval: {
     args: "<file.js> | -e '<code>' --file <url|key> [--page name|id] [--json]",
+    most: 1,
     flags: ["expression", "file", "page", "json"],
     about:
       "Run Plugin API code in the Figma file named with --file (or D2F_FILE), with the page named or with that id made current first, or else on the file's current page. " +
@@ -525,11 +553,13 @@ const COMMANDS: Record<string, Command> = {
       if (!code) throw new Problem("Pass a script file, or code with -e.");
       const s = await figma(await target("eval", true));
       try {
-        const status = await inspect(s, "status", flags.page ?? null, false);
-        const file = fileOf(s, status.file);
         const pageSource = flags.page === undefined ? "current" : "flag";
-        console.error(`eval in "${status.file}" (${file.key}), page "${status.page.name}" (${pageSource === "flag" ? "--page" : "the file's current page"})`);
-        const result = await s.evaluate(code, 600);
+        let status!: Awaited<ReturnType<Api["status"]>>;
+        const result = await s.write("eval", async () => {
+          status = await inspect(s, "status", flags.page ?? null, false);
+          console.error(`eval in "${status.file}" (${fileKeyOf(s.target.url)}), page "${status.page.name}" (${pageSource === "flag" ? "--page" : "the file's current page"})`);
+        }, code, 600);
+        const file = fileOf(s, status.file);
         if (!flags.json) return console.log(JSON.stringify(result, null, 2));
         return { command: "eval", ok: true, file, page: status.page, pageSource, result, warnings: [], files: [] };
       } finally {
@@ -539,6 +569,7 @@ const COMMANDS: Record<string, Command> = {
   },
   inspect: {
     args: `[--node id]... [--selection] [--depth 3] [--css file] ${FILE} [--json]`,
+    most: 0,
     flags: ["node", "selection", "depth", "css", "file", "json"],
     about:
       "Read any Figma file you can edit as JSON: its pages, variables with each mode's value, text, paint and effect styles, and components with their properties and ids. " +
@@ -562,6 +593,7 @@ const COMMANDS: Record<string, Command> = {
   },
   tree: {
     args: FILE,
+    most: 0,
     flags: ["file"],
     about: "Print everything d2f built as stable JSON, to diff the output of two engine versions.",
     async run() {
@@ -570,6 +602,7 @@ const COMMANDS: Record<string, Command> = {
   },
   example: {
     args: "<dir> [--json]",
+    most: 1,
     flags: ["json"],
     about: "Copy the Lumen example, a captured landing page with its spec and source, into a new folder. Then: d2f run <dir> --file <url|key>",
     async run([typed]): Promise<ExampleResult> {
@@ -583,6 +616,7 @@ const COMMANDS: Record<string, Command> = {
   },
   build: {
     args: "<dir> [--json]",
+    most: 1,
     flags: ["json"],
     about: "Bundle a design to <dir>/out/<folder>.js, and to <dir>/out/plugin/ as a development plugin. The spec runs only in Figma, never on this computer.",
     async run([typed]): Promise<BuildResult> {
@@ -594,7 +628,7 @@ const COMMANDS: Record<string, Command> = {
 
 const usage = () =>
   [
-    "Usage: d2f <command>",
+    `d2f ${VERSION}. Usage: d2f <command>`,
     "",
     ...Object.entries(COMMANDS).flatMap(([name, c]) => [`  ${`${name} ${c.args}`.trimEnd()}`, `      ${c.about}`]),
     "",
@@ -629,6 +663,7 @@ function parse() {
         css: { type: "string" },
         file: { type: "string" },
         help: { type: "boolean", short: "h" },
+        version: { type: "boolean", short: "v" },
       },
     });
   } catch (e) {
@@ -645,6 +680,11 @@ if (values.json) {
   process.on("uncaughtException", (e) => fail(name ?? "", e.message));
 }
 if (values.help && values.json) fail(name ?? "", "--help prints text for people. Run it without --json.");
+if (values.version && !name) {
+  if (values.json) emit(`${JSON.stringify({ command: "version", ok: true, version: VERSION, warnings: [], files: [] } satisfies VersionResult)}\n`);
+  else console.log(VERSION);
+  process.exit(0);
+}
 if (values.help || (!name && !values.json)) {
   console.log(usage());
   process.exit(0);
@@ -653,6 +693,13 @@ const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
 if (!command) fail(name ?? "", name ? `Unknown command "${name}". The commands: ${Object.keys(COMMANDS).join(", ")}.` : "Name a command. d2f --help lists them.");
 const stray = Object.keys(values).find((flag) => !(command.flags as string[]).includes(flag));
 if (stray) fail(name, `${name} takes no --${stray}. Usage: d2f ${name} ${command.args}`);
+if (args.length > command.most) {
+  fail(name, `${name} takes ${command.most ? `at most ${command.most} argument${command.most > 1 ? "s" : ""}` : "no arguments"}, and got ${args.length}: ${args.map((a) => JSON.stringify(a)).join(" ")}. Usage: d2f ${name} ${command.args}`);
+}
+for (const [flag, [form, valid]] of Object.entries(NUMBERS)) {
+  const value = values[flag as keyof Flags];
+  if (typeof value === "string" && !valid(value)) fail(name, `--${flag} takes ${form}, not "${value}".`);
+}
 try {
   const result = await command.run(args, values);
   if (result && values.json) emit(`${JSON.stringify(result, null, 2)}\n`);
