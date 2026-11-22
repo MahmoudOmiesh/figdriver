@@ -1,12 +1,18 @@
-// What a design's index.ts imports. `d2f build` and `d2f run` bundle the spec with the engine, which runs inside a Figma file.
-// tests/public-types.ts fails when these drift from src/spec.ts and src/snapshot.ts.
+// The types a design's index.ts imports. tests/public-types.ts fails when they drift from src/core/spec.ts and src/core/snapshot.ts.
 
 export type Box = [x: number, y: number, w: number, h: number];
 
 /** Computed CSS, kept as the browser reports it. */
 export type Style = {
-  display: string; position: string; zIndex: string;
-  flexDirection: string; flexWrap: string; justify: string; align: string; alignSelf: string; flexGrow: string;
+  display: string;
+  position: string;
+  zIndex: string;
+  flexDirection: string;
+  flexWrap: string;
+  justify: string;
+  align: string;
+  alignSelf: string;
+  flexGrow: string;
   /** [row, column] */
   gap: [number, number];
   /** [top, right, bottom, left] */
@@ -14,25 +20,43 @@ export type Style = {
   /** [top, right, bottom, left] */
   margin: [number, number, number, number];
   maxWidth: string;
-  gridCols: string; gridRows: string;
+  gridCols: string;
+  gridRows: string;
   textAlign: string;
-  bg: string; bgImage: string; bgSize: string; bgPos: string;
+  bg: string;
+  bgImage: string;
+  bgSize: string;
+  bgPos: string;
   /** [topLeft, topRight, bottomRight, bottomLeft], percentages resolved to px. */
   radius: [number, number, number, number];
   /** [top, right, bottom, left] */
-  border: [number, number, number, number]; borderColor: string; borderStyle: string;
-  shadow: string; opacity: number; overflow: string; transform: string; backdrop: string; objectFit: string;
+  border: [number, number, number, number];
+  borderColor: string;
+  borderStyle: string;
+  shadow: string;
+  opacity: number;
+  overflow: string;
+  transform: string;
+  backdrop: string;
+  objectFit: string;
 };
 
 export type Run = {
-  text: string; weight: number; size: number; lineHeight: number; letterSpacing: number;
-  color: string; upper: boolean; underline: boolean; italic: boolean;
+  text: string;
+  weight: number;
+  size: number;
+  lineHeight: number;
+  letterSpacing: number;
+  color: string;
+  upper: boolean;
+  underline: boolean;
+  italic: boolean;
 };
 
-/** A ::before or ::after box that paints something, resolved to a box in page space. */
 /** The `:root` token each color an element paints came from, keyed by the color as captured, for tokens that share a value. */
 export type Vars = Record<string, string>;
 
+/** A ::before or ::after box that paints something, resolved to a box in page space. */
 export type Pseudo = { which: "before" | "after"; box: Box; style: Style; flow: boolean; vars?: Vars };
 
 type Common = { tag: string; cls: string[]; box: Box; style: Style; label?: string; vars?: Vars };
@@ -40,7 +64,11 @@ type Common = { tag: string; cls: string[]; box: Box; style: Style; label?: stri
 /** One element of the captured page. Coordinates are CSS px in page space. */
 export type El =
   | (Common & { kind: "frame"; children: El[]; pseudos: Pseudo[]; bgImages: string[] })
-  | (Common & { kind: "text"; runs: Run[]; /** Bounds of the glyph lines, narrower than `box` when a block stretches. */ content: Box })
+  | (Common & {
+      kind: "text";
+      runs: Run[];
+      /** Bounds of the glyph lines, narrower than `box` when a block stretches. */ content: Box;
+    })
   | (Common & { kind: "image"; image: string })
   | (Common & { kind: "svg"; svg: string });
 
@@ -56,10 +84,8 @@ export type ComponentRule = {
   variant?: { property: string; value: (el: El) => string };
   description?: string;
   /**
-   * Placeholder text for the component's TEXT properties, by property name, such as { Label: "Button" }. An instance whose text
-   * equals the default carries no override and follows the main, so a placeholder keeps real labels independent of the main.
-   * A property is named after its text layer: the BEM element of its class ("card__title" gives "Title"), or else Heading,
-   * Paragraph or Label. A second layer of the same name gets " 2". A run reports placeholders that name no layer.
+   * Placeholder text for the component's TEXT properties, such as `{ Label: "Button" }`, so instances keep their own labels. A
+   * property is named after its layer's BEM element (`card__title` gives "Title"), else Heading, Paragraph or Label, and " 2" for a repeat.
    */
   text?: Record<string, string>;
 };
@@ -81,11 +107,7 @@ export type ImportSpec = {
   font?: string;
   /** Each section becomes its own top-level frame, side by side, instead of one page that stacks them. */
   screens?: boolean;
-  /**
-   * Put the rebuilt page in place of the Figma Make embed it was captured from and hide that embed. When the capture names no
-   * embed on the page, the output lands beside what the page holds. Defaults to true for a capture of a Figma Make embed, and to
-   * false for any other page.
-   */
+  /** Put the rebuilt page in place of the Figma Make embed it was captured from, and hide the embed. Defaults to true for a Make capture. */
   replace?: boolean;
   /** Dimension variables by name. Paddings and gaps bind to the spacing variable of equal value, corners to the radius of equal value. */
   spacing?: Record<string, number>;
@@ -96,5 +118,5 @@ export type ImportSpec = {
   links?: Record<string, string>;
 };
 
-/** Builds the design in the open Figma file. Runs only in a bundle from `d2f build` or `d2f run`. */
+/** Builds the design in the open Figma file. Runs only in a bundle from `figwright build` or `figwright run`. */
 export declare function importDesign(spec: ImportSpec): void;

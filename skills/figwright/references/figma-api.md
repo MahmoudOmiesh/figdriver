@@ -1,31 +1,31 @@
 # Working in Figma through the Plugin API
 
-Read this before writing a `npx d2f eval` script or changing the code that builds nodes. Each item cost an earlier session at least one failed attempt. `eval` writes, so it needs the file: the commands below assume `D2F_FILE=<the file's URL or key>` is set. They use npm's `npx d2f`. The README's quick start gives the form for pnpm, Yarn, and Bun, and `bun d2f` runs the CLI inside this repo.
+Read this before writing a `npx figwright eval` script or changing the code that builds nodes. Each item cost an earlier session at least one failed attempt. `eval` writes, so it needs the file: the commands below assume `FIGWRIGHT_FILE=<the file's URL or key>` is set. They use npm's `npx figwright`. With another package manager, run it as `pnpm exec figwright`, `yarn figwright`, or `bunx figwright`.
 
 ## Before you edit a file a person owns
 
-- **Save a restore point.** `npx d2f eval -e 'figma.saveVersionHistoryAsync("Before d2f")'`.
+- **Save a restore point.** `npx figwright eval -e 'figma.saveVersionHistoryAsync("Before figwright")'`.
 - **Record what you do not own.** List the top-level nodes with their ids, positions, and sizes before you start. It is the only way to put things back if someone asks.
-  `npx d2f eval -e 'figma.currentPage.children.map((n) => [n.id, n.type, n.name, n.x, n.y, n.width, n.height, n.visible])'`
-- **Check who else is in the file** with `npx d2f doctor` before you blame your own code for a change. Collaborators and other tools edit the same file. `doctor` also shows a d2f write still running in the tab, and a second `run` or `eval` refuses until it ends.
+  `npx figwright eval -e 'figma.currentPage.children.map((n) => [n.id, n.type, n.name, n.x, n.y, n.width, n.height, n.visible])'`
+- **Check who else is in the file** with `npx figwright doctor` before you blame your own code for a change. Collaborators and other tools edit the same file. `doctor` also shows a figwright write still running in the tab, and a second `run` or `eval` refuses until it ends.
 
 ## Behaviours that surprise
 
 **Access**
 
-- `figma` is undefined until the file has loaded, and stays undefined when the account can only view the file. The commands wait 20 seconds for it. When it never appears, `npx d2f shot out/tab.png` shows which case it is: a view-only file says so in a banner.
+- `figma` is undefined until the file has loaded, and stays undefined when the account can only view the file. The commands wait 20 seconds for it. When it never appears, `npx figwright shot out/tab.png` shows which case it is: a view-only file says so in a banner.
 - FigJam boards work the same way. `figma.editorType` is `"figjam"` there.
 
 **Plugin data**
 
-- `clone()`, and duplicating on the canvas, copy shared plugin data. A copy of d2f output still belongs to the run that built it.
-- An instance reads the shared plugin data of its main component. A person's instance of a d2f component reads as d2f output, so skip `INSTANCE` nodes when you look for output by owner.
+- `clone()`, and duplicating on the canvas, copy shared plugin data. A copy of figwright output still belongs to the run that built it.
+- An instance reads the shared plugin data of its main component. A person's instance of a figwright component reads as figwright output, so skip `INSTANCE` nodes when you look for output by owner.
 
 **Results**
 
 - `node.exportAsync({ format: "JSON_REST_V1" })` returns the node's complete REST representation, without vector paths. Read `vectorNetwork` for those.
 - `figma.variables.getVariableByIdAsync` still returns a variable after it, or its collection, was removed. Look in `getLocalVariablesAsync()` to tell whether it exists.
-- `figma.mixed` is a Symbol. `npx d2f eval` returns it as `"MIXED"`.
+- `figma.mixed` is a Symbol. `npx figwright eval` returns it as `"MIXED"`.
 - An eval result must be data. Return ids and fields, not nodes.
 - Some nodes have no `name` or no `characters`. Guard before calling string methods on them.
 
@@ -33,7 +33,7 @@ Read this before writing a `npx d2f eval` script or changing the code that build
 
 - Load a font before setting `characters` or `fontName`: `await figma.loadFontAsync(node.fontName)`. For mixed text, load every font from `node.getRangeAllFontNames(0, node.characters.length)`.
 - Families spell their styles differently: "Semi Bold" in Inter, "SemiBold" in Readex Pro. List a family's styles with
-  `npx d2f eval -e '(async () => (await figma.listAvailableFontsAsync()).filter((f) => f.fontName.family === "Readex Pro").map((f) => f.fontName.style))()'`
+  `npx figwright eval -e '(async () => (await figma.listAvailableFontsAsync()).filter((f) => f.fontName.family === "Readex Pro").map((f) => f.fontName.style))()'`
 - To change text and keep its styling, use `insertCharacters(index, text, "BEFORE")` and `deleteCharacters`. Setting `characters` resets mixed styles.
 - Setting `textTruncation` resets `maxLines` to 1, so set the truncation first.
 - Figma draws glyphs slightly wider and lines about 1px taller than Chrome. Single-line text must hug its content, or it wraps.
@@ -67,16 +67,16 @@ Read this before writing a `npx d2f eval` script or changing the code that build
 **Figma Make embeds**
 
 - The embed is a `CODE_INSTANCE` node. It has no `resize`, and a screenshot of its iframe fails, but `exportAsync` works.
-- To get the reference image that `npx d2f parity` needs, export the embed before the first run hides it:
+- To get the reference image that `npx figwright parity` needs, export the embed before the first run hides it:
 
   ```bash
-  npx d2f eval -e 'figma.currentPage.findOne((n) => n.type === "CODE_INSTANCE").id'
-  npx d2f shot <dir>/ref/page.png <id>
+  npx figwright eval -e 'figma.currentPage.findOne((n) => n.type === "CODE_INSTANCE").id'
+  npx figwright shot <dir>/ref/page.png <id>
   ```
 
 ## Checking a change
 
-- Export the node you changed and open the image: `npx d2f shot out/check.png <node-id> --scale 0.5`.
+- Export the node you changed and open the image: `npx figwright shot out/check.png <node-id> --scale 0.5`.
 - After regenerating content, search the file for strings you had already fixed. A regeneration from an older script brings them back.
 - Remove one import's nodes from the current page by name. Its variables and styles stay until the next run of that name replaces them:
-  `npx d2f eval -e '(() => { for (const n of figma.currentPage.children) if (n.type !== "INSTANCE" && n.getSharedPluginData("designtofigma", "import") === "Acme") n.remove(); })()'`
+  `npx figwright eval -e '(() => { for (const n of figma.currentPage.children) if (n.type !== "INSTANCE" && n.getSharedPluginData("figwright", "owner") === "Acme") n.remove(); })()'`

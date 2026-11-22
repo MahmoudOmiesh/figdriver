@@ -10,6 +10,5 @@
     "types": ["@figma/plugin-typings"],
     "resolveJsonModule": false
   },
-  "include": ["src", "examples"],
-  "exclude": ["src/capture.ts"]
+  "include": ["src/core", "src/figma", "examples"]
 }

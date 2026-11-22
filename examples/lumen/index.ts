@@ -1,11 +1,16 @@
-import { importDesign, type El, type Match } from "design-to-figma";
+import { importDesign, type El, type Match } from "figwright";
 import { images } from "./assets.gen";
 import snapshot from "./snapshot.json";
 
-const has = (cls: string): Match => (el) => el.cls.includes(cls);
+const has =
+  (cls: string): Match =>
+  (el) =>
+    el.cls.includes(cls);
+
 /** The BEM modifier of `block` on `el`, in Title Case. */
 const modifier = (block: string, fallback: string) => (el: El) => {
   const mod = el.cls.find((c) => c.startsWith(`${block}--`))?.slice(block.length + 2);
+
   return mod ? mod.charAt(0).toUpperCase() + mod.slice(1) : fallback;
 };
 
@@ -22,7 +27,12 @@ importDesign({
   ],
   components: [
     { name: "Nav Link", match: has("nav-link"), text: { Label: "Link" } },
-    { name: "Button", match: has("button"), variant: { property: "Style", value: modifier("button", "Primary") }, text: { Label: "Button" } },
+    {
+      name: "Button",
+      match: has("button"),
+      variant: { property: "Style", value: modifier("button", "Primary") },
+      text: { Label: "Button" },
+    },
     { name: "Feature Card", match: has("feature"), text: { Title: "Title", Body: "Description" } },
   ],
   icons: {

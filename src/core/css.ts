@@ -32,7 +32,13 @@ function channel(v: string, percent = 1) {
 
   const n = parseFloat(v);
 
-  return v.endsWith("%") ? (n / 100) * percent : v.endsWith("turn") ? n * 360 : v.endsWith("rad") ? (n * 180) / Math.PI : n;
+  return v.endsWith("%")
+    ? (n / 100) * percent
+    : v.endsWith("turn")
+      ? n * 360
+      : v.endsWith("rad")
+        ? (n * 180) / Math.PI
+        : n;
 }
 
 const encode = (c: number) => Math.min(1, Math.max(0, c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055));
@@ -65,7 +71,8 @@ export function parseColor(css: string): RGBA | undefined {
     const [x = "0", y = "0", z = "0", alpha = "1"] = fn[2].split(/[\s,/]+/).filter(Boolean);
     const a = channel(alpha);
 
-    if (fn[1].startsWith("rgb")) return { r: channel(x, 255) / 255, g: channel(y, 255) / 255, b: channel(z, 255) / 255, a };
+    if (fn[1].startsWith("rgb"))
+      return { r: channel(x, 255) / 255, g: channel(y, 255) / 255, b: channel(z, 255) / 255, a };
 
     if (fn[1].startsWith("hsl")) return { ...fromHsl(channel(x), channel(y, 1), channel(z, 1)), a };
 
@@ -126,8 +133,8 @@ function angleOf(arg: string, w: number, h: number) {
 }
 
 /**
- * One `linear-gradient()` layer as a Figma paint for a box of `w` by `h`. Other layer kinds, and linear gradients this cannot
- * read (a calc() position, a color it cannot parse), give undefined.
+ * One `linear-gradient()` layer as a Figma paint for a `w` by `h` box. Other layers, and gradients with a calc() position or a color
+ * it cannot parse, give undefined.
  */
 export function gradientOf(layer: string, w: number, h: number): LinearGradient | undefined {
   const body = layer.match(/^linear-gradient\((.*)\)$/)?.[1];
@@ -201,7 +208,8 @@ export function gradientOf(layer: string, w: number, h: number): LinearGradient 
   };
 }
 
-const SHADOW = /^((?:rgba?|hsla?|oklch|oklab)\([^)]+\)|#[0-9a-f]{3,6}) (-?[\d.]+)px (-?[\d.]+)px ([\d.]+)px(?: (-?[\d.]+)px)?$/;
+const SHADOW =
+  /^((?:rgba?|hsla?|oklch|oklab)\([^)]+\)|#[0-9a-f]{3,6}) (-?[\d.]+)px (-?[\d.]+)px ([\d.]+)px(?: (-?[\d.]+)px)?$/;
 
 /** A computed `box-shadow` with a single outer layer. Multi-layer and inset shadows give undefined. */
 export function shadowOf(css: string): { color: RGBA; y: number; radius: number } | undefined {

@@ -1,6 +1,5 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": { "lib": ["ES2023"], "types": ["bun", "@figma/plugin-typings"] },
-  "include": ["tests", "scripts", "cli/pin.ts"],
-  "exclude": []
+  "include": ["tests", "scripts"]
 }

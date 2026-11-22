@@ -1,6 +1,5 @@
 {
   "extends": "./tsconfig.json",
-  "compilerOptions": { "lib": ["ES2020", "DOM", "DOM.Iterable"], "types": ["@figma/plugin-typings"] },
-  "include": ["src/capture.ts"],
-  "exclude": []
+  "compilerOptions": { "lib": ["ES2020", "DOM", "DOM.Iterable"], "types": [] },
+  "include": ["src/page"]
 }

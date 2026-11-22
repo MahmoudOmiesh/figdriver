@@ -1,35 +1,56 @@
 {
-  "name": "design-to-figma",
+  "name": "figwright",
   "version": "0.1.0",
-  "description": "Rebuild a web page in Figma as a design system, driven by a coding agent through the Plugin API.",
+  "description": "Playwright for Figma: drive a Figma file from the terminal or a coding agent, and rebuild web pages in it as design systems.",
+  "keywords": [
+    "agent-skill",
+    "automation",
+    "cli",
+    "coding-agent",
+    "design-system",
+    "figma",
+    "figma-plugin",
+    "html-to-figma",
+    "plugin-api"
+  ],
+  "homepage": "https://github.com/MahmoudOmiesh/figwright#readme",
+  "bugs": "https://github.com/MahmoudOmiesh/figwright/issues",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/MahmoudOmiesh/design-to-figma.git"
+    "url": "git+https://github.com/MahmoudOmiesh/figwright.git"
   },
-  "homepage": "https://github.com/MahmoudOmiesh/design-to-figma#readme",
-  "bugs": "https://github.com/MahmoudOmiesh/design-to-figma/issues",
-  "keywords": ["figma", "figma-plugin", "design-system", "html-to-figma", "coding-agent", "cli"],
-  "type": "module",
   "bin": {
-    "d2f": "dist/cli.js"
+    "figwright": "dist/cli.js"
   },
+  "files": [
+    "dist/cli.js",
+    "index.js",
+    "index.d.ts",
+    "cli/result.ts",
+    "src",
+    "examples/lumen",
+    "!examples/lumen/out",
+    "!examples/lumen/assets.gen.ts",
+    "skills",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "type": "module",
+  "types": "./index.d.ts",
   "exports": {
     ".": {
       "types": "./index.d.ts",
       "default": "./index.js"
     }
   },
-  "types": "./index.d.ts",
-  "files": ["dist/cli.js", "index.js", "index.d.ts", "cli/result.ts", "src", "examples/lumen", "!examples/lumen/out", "!examples/lumen/assets.gen.ts", "docs/figma-api.md", "docs/recipes.md", "CHANGELOG.md", "LICENSE"],
-  "engines": {
-    "node": ">=22.1"
-  },
   "scripts": {
-    "d2f": "bun cli/main.ts",
-    "typecheck": "bun cli/main.ts build examples/lumen && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.page.json && tsc --noEmit -p tsconfig.cli.json && tsc --noEmit -p tsconfig.dev.json",
-    "check": "bun run typecheck && bun test",
-    "pin": "bun cli/pin.ts",
+    "figwright": "bun cli/main.ts",
+    "typecheck": "bun cli/main.ts build examples/lumen && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.core.json && tsc --noEmit -p tsconfig.page.json && tsc --noEmit -p tsconfig.cli.json && tsc --noEmit -p tsconfig.dev.json",
+    "lint": "oxlint",
+    "format": "oxfmt",
+    "check": "bun run typecheck && oxlint && oxfmt --check && bun test",
+    "pin": "bun scripts/pin.ts",
     "e2e": "bun scripts/e2e.ts",
     "prepack": "esbuild cli/main.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=dist/cli.js",
     "smoke": "bun scripts/smoke.ts"
@@ -40,9 +61,15 @@
   },
   "devDependencies": {
     "@figma/plugin-typings": "^1.142.0",
+    "@oxlint/plugins": "1.94.0",
     "@types/bun": "^1.4.5",
     "@types/node": "^22",
     "@types/pngjs": "^6.0.5",
+    "oxfmt": "0.79.0",
+    "oxlint": "1.94.0",
     "typescript": "^7.0.2"
+  },
+  "engines": {
+    "node": ">=22.1"
   }
 }
