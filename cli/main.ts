@@ -1,11 +1,10 @@
 #!/usr/bin/env node
 import esbuild, { type Loader, type Plugin } from "esbuild-wasm/lib/browser.js";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { runInNewContext } from "node:vm";
 import { PNG } from "pngjs";
 import type { Api } from "../src/inspect";
 import { drafted } from "../src/rerun";
@@ -39,6 +38,8 @@ const BUNDLE_SECONDS = 60;
 
 /** Lines for a person. With --json they go to stderr, so stdout holds only the result. */
 const say = (line: string) => (values.json ? console.error : console.log)(line);
+/** Writes to stdout even after --json has sent everything else on it to stderr. */
+const emit = process.stdout.write.bind(process.stdout);
 
 function folderOf(dir: string | undefined) {
   if (!dir) throw new Problem("Name the design's folder, such as ./landing");
@@ -47,14 +48,14 @@ function folderOf(dir: string | undefined) {
 
 /**
  * A design is a folder whose index.ts calls importDesign(). The spec's `name` owns what a run builds, and every command finds the
- * design's output by it. `d2f build` records it in out/design.json for the commands that read output without building.
+ * design's output by it. `d2f run` records the name the Figma tab reports in out/design.json, for the commands that read output.
  */
 type Design = { dir: string; name: string };
 
 function builtDesign(typed: string | undefined): Design {
   const dir = folderOf(typed);
   const manifest = `${dir}/out/design.json`;
-  if (!existsSync(manifest)) throw new Problem(`No ${manifest}, which names the design. Build it first: d2f run ${dir} --file <Figma URL or key>`);
+  if (!existsSync(manifest)) throw new Problem(`No ${manifest}, which names the design. Run it first: d2f run ${dir} --file <Figma URL or key>`);
   return { dir, name: JSON.parse(readFileSync(manifest, "utf8")).name };
 }
 
@@ -67,14 +68,12 @@ const isFile = (path: string) => statSync(path, { throwIfNoEntry: false })?.isFi
 
 /**
  * esbuild's browser build has no file system, so this resolves and loads every file the way esbuild does for the browser platform.
- * Specs import the engine as "design-to-figma", which resolves to this copy of it with or without a local install. `nameOnly`
- * swaps the engine for a stub that records the spec's name.
+ * Specs import the engine as "design-to-figma", which resolves to this copy of it with or without a local install.
  */
-const files = (nameOnly: boolean): Plugin => ({
+const files: Plugin = {
   name: "files",
   setup(b) {
-    b.onResolve({ filter: /^design-to-figma$/ }, () => (nameOnly ? { path: "name", namespace: "d2f-stub" } : { path: join(SRC, "import.ts") }));
-    b.onLoad({ filter: /.*/, namespace: "d2f-stub" }, () => ({ contents: "export function importDesign(spec) { globalThis.d2fName = spec.name; }", loader: "js" }));
+    b.onResolve({ filter: /^design-to-figma$/ }, () => ({ path: join(SRC, "import.ts") }));
     b.onResolve({ filter: /.*/ }, ({ path, resolveDir, kind }) => {
       const bare = kind !== "entry-point" && !path.startsWith(".") && !isAbsolute(path);
       const base = bare ? packagePath(path, resolveDir, kind === "require-call" ? "require" : "import") : resolve(resolveDir, path);
@@ -85,7 +84,7 @@ const files = (nameOnly: boolean): Plugin => ({
     });
     b.onLoad({ filter: /.*/ }, ({ path }) => ({ contents: readFileSync(path), loader: LOADERS[extname(path)] ?? "js", resolveDir: dirname(path) }));
   },
-});
+};
 
 declare global {
   /** @types/node 22 leaves out the WebAssembly global. esbuild-wasm declares only its Module type. */
@@ -102,7 +101,7 @@ async function start() {
   await esbuild.initialize({ wasmModule, worker: false });
 }
 
-async function bundle(entry: string, define: Record<string, string> = {}, nameOnly = false) {
+async function bundle(entry: string, define: Record<string, string> = {}) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const stalled = new Promise<never>((_, fail) => {
     timer = setTimeout(() => fail(new Problem(
@@ -113,7 +112,7 @@ async function bundle(entry: string, define: Record<string, string> = {}, nameOn
   const run = async () => {
     await (started ??= start());
     return esbuild.build({
-      entryPoints: [entry], absWorkingDir: process.cwd(), bundle: true, write: false, format: "iife", platform: "browser", define, plugins: [files(nameOnly)],
+      entryPoints: [entry], absWorkingDir: process.cwd(), bundle: true, write: false, format: "iife", platform: "browser", define, plugins: [files],
       tsconfigRaw: {}, logLevel: "silent",
     });
   };
@@ -143,36 +142,30 @@ function writeAssets(root: string, out = `${root}/assets.gen.ts`, images = `${ro
 
 const MANIFEST = { name: "Design to Figma", id: "design-to-figma-local", api: "1.0.0", main: "code.js", editorType: ["figma"], documentAccess: "dynamic-page" };
 
-/** The spec's `name`, read by running the spec against a stub engine. */
-async function specName(entry: string) {
-  const code = await bundle(entry, {}, true);
-  const context: { d2fName?: unknown; console: Console } = { console };
-  try {
-    runInNewContext(code, context, { timeout: 10_000 });
-  } catch (e) {
-    throw new Problem(`Could not read the spec's name from ${entry}: ${e instanceof Error ? e.message : e}`);
-  }
-  return context.d2fName;
-}
-
 /**
- * Writes `out/<folder>.js` for the console, `out/plugin/` for a development plugin, and `out/design.json`, which names the design,
- * all in the design's folder. Returns the design and the files written.
+ * Writes `out/<folder>.js` for the console and `out/plugin/` for a development plugin, in the design's folder. The spec only runs
+ * in Figma. Returns the files written.
  */
 async function build(typed: string | undefined) {
   const dir = folderOf(typed);
   const entry = `${dir}/index.ts`;
   if (!existsSync(entry)) throw new Problem(`No ${entry}. A design needs one: see "Write the spec" in the README.`);
   writeAssets(dir);
-  const name = await specName(entry);
-  if (typeof name !== "string" || !name) throw new Problem(`${entry} must call importDesign() once, with a \`name\`.`);
   const out = `${dir}/out/${basename(resolve(dir))}.js`;
-  const files = [`${dir}/assets.gen.ts`, out, `${dir}/out/plugin/code.js`, `${dir}/out/plugin/manifest.json`, `${dir}/out/design.json`];
+  const files = [`${dir}/assets.gen.ts`, out, `${dir}/out/plugin/code.js`, `${dir}/out/plugin/manifest.json`];
   write(out, await bundle(entry, { IS_PLUGIN: "false" }));
   write(files[2], await bundle(entry, { IS_PLUGIN: "true" }));
   write(files[3], `${JSON.stringify(MANIFEST, null, 2)}\n`);
-  write(files[4], `${JSON.stringify({ name })}\n`);
-  return { design: { dir, name }, out, files };
+  return { dir, out, files };
+}
+
+/** Copies `from` into `to` file by file: cpSync cannot read the zip archives Yarn Plug'n'Play installs packages into. */
+function copy(from: string, to: string, skip: RegExp) {
+  for (const entry of readdirSync(from, { withFileTypes: true })) {
+    if (skip.test(entry.name)) continue;
+    if (entry.isDirectory()) copy(join(from, entry.name), join(to, entry.name), skip);
+    else write(join(to, entry.name), readFileSync(join(from, entry.name)));
+  }
 }
 
 // ---------- The Figma tab ----------
@@ -423,18 +416,21 @@ const COMMANDS: Record<string, Command> = {
     async run([typed], flags): Promise<RunResult> {
       folderOf(typed);
       const tab = await target("run", true);
-      const { design: { dir, name }, out, files } = await build(typed);
+      const { dir, out, files } = await build(typed);
       const s = await figma(tab);
       try {
         const status = await inspect(s, "status", flags.page ?? null, true);
         const file = fileOf(s, status.file);
         const pageSource = flags.page === undefined ? "current" : "flag";
-        say(`Building ${name} from ${dir} in "${status.file}" (${file.key}), page "${status.page.name}" (${pageSource === "flag" ? "--page" : "the file's current page"})`);
+        say(`Building ${dir} in "${status.file}" (${file.key}), page "${status.page.name}" (${pageSource === "flag" ? "--page" : "the file's current page"})`);
         const warnings = status.users && status.users.length > 1 ? [`${status.users.join(", ")} are in this file. Edits made during the run can collide with it.`] : [];
         for (const warning of warnings) say(`! ${warning}`);
         await s.evaluate(`globalThis.d2fForce = ${flags.force === true}`);
         await s.evaluate(readFileSync(out, "utf8"));
-        const { outcome, draft, message, audit: checked, ...built } = (await s.evaluate("designToFigma", 900).catch(explain)) as Imported;
+        const { design: name, outcome, committed, draft, message, audit: checked, ...built } = (await s.evaluate("designToFigma", 900).catch(explain)) as Imported;
+        const manifest = `${dir}/out/design.json`;
+        write(manifest, `${JSON.stringify({ name })}\n`);
+        files.push(manifest);
         say(JSON.stringify(built));
         if (built.fallbacks) {
           say(`  ✗ ${built.fallbacks} fallbacks in ${built.fallbackRules.join(", ")}: these elements match a component rule but are built differently from its main, so they became plain frames. Give them their own variant, or narrow the rule's match.`);
@@ -445,11 +441,16 @@ const COMMANDS: Record<string, Command> = {
         const audit = auditReport(checked, null);
         report(audit);
         say(draft ? `screens of the draft on page "${draft.name}":` : "screens:");
-        const screens = await exportScreens(s, `${dir}/out/screens`, draft ? drafted(name) : name, 1, true);
+        // The Figma file already holds the result, so a failed export is reported beside it, not in its place.
+        const screens = await exportScreens(s, `${dir}/out/screens`, draft ? drafted(name) : name, 1, true).catch((e: Error) => {
+          warnings.push(`The screens could not be exported: ${e.message}. The file holds the build as this result says. Retry with d2f export ${dir}/out/screens --file ${file.key}`);
+          return null;
+        });
         if (message) say(`✗ ${message}`);
+        if (!screens) say(`✗ ${warnings[warnings.length - 1]}`);
         return {
-          command: "run", ok: outcome === "replace", design: name, file, page: status.page, pageSource, outcome, draft, reason: message ?? null, built, audit, screens,
-          warnings: [...warnings, ...built.warnings], files: [...files, ...screens.map((x) => x.file)],
+          command: "run", ok: outcome === "replace" && !!screens, design: name, file, page: status.page, pageSource, outcome, committed, draft, reason: message ?? null, built,
+          audit, screens: screens ?? [], warnings: [...warnings, ...built.warnings], files: [...files, ...(screens ?? []).map((x) => x.file)],
         };
       } finally {
         s.close();
@@ -533,7 +534,7 @@ const COMMANDS: Record<string, Command> = {
     args: `[--node id]... [--selection] [--depth 3] [--css file] ${FILE} [--json]`,
     flags: ["node", "selection", "depth", "css", "file", "json"],
     about:
-      "Read any Figma file as JSON: its pages, variables with each mode's value, text, paint and effect styles, and components with their properties and ids. " +
+      "Read any Figma file you can edit as JSON: its pages, variables with each mode's value, text, paint and effect styles, and components with their properties and ids. " +
       "--node (repeatable) or --selection prints those layers as a tree instead, --depth levels deep. --css writes the color and number variables to a file as CSS custom properties.",
     async run(_, flags): Promise<InspectResult | void> {
       if (flags.css) {
@@ -567,7 +568,7 @@ const COMMANDS: Record<string, Command> = {
     async run([typed]): Promise<ExampleResult> {
       const dir = folderOf(typed);
       if (existsSync(dir) && readdirSync(dir).length) throw new Problem(`${dir} is not empty. Name a new folder for the example.`);
-      cpSync(resolve(import.meta.dirname, "../examples/lumen"), dir, { recursive: true, filter: (src) => !/[/\\](out|assets\.gen\.ts)$/.test(src) });
+      copy(resolve(import.meta.dirname, "../examples/lumen"), dir, /^(out|assets\.gen\.ts)$/);
       const files = readdirSync(dir, { recursive: true, encoding: "utf8" }).map((f) => join(dir, f)).filter(isFile).sort();
       say(`Copied the Lumen example to ${dir}. Next: d2f run ${dir} --file <url|key>, with that Figma file open in the debugging browser (d2f browser).`);
       return { command: "example", ok: true, dir, warnings: [], files };
@@ -576,10 +577,10 @@ const COMMANDS: Record<string, Command> = {
   build: {
     args: "<dir> [--json]",
     flags: ["json"],
-    about: "Bundle a design to <dir>/out/<folder>.js, and to <dir>/out/plugin/ as a development plugin, without running it. Records the spec's name in <dir>/out/design.json.",
-    async run([dir]): Promise<BuildResult> {
-      const { design, files } = await build(dir);
-      return { command: "build", ok: true, design: design.name, warnings: [], files };
+    about: "Bundle a design to <dir>/out/<folder>.js, and to <dir>/out/plugin/ as a development plugin. The spec runs only in Figma, never on this computer.",
+    async run([typed]): Promise<BuildResult> {
+      const { dir, files } = await build(typed);
+      return { command: "build", ok: true, dir, warnings: [], files };
     },
   },
 };
@@ -598,7 +599,7 @@ const usage = () =>
 
 /** With --json, a failure is a result too. */
 function fail(command: string, message: string): never {
-  if (process.argv.includes("--json")) console.log(JSON.stringify({ command, ok: false, error: message } satisfies ErrorResult));
+  if (process.argv.includes("--json")) emit(`${JSON.stringify({ command, ok: false, error: message } satisfies ErrorResult)}\n`);
   else console.error(`error: ${message}`);
   process.exit(1);
 }
@@ -630,17 +631,24 @@ function parse() {
 
 const { values, positionals } = parse();
 const [name, ...args] = positionals;
+if (values.json) {
+  // Anything else that prints, such as a library, prints to stderr, so stdout holds only the result.
+  console.log = console.info = console.debug = console.error;
+  process.stdout.write = process.stderr.write.bind(process.stderr);
+  process.on("uncaughtException", (e) => fail(name ?? "", e.message));
+}
+if (values.help && values.json) fail(name ?? "", "--help prints text for people. Run it without --json.");
 if (values.help || (!name && !values.json)) {
   console.log(usage());
   process.exit(0);
 }
-const command = COMMANDS[name];
+const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
 if (!command) fail(name ?? "", name ? `Unknown command "${name}". The commands: ${Object.keys(COMMANDS).join(", ")}.` : "Name a command. d2f --help lists them.");
 const stray = Object.keys(values).find((flag) => !(command.flags as string[]).includes(flag));
 if (stray) fail(name, `${name} takes no --${stray}. Usage: d2f ${name} ${command.args}`);
 try {
   const result = await command.run(args, values);
-  if (result && values.json) console.log(JSON.stringify(result, null, 2));
+  if (result && values.json) emit(`${JSON.stringify(result, null, 2)}\n`);
   if (result && !result.ok) process.exitCode = 1;
 } catch (e) {
   if (!(e instanceof Problem) && !values.json) throw e;

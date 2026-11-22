@@ -24,7 +24,7 @@ export type ImportSummary = {
   fallbacks: number; fallbackRules: string[]; fallbackReasons: string[]; unknownTextProperties: string[]; warnings: string[];
 };
 /** What a design's import resolves to in the tab: the build, its audit, and whether it replaced the previous output. */
-export type Imported = ImportSummary & { outcome: Outcome; draft: PageRef | null; message?: string; audit: Audit };
+export type Imported = ImportSummary & { design: string; outcome: Outcome; committed: string[]; draft: PageRef | null; message?: string; audit: Audit };
 
 export type Screen = { name: string; id: string; file: string };
 export type SkippedImage = { url: string; reason: string };
@@ -44,10 +44,12 @@ export type CaptureResult = Common & {
 };
 /**
  * `page` is where the run built. `outcome` is "replace" when the build replaced the previous output of its name there. Otherwise that
- * output stays as it was, the build is on `draft`, and `reason` says why and what to do. `ok` is true only for "replace".
+ * output stays as it was, the build is on `draft`, and `reason` says why and what to do. "failed" is a replace that threw part way:
+ * `committed` lists each change to the file that stayed, empty when every change was undone. `ok` is true only for "replace" with
+ * its screens exported.
  */
 export type RunResult = Common & InFile & {
-  command: "run"; design: string; pageSource: "flag" | "current"; outcome: Outcome; draft: PageRef | null; reason: string | null;
+  command: "run"; design: string; pageSource: "flag" | "current"; outcome: Outcome; committed: string[]; draft: PageRef | null; reason: string | null;
   built: ImportSummary; audit: AuditReport; screens: Screen[];
 };
 export type AuditResult = Common & InFile & { command: "audit"; design: string | null; audit: AuditReport };
@@ -58,7 +60,7 @@ export type ShotResult = Common & { command: "shot"; file: FileRef; page: PageRe
 export type EvalResult = Common & InFile & { command: "eval"; pageSource: "flag" | "current"; result: unknown };
 /** `result` is what `d2f inspect` prints without --json: the file's inventory, or the layers named with --node or --selection. */
 export type InspectResult = Common & InFile & { command: "inspect"; result: Awaited<ReturnType<Api["inventory"]>> | Awaited<ReturnType<Api["layers"]>> };
-export type BuildResult = Common & { command: "build"; design: string };
+export type BuildResult = Common & { command: "build"; dir: string };
 export type ExampleResult = Common & { command: "example"; dir: string };
 export type ErrorResult = { command: string; ok: false; error: string };
 

@@ -13,9 +13,10 @@ export type Observed = {
   force: boolean;
 };
 
-export type Outcome = "replace" | "refuse-other-page" | "refuse-edited" | "refuse-in-use" | "keep-and-draft";
+/** "failed" is a replace that threw part way, which `decide` never returns. */
+export type Outcome = "replace" | "refuse-other-page" | "refuse-edited" | "refuse-in-use" | "keep-and-draft" | "failed";
 
-export function decide({ otherPage, edited, inUse, clean, force }: Observed): Outcome {
+export function decide({ otherPage, edited, inUse, clean, force }: Observed): Exclude<Outcome, "failed"> {
   if (otherPage && !force) return "refuse-other-page";
   if (edited && !force) return "refuse-edited";
   if (inUse.length && !force) return "refuse-in-use";
@@ -36,7 +37,7 @@ export function blockers(uses: Use[], counterparts: ReadonlySet<string>) {
 /** The owner, design and page name of a build that did not replace `name`'s output. */
 export const drafted = (name: string) => `${name} (d2f draft)`;
 
-export function why(outcome: Exclude<Outcome, "replace">, name: string, { otherPage, inUse }: Pick<Observed, "otherPage" | "inUse">) {
+export function why(outcome: Exclude<Outcome, "replace" | "failed">, name: string, { otherPage, inUse }: Pick<Observed, "otherPage" | "inUse">) {
   const kept = `The new build is on page "${drafted(name)}", and the next run of ${name} replaces it.`;
   const reason = {
     "refuse-other-page": `Page "${otherPage}" already holds ${name}'s output, and shares its variables and styles. Run on that page, or give the spec a new name. --force builds here anyway and replaces those variables and styles.`,

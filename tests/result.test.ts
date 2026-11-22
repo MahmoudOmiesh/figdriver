@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
 import { auditReport, screenFiles, type Audit } from "../cli/result";
 import { starter } from "../cli/starter";
 import { normalize } from "../src/layout";
@@ -19,13 +19,26 @@ describe("--json", () => {
     expect(JSON.parse(stdout)).toEqual({ command: "audit", ok: false, error: expect.stringContaining("No debugging browser on port 1") });
   });
 
-  test("a build prints its result as one JSON object, naming the design by its spec's name, not its folder", () => {
+  test("a build prints its result as one JSON object", () => {
     const { stdout, status } = d2f("build", "examples/lumen", "--json");
     expect(status).toBe(0);
     const result = JSON.parse(stdout);
-    expect(result).toMatchObject({ command: "build", ok: true, design: "Lumen" });
+    expect(result).toMatchObject({ command: "build", ok: true, dir: "examples/lumen" });
     expect(result.files).toContain("examples/lumen/out/plugin/code.js");
-    expect(JSON.parse(readFileSync("examples/lumen/out/design.json", "utf8"))).toEqual({ name: "Lumen" });
+  });
+
+  test("a build never runs the spec, so a spec that prints and throws still bundles, and stdout holds only the result", () => {
+    const dir = mkdtempSync(join(import.meta.dirname, ".loud-"));
+    try {
+      writeFileSync(join(dir, "index.ts"), `import { importDesign } from "design-to-figma";\nconsole.log("spec ran");\nimportDesign({ name: "Loud" } as never);\nthrow new Error("spec ran");\n`);
+      const { stdout, status } = d2f("build", dir, "--json");
+      expect(status).toBe(0);
+      expect(JSON.parse(stdout)).toMatchObject({ command: "build", ok: true });
+      expect(readFileSync(join(dir, "out", `${basename(dir)}.js`), "utf8")).toContain("spec ran");
+      expect(existsSync(join(dir, "out", "design.json"))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test.each([
@@ -37,6 +50,12 @@ describe("--json", () => {
     [["build", "--json"], "build", "Name the design's folder"],
     [["eval", "--json"], "eval", "Pass a script file"],
     [["run", "examples/lumen", "--file", "not a url", "--json"], "run", "neither a Figma file URL nor a file key"],
+    [["toString", "--json"], "toString", "Unknown command"],
+    [["constructor", "--json"], "constructor", "Unknown command"],
+    [["__proto__", "--json"], "__proto__", "Unknown command"],
+    [["--help", "--json"], "", "Run it without --json"],
+    [["audit", "tests", "--json"], "audit", "d2f run tests"],
+    [["parity", "tests", "--json"], "parity", "d2f run tests"],
   ])("d2f %j prints the error object and exits 1", (args, command, error) => {
     const { stdout, status } = d2f(...args);
     expect(status).toBe(1);

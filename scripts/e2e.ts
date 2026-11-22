@@ -15,7 +15,7 @@ const HOME = "Page 1";
 const DRAFT = "Lumen (d2f draft)";
 const temp = join(homedir(), ".cache", `d2f-e2e-${process.pid}`);
 
-type Result = { ok: boolean; error?: string; result?: unknown; outcome?: string; draft?: { id: string } | null };
+type Result = { ok: boolean; error?: string; result?: unknown; outcome?: string; committed?: string[]; draft?: { id: string } | null };
 async function d2f(...args: string[]): Promise<Result> {
   const out = (await Bun.$`bun cli/main.ts ${args} --json`.quiet().nothrow()).stdout.toString();
   return JSON.parse(out);
@@ -183,6 +183,14 @@ const pointsAt = (o: Outside) =>
       "paint style bound to a variable": paint ? current(paint.paints[0]?.boundVariables?.color?.id, variables.has(paint.paints[0]?.boundVariables?.color?.id)) : "deleted",
     };`);
 
+/** The id of the Lumen part each of a person's layers, variables and styles uses. */
+const targetsOf = (o: Outside) =>
+  tab<string[]>(`
+    const o = ${JSON.stringify(o)};
+    const instance = await node(o.instance), rect = await node(o.rect), text = await node(o.text);
+    return [(await instance.getMainComponentAsync()).id, rect.fills[0].boundVariables.color.id, text.textStyleId,
+      Object.values((await figma.variables.getVariableByIdAsync(o.accent)).valuesByMode)[0].id, (await figma.getStyleByIdAsync(o.paint)).paints[0].boundVariables.color.id];`);
+
 try {
   await wipe();
   const first = await run();
@@ -195,6 +203,7 @@ try {
     if (r.outcome !== "replace") return `outcome ${r.outcome}`;
     if (after.roots.length !== before.roots.length || after.roots.some((id) => before.roots.includes(id))) return "the output was not rebuilt";
     if (after.drafts.length) return "it left a draft";
+    if (r.committed?.at(-1) !== "removed the old output") return `it reports ${JSON.stringify(r.committed)} as committed`;
   });
 
   for (const { name, edit, intact } of EDITS) {
@@ -224,12 +233,60 @@ try {
     if (!survives || !still) return "the person's page or its frame is gone";
   });
 
+  await check("an edited draft is kept and renamed, and the next draft goes on a new page", async () => {
+    await tab(EDITS[0].edit);
+    const first = await run();
+    const draft = first.draft?.id;
+    const x = await tab<string>(`
+      const t = (await node("${draft}")).findAll((n) => n.type === "TEXT" && free(n))[0]; await loadFonts(t); t.insertCharacters(0, "Mine: "); return t.id;`);
+    const second = await run();
+    const kept = await tab<{ name: string; owner: string; text: string } | null>(`
+      const p = await node("${draft}"); const t = await node("${x}"); return p && t && { name: p.name, owner: owner(p), text: t.characters };`);
+    // The kept draft and the variables and styles it uses are now a person's, so this check removes them before it ends.
+    await tab(`
+      (await node("${draft}"))?.remove();
+      for (const c of await figma.variables.getLocalVariableCollectionsAsync()) if (!owner(c)) c.remove();
+      for (const s of [...(await figma.getLocalTextStylesAsync()), ...(await figma.getLocalEffectStylesAsync()), ...(await figma.getLocalPaintStylesAsync())]) if (!owner(s)) s.remove();`);
+    await run("--force");
+    if (first.outcome !== "refuse-edited" || second.outcome !== "refuse-edited") return `outcomes ${first.outcome}, ${second.outcome}`;
+    if (!kept) return "the edited draft or its text is gone";
+    if (!kept.text.startsWith("Mine: ")) return "the draft edit is gone";
+    if (kept.name === DRAFT || kept.owner) return `the edited draft is still "${kept.name}", owned by "${kept.owner}"`;
+    if (!second.draft || second.draft.id === draft) return "the new build did not go on a new page";
+  });
+
+  await check("an edit made after the build started is refused, drafted, and kept", async () => {
+    // A build of Lumen takes about a second, too short to edit in reliably, so the edit runs at the last moment before the check.
+    await tab(`globalThis.d2fHook = async (key) => { if (key === "check") globalThis.d2fEdited = await (async () => { ${EDITS[0].edit} })(); };`);
+    const r = await run();
+    const x = await tab<string>("return globalThis.d2fEdited;");
+    const kept = await holds(x, EDITS[0].intact);
+    await run("--force");
+    if (!x) return "the edit did not run";
+    if (r.outcome !== "refuse-edited") return `outcome ${r.outcome}`;
+    if (!kept) return "the edit is gone";
+  });
+
   const outside = await tab<Outside>(OUTSIDE);
   const replaced = await run();
   const moved = await pointsAt(outside);
   for (const [what, where] of Object.entries(moved)) {
     await check(`${what} survives a replace and uses the new part`, async () => (replaced.outcome !== "replace" ? `outcome ${replaced.outcome}` : where === "ok" ? undefined : `it uses ${where}`));
   }
+
+  await check("a replace that fails before it removes the old output undoes every change and drafts the build", async () => {
+    const before = await state();
+    const used = await targetsOf(outside);
+    await tab(`globalThis.d2fHook = (key) => { if (key === "remove") throw new Error("failed on purpose"); };`);
+    const r = await run();
+    const after = await state();
+    const now = await targetsOf(outside);
+    if (r.outcome !== "failed") return `outcome ${r.outcome}`;
+    if (r.committed?.length) return `it reports ${JSON.stringify(r.committed)} as committed`;
+    if (!same(before.roots, after.roots)) return "the output changed";
+    if (!same(used, now)) return `a person's layer, variable or style still uses the new build: ${JSON.stringify(used)} became ${JSON.stringify(now)}`;
+    if (after.drafts.length !== 1 || after.drafts[0] !== r.draft?.id) return "no draft page holds the new build";
+  });
 
   await check("a reference that cannot move blocks the replace", async () => {
     const style = await tab<string>(`

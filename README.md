@@ -2,7 +2,7 @@
 
 Rebuild a web page in Figma the way a designer would hand it over: components with variants and properties, color and spacing variables, text and effect styles, auto layout on every frame. A coding agent drives it from the command line.
 
-It runs Figma's Plugin API inside a logged-in browser tab, so it needs no Figma MCP server, no API token, and no paid plan. The same connection reads any Figma file as JSON, exports its variables as CSS, and edits it: see [Other jobs](#other-jobs).
+It runs Figma's Plugin API inside a logged-in browser tab, so it needs no Figma MCP server, no API token, and no paid plan. The same connection reads any Figma file you can edit as JSON, exports its variables as CSS, and edits it: see [Other jobs](#other-jobs).
 
 ![A source page, its rebuild in Figma, and the pixel diff between them](https://github.com/MahmoudOmiesh/design-to-figma/blob/main/docs/parity.png?raw=true)
 
@@ -14,8 +14,8 @@ Give your coding agent this repo and a prompt like this one:
 
 ```text
 Use the design-to-figma repo to rebuild <URL or path to an HTML file> in my Figma file <link>.
-Read README.md first and follow "Rebuild a page", passing that link as --file to every d2f
-command. I want components with variants for the
+Read README.md first and follow "Rebuild a page", with D2F_FILE set to that link for every
+d2f command. I want components with variants for the
 repeated parts, variables for the page's colors, and auto layout everywhere. Before you call
 it done, show me the exported screens and the parity diff.
 ```
@@ -51,7 +51,7 @@ Each design is a folder you name, relative to where you run the command, such as
 5. **Compare it with the source.** `npx d2f parity <dir> --file <link>` writes one image per section to `<dir>/out/parity/`, each showing source, rebuild, and diff side by side. Where the rebuild and the source differ in size, the area only one of them covers counts as mismatch. Open every image. Done when the diffs show only the faint outlines of text. Figma draws glyphs slightly wider than Chrome, so 1 to 2% mismatch is the floor on text-heavy sections, and a low number can still hide a block that moved.
 6. **Show the person** the PNGs in `<dir>/out/screens/` and the parity images.
 
-A run replaces what an earlier run of the same spec `name` built on the page it builds on, and the variables and styles it made. Layers, variables and styles elsewhere in the file that use those components, variables or styles move to the new ones of the same name. It refuses when that output changed since it was built, when the name already has output on another page, or when such a use has no counterpart in the new build or cannot be moved. Until it replaces, the page it builds on stays as it was. `--force` replaces it anyway, edits included, so ask the person first. To keep edited output, give the spec a new `name`. A draft page that someone adds to is left to them, and the next draft goes on a new page.
+A run replaces what an earlier run of the same spec `name` built on the page it builds on, and the variables and styles it made. Layers, variables and styles elsewhere in the file that use those components, variables or styles move to the new ones of the same name. It refuses when that output changed since it was built, when the name already has output on another page, or when such a use has no counterpart in the new build or cannot be moved. Until it replaces, the page it builds on stays as it was. `--force` replaces it anyway, edits included, so ask the person first. To keep edited output, give the spec a new `name`. A draft page that someone edits is left to them, renamed `<name> (edited draft)`, and the next draft goes on a new page. If a replace fails part way, it undoes what it changed and keeps the build as a draft. The result's `committed` lists any change that stayed.
 
 ## Write the spec
 
@@ -107,7 +107,7 @@ When you write the source page yourself, these choices decide the quality of the
 
 ## Other jobs
 
-- **Read a file and extract its design system.** `npx d2f inspect` prints any Figma file as JSON: its pages, variables with each mode's value, styles, and components with their property keys and ids. `--node <id>` or `--selection` prints layers as a tree. `--css tokens.css` writes the color and number variables as CSS custom properties.
+- **Read a file and extract its design system.** `npx d2f inspect` prints any Figma file you can edit as JSON: its pages, variables with each mode's value, styles, and components with their property keys and ids. `--node <id>` or `--selection` prints layers as a tree. `--css tokens.css` writes the color and number variables as CSS custom properties. A view-only file has no Plugin API, so it cannot be inspected: `npx d2f shot out/tab.png` saves a screenshot of its tab instead.
 - **Edit a file.** [docs/recipes.md](docs/recipes.md) holds tested `npx d2f eval` scripts that change a text, swap a variant, bind a fill to a variable, place an instance, and build a new screen from the file's own components and variables. Read [docs/figma-api.md](docs/figma-api.md) before you write your own.
 - **Design something new.** Write the design as an HTML page that follows [Prepare the page](#prepare-the-page). Then capture it, write the spec, and run it as in [Rebuild a page](#rebuild-a-page). `npx d2f example <dir>` copies a complete design to start from.
 - **Figma Make embeds.** `npx d2f capture <dir>` with no source captures the Make preview running in the open file, which has no layers of its own.
@@ -117,7 +117,7 @@ When you write the source page yourself, these choices decide the quality of the
 ## Trust and safety
 
 - While the debugging browser runs, any program on this computer can drive its logged-in Figma session through the debugging port. The port listens on 127.0.0.1 only.
-- Specs and `npx d2f eval` scripts run with the person's Figma permissions. Run only code you trust.
+- d2f runs a spec only inside the Figma tab: `build` and `run` bundle it without running it on this computer. Specs and `npx d2f eval` scripts run there with the person's Figma permissions. Run only code you trust.
 - `npx d2f capture` loads the page in a throwaway browser context without the Figma login, and deletes the context afterwards.
 - The Figma login lives in its own profile at `~/.cache/design-to-figma-profile`. Delete that folder to log out and clear it.
 - Close the browser to end the session.

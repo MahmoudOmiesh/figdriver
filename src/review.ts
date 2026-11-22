@@ -163,11 +163,11 @@ function propertiesOf(x: object) {
 }
 
 /**
- * Changes when anything a person can edit in `roots` changes, or in `owner`'s variables and styles, or in the flows that start in
- * `roots`. Figma's own REST representation of each root holds every node property except vector paths.
+ * Changes when anything a person can edit in `roots` changes, or in `owner`'s variables and styles other than those in `skip`, or in
+ * the flows that start in `roots`. Figma's own REST representation of each root holds every node property except vector paths.
  */
-export async function fingerprintOf(roots: SceneNode[], owner: string) {
-  const mine = ownedBy(owner);
+export async function fingerprintOf(roots: SceneNode[], owner: string, skip: ReadonlySet<string> = new Set()) {
+  const mine = (x: VariableCollection | BaseStyle) => ownedBy(owner)(x) && !skip.has(x.id);
   const nodes = roots.flatMap((r) => [r, ...("findAll" in r ? r.findAll() : [])]);
   const ids = new Set(nodes.map((n) => n.id));
   const page = roots[0]?.parent;
