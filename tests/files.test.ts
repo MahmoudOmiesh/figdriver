@@ -12,9 +12,9 @@ import {
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { packagePath, resolveImport } from "../cli/resolve";
-import { serve, servedFile, STABLE_ORIGIN } from "../cli/serve";
-import { swapIn } from "../cli/swap";
+import { packagePath, resolveImport } from "../cli/bundle";
+import { serve, servedFile, STABLE_ORIGIN } from "../cli/capture";
+import { swapIn } from "../cli/fs";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "figwright-files-")));
 

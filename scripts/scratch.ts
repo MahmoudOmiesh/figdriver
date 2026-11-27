@@ -1,5 +1,4 @@
-// Empties a scratch file for `bun run pin`. Refuses a file that holds anything figwright did not build.
-import { ownerOf } from "./owned";
+import { ownerOf } from "../src/figma/owned";
 
 async function wipe() {
   const foreign: string[] = [];

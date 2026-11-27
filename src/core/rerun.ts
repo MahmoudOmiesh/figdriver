@@ -1,22 +1,15 @@
-// Whether a run replaces an earlier run's output, what becomes of its drafts, and how a replace takes its steps back.
-import type { HookKey } from "./protocol";
+import type { HookKey, Outcome } from "./protocol";
+
+export type { Outcome };
 
 export type Observed = {
-  /** A page other than this one that holds output of the same name. Variables and styles are shared with it. */
   otherPage?: string;
-  /** The output on this page no longer matches the fingerprint stored when it was built. */
   edited: boolean;
-  /** Layers outside the output that use a component, variable or style of it the new build has no counterpart for. */
   inUse: string[];
-  /** Layers outside the output that use a part whose name another part of either build shares, so its counterpart is unknown. */
   ambiguous: string[];
-  /** The new build has no fallbacks, no unknown text placeholders, no lost content and no audit problems. */
   clean: boolean;
   force: boolean;
 };
-
-/** "failed" is a replace that threw part way, which `decide` never returns. */
-export type Outcome = "replace" | "refuse-other-page" | "refuse-edited" | "refuse-in-use" | "keep-and-draft" | "failed";
 
 export function decide({ otherPage, edited, inUse, ambiguous, clean, force }: Observed): Exclude<Outcome, "failed"> {
   if (otherPage && !force) return "refuse-other-page";
@@ -28,16 +21,8 @@ export function decide({ otherPage, edited, inUse, ambiguous, clean, force }: Ob
   return clean && !ambiguous.length ? "replace" : "keep-and-draft";
 }
 
-/**
- * A use of the output from outside it. `key` names the counterpart that can take it over, such as `component:Button/Style=Primary`,
- * and is null when the use cannot move.
- */
 export type Use = { what: string; where: string; key: string | null };
 
-/**
- * The uses a build cannot take over, one line each. `inUse` has no counterpart or cannot move. `ambiguous` uses a part whose key two
- * parts of either build share.
- */
 export function blockers(uses: Use[], counterparts: string[], previous: string[]) {
   const count = (keys: string[]) => keys.reduce((n, k) => n.set(k, (n.get(k) ?? 0) + 1), new Map<string, number>());
 
@@ -53,7 +38,6 @@ export function blockers(uses: Use[], counterparts: string[], previous: string[]
   };
 }
 
-/** The owner, design and page name of a build that did not replace `name`'s output. */
 export const drafted = (name: string) => `${name} (figwright draft)`;
 
 export function why(
@@ -78,10 +62,6 @@ export function why(
   return `${reason} ${kept}`;
 }
 
-/**
- * An unchanged draft goes, unless something elsewhere uses what the unchanged drafts hold. Every other draft stays as a person's. The
- * drafts' variables and styles go only when no draft stays to use them.
- */
 export function cleanup<P>(drafts: { page: P; unchanged: boolean }[], used: boolean) {
   const remove = used ? [] : drafts.flatMap((d) => (d.unchanged ? [d.page] : []));
   const letGo = drafts.flatMap((d) => (remove.includes(d.page) ? [] : [d.page]));
@@ -89,13 +69,8 @@ export function cleanup<P>(drafts: { page: P; unchanged: boolean }[], used: bool
   return { remove, letGo, removeParts: !letGo.length };
 }
 
-/** A step of a replace, with how to take it back. `done` says what it changed, for a failure to report while it stays. */
 export type Step = { key: HookKey; done: string; run(): void | Promise<void>; undo(): void | Promise<void> };
 
-/**
- * Runs each step after calling `hook` with its key, then `last`. When any throws, undoes the steps that ran, latest first, and stops at
- * the first undo that throws. `stayed` lists the `done` of each step still in effect.
- */
 export async function transact(
   steps: Step[],
   hook: (key: HookKey) => void | Promise<void>,

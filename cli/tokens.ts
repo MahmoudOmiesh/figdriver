@@ -1,15 +1,12 @@
-// A Figma file's color and number variables as CSS custom properties, for `figwright inspect --css`.
-import type { Collection, Value } from "../src/figma/read";
+import type { Collection, Value } from "../src/core/protocol";
 
-/** Lowercase, with each run of characters other than a-z, 0-9, - and _ as one dash: "Brand/Primary 500" gives "brand-primary-500". */
 export const slug = (name: string) =>
   name
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, "-")
     .replace(/^-+|-+$/g, "");
 
-/** Variables scoped only to these take bare numbers. Other numbers are pixels. */
-const UNITLESS = new Set<VariableScope>(["FONT_WEIGHT", "OPACITY"]);
+const UNITLESS = new Set(["FONT_WEIGHT", "OPACITY"]);
 
 type Variable = Collection["variables"][number];
 

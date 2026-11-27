@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "design-to-figma",
+      "name": "figwright",
       "dependencies": {
         "esbuild-wasm": "^0.28.2",
         "pngjs": "^7.0.0",

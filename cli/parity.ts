@@ -1,14 +1,21 @@
-// Image comparison for `figwright parity`: a section of the source page beside its rebuild and the pixels where they differ.
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { PNG } from "pngjs";
+import type { SectionShot } from "../src/core/protocol";
+import {
+  Problem,
+  slug,
+  type BuiltDesign,
+  type FileRef,
+  type PageRef,
+  type ParityResult,
+  type ParitySection,
+} from "./result";
 
-/** A pixel differs when any of its channels is more than 10% apart, as ImageMagick's `compare -metric AE -fuzz 10%` counts. */
+// Match ImageMagick's `compare -metric AE -fuzz 10%` channel threshold.
 const FUZZ = 0.1 * 255;
-
-/** ImageMagick's default diff tints: differing pixels go red, the rest fade toward white. */
 const HIGHLIGHT = [241, 0, 30];
 const LOWLIGHT = [255, 255, 255];
 
-/** The w×h region of `png` at (x, y), flattened onto white. Whatever falls outside the image is white. */
 function region(png: PNG, x: number, y: number, w: number, h: number) {
   const out = new PNG({ width: w, height: h });
   out.data.fill(255);
@@ -25,10 +32,6 @@ function region(png: PNG, x: number, y: number, w: number, h: number) {
   return out;
 }
 
-/**
- * Crops the page to the section's box and compares it with the rebuild over the union of both sizes, so area only one of them
- * covers counts as mismatch. Returns `source | rebuilt | diff` side by side, the share of pixels that differ, and the compared size.
- */
 export function compareSection(page: PNG, [x, y, w, h]: number[], rebuilt: PNG) {
   const [cw, ch] = [Math.max(w, rebuilt.width), Math.max(h, rebuilt.height)];
   const source = region(page, x, y, w, h);
@@ -56,5 +59,72 @@ export function compareSection(page: PNG, [x, y, w, h]: number[], rebuilt: PNG) 
     sheet: PNG.sync.write(sheet),
     mismatch: differing / (cw * ch),
     compared: [cw, ch] satisfies [number, number],
+  };
+}
+
+export async function runParity(
+  dir: string,
+  build: BuiltDesign,
+  loadSections: (nodes: string[]) => Promise<readonly [FileRef, PageRef, SectionShot[]]>,
+  say: (line: string) => void,
+): Promise<ParityResult> {
+  const reference = `${dir}/ref/page.png`;
+
+  if (!existsSync(reference))
+    throw new Problem(
+      `No ${reference}. \`figwright capture\` saves one from a URL or file. For a Figma Make embed, export the CODE_INSTANCE node with \`figwright shot ${reference} <id>\` (see skills/figwright/references/figma-api.md).`,
+    );
+
+  const [file, page, found] = await loadSections(build.nodes);
+
+  if (!found.length)
+    throw new Problem(
+      `The build of "${build.name}" on page "${build.page.name}" holds no sections. Build it again: figwright run ${dir} --file ${file.key}`,
+    );
+  say(
+    `Comparing the build of ${build.name} that the last run left on page "${build.page.name}"${build.owner === build.name ? "" : ", its draft"}.`,
+  );
+
+  const out = `${dir}/out/parity`;
+  rmSync(out, { recursive: true, force: true });
+  mkdirSync(out, { recursive: true });
+  const source = PNG.sync.read(readFileSync(reference));
+
+  const sections: ParitySection[] = found.map((section, i) => {
+    const box = section.box.map(Math.round);
+    const rebuilt = PNG.sync.read(Buffer.from(section.png, "base64"));
+    const { sheet, mismatch, compared } = compareSection(source, box, rebuilt);
+    const path = `${out}/${i + 1}-${slug(section.name.replace(/^Section\//, ""))}.png`;
+    writeFileSync(path, sheet);
+
+    return {
+      name: section.name,
+      id: section.id,
+      source: [box[2], box[3]],
+      rebuilt: [rebuilt.width, rebuilt.height],
+      compared,
+      mismatch,
+      file: path,
+    };
+  });
+
+  for (const p of sections)
+    say(
+      `${p.name}  source ${p.source.join("×")}, rebuilt ${p.rebuilt.join("×")}, ${(100 * p.mismatch).toFixed(2)}% differs  ${p.file}`,
+    );
+  say(
+    "Each file shows source | rebuilt | diff over the larger of the two sizes. Read the images: a low percentage can still hide a shifted block.",
+  );
+
+  return {
+    command: "parity",
+    ok: true,
+    design: build.name,
+    build,
+    file,
+    page,
+    sections,
+    warnings: [],
+    files: sections.map((p) => p.file),
   };
 }

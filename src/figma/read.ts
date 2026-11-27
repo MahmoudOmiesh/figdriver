@@ -1,22 +1,7 @@
-// Reads any Figma file for `figwright inspect`, leaving out defaults and empty lists so an agent can read the JSON whole.
 import { hexOf } from "../core/css";
+import type { Collection, EffectSummary, Inventory, Layer, PaintSummary, Value } from "../core/protocol";
 
-/** A variable's value in one mode. A color is `#rrggbb`, or `#rrggbbaa` when translucent. An alias names the variable it points to. */
-export type Value = string | number | boolean | { alias: string };
-
-export type Collection = {
-  name: string;
-  id: string;
-  /** Mode names, the default mode first. */
-  modes: string[];
-  variables: {
-    name: string;
-    id: string;
-    type: VariableResolvedDataType;
-    values: Record<string, Value>;
-    scopes?: VariableScope[];
-  }[];
-};
+export type { Collection, Value };
 
 const round = (v: number) => Math.round(v * 100) / 100;
 const some = <T>(list: T[]) => (list.length ? list : undefined);
@@ -32,7 +17,6 @@ const colorOf = (c: RGB | RGBA, opacity = 1) => {
     : hexOf(c);
 };
 
-/** Looks up variable and style names by id, once each. Library variables and styles resolve too. */
 function names() {
   const cache = new Map<string, Promise<string | undefined>>();
 
@@ -54,7 +38,7 @@ function names() {
 
 type Names = ReturnType<typeof names>;
 
-async function paintOf(p: Paint, name: Names) {
+async function paintOf(p: Paint, name: Names): Promise<PaintSummary> {
   const visible = p.visible === false ? false : undefined;
 
   if (p.type === "SOLID") {
@@ -82,7 +66,7 @@ const paintsOf = (ps: readonly Paint[] | PluginAPI["mixed"], name: Names) =>
       ? Promise.all(ps.map((p) => paintOf(p, name)))
       : Promise.resolve(undefined);
 
-const effectOf = (e: Effect) => ({
+const effectOf = (e: Effect): EffectSummary => ({
   type: e.type,
   visible: e.visible ? undefined : false,
   color: "color" in e ? colorOf(e.color) : undefined,
@@ -94,7 +78,6 @@ const effectOf = (e: Effect) => ({
 const unitOf = (v: LineHeight | LetterSpacing) =>
   "value" in v ? `${round(v.value)}${v.unit === "PIXELS" ? "px" : "%"}` : undefined;
 
-/** The fields bound to variables, other than paints, by variable name. */
 async function boundOf(bound: SceneNodeMixin["boundVariables"] | TextStyle["boundVariables"], name: Names) {
   const out: Record<string, string | undefined> = {};
 
@@ -107,21 +90,27 @@ async function boundOf(bound: SceneNodeMixin["boundVariables"] | TextStyle["boun
   return Object.keys(out).length ? out : undefined;
 }
 
-/** The file's pages, variables with each mode's value, styles, and components, with the ids a script needs. */
-export async function inventory() {
+export async function inventory(): Promise<Inventory> {
   const name = names();
 
   for (const page of figma.root.children) await page.loadAsync();
   const variables = new Map((await figma.variables.getLocalVariablesAsync()).map((v) => [v.id, v]));
 
-  const value = async (v: VariableValue): Promise<Value> =>
-    !(v instanceof Object)
-      ? v
-      : "id" in v
-        ? { alias: (await name.variable(v.id)) ?? v.id }
-        : "r" in v
-          ? colorOf(v)
-          : JSON.stringify(v);
+  const value = async (v: VariableValue): Promise<Value> => {
+    if (Object(v) !== v) {
+      // SAFETY: primitive VariableValue values are string, number, or boolean.
+      return v as string | number | boolean;
+    }
+
+    // SAFETY: non-primitive VariableValue values are VariableAlias, RGB, or RGBA objects.
+    const obj = v as VariableAlias | RGB | RGBA;
+
+    return "id" in obj
+      ? { alias: (await name.variable(obj.id)) ?? obj.id }
+      : "r" in obj
+        ? colorOf(obj)
+        : JSON.stringify(obj);
+  };
 
   const collections: Collection[] = [];
 
@@ -215,11 +204,7 @@ export async function inventory() {
   };
 }
 
-/**
- * The nodes named by id, or the selection, as trees `depth` levels deep. An instance below a root shows its main and property
- * values, not its layers: name the instance's id to read inside it.
- */
-export async function layers(ids: string[], selection: boolean, depth: number) {
+export async function layers(ids: string[], selection: boolean, depth: number): Promise<Layer[]> {
   const name = names();
   const roots: BaseNode[] = selection ? [...figma.currentPage.selection] : [];
 
@@ -238,7 +223,7 @@ export async function layers(ids: string[], selection: boolean, depth: number) {
       selection ? "Nothing is selected in the open file." : "Name a node with --node <id>, or pass --selection.",
     );
 
-  const describe = async (n: BaseNode) => {
+  const describe = async (n: BaseNode): Promise<Layer> => {
     if (n.type === "PAGE") await n.loadAsync();
     const parent = n.parent;
 
@@ -332,25 +317,25 @@ export async function layers(ids: string[], selection: boolean, depth: number) {
             ? await Promise.all(
                 n
                   .getStyledTextSegments(["textStyleId"])
-                  .map(async (s) => [s.start, s.end, s.textStyleId ? await name.style(s.textStyleId) : null]),
+                  .map(async (s) => [s.start, s.end, s.textStyleId ? await name.style(s.textStyleId) : null] as const),
               )
             : n.textStyleId
               ? await name.style(n.textStyleId)
               : undefined,
       font:
         n.type === "TEXT" && !n.textStyleId && n.fontName !== figma.mixed
-          ? [n.fontName.family, n.fontName.style, n.fontSize]
+          ? [n.fontName.family, n.fontName.style, n.fontSize === figma.mixed ? "MIXED" : n.fontSize]
           : undefined,
-      main: main && {
-        name: set ? `${set.name}/${main.name}` : main.name,
-        id: main.id,
-        remote: main.remote || undefined,
-      },
+      main: main
+        ? {
+            name: set ? `${set.name}/${main.name}` : main.name,
+            id: main.id,
+            remote: main.remote || undefined,
+          }
+        : undefined,
       properties: values.length ? Object.fromEntries(values) : undefined,
     };
   };
-
-  type Layer = Awaited<ReturnType<typeof describe>> & { children?: Layer[]; childCount?: number };
 
   const walk = async (n: BaseNode, level: number): Promise<Layer> => {
     const o = await describe(n);

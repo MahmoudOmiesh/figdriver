@@ -1,5 +1,5 @@
 {
   "extends": "./tsconfig.json",
-  "compilerOptions": { "lib": ["ES2023"], "types": ["node", "@figma/plugin-typings"] },
+  "compilerOptions": { "lib": ["ES2023"], "types": ["node"] },
   "include": ["cli"]
 }

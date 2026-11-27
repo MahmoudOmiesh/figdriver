@@ -42,6 +42,9 @@
     ".": {
       "types": "./index.d.ts",
       "default": "./index.js"
+    },
+    "./result": {
+      "types": "./cli/result.ts"
     }
   },
   "scripts": {

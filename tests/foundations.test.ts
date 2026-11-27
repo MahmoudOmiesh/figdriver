@@ -148,23 +148,7 @@ test("shadows become elevations numbered from the tightest blur, colored by toke
   expect(Object.keys(elevations)).toHaveLength(2);
 });
 
-/** Runs `colorTokens` in a worker, so a var() loop that never ends fails the test instead of hanging it. */
-function colorsInWorker(tokens: Record<string, string>): Promise<Record<string, string>> {
-  const code = `import { colorTokens } from ${JSON.stringify(import.meta.resolve("../src/core/foundations"))}; postMessage(colorTokens(${JSON.stringify(tokens)}).colors);`;
-  const worker = new Worker(URL.createObjectURL(new Blob([code], { type: "application/typescript" })));
-  let timer: ReturnType<typeof setTimeout> | undefined;
-
-  return new Promise<Record<string, string>>((resolve, reject) => {
-    timer = setTimeout(() => reject(new Error("colorTokens never returned")), 2000);
-    worker.onmessage = (e) => resolve(e.data);
-    worker.onerror = (e) => reject(e.error ?? new Error(e.message));
-  }).finally(() => {
-    clearTimeout(timer);
-    worker.terminate();
-  });
-}
-
-test("a reference to a token the page never declares, or two tokens that point at each other, get no variable, and the rest still do", async () => {
+test("a reference to a token the page never declares, or two tokens that point at each other, get no variable, and the rest still do", () => {
   expect(colorTokens({ primary: "var(--missing)", background: "#ffffff" }).colors).toEqual({ background: "#ffffff" });
-  expect(await colorsInWorker({ a: "var(--b)", b: "var(--a)", ink: "#000000" })).toEqual({ ink: "#000000" });
+  expect(colorTokens({ a: "var(--b)", b: "var(--a)", ink: "#000000" }).colors).toEqual({ ink: "#000000" });
 });

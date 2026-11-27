@@ -1,10 +1,7 @@
-// Parsers for the computed CSS values a snapshot carries, and the colors variables hold. Pure: no Figma calls.
-
 export type RGB = { r: number; g: number; b: number };
 
 export type RGBA = RGB & { a: number };
 
-/** The shape of Figma's GradientPaint that a linear CSS gradient fills in. */
 export type LinearGradient = {
   type: "GRADIENT_LINEAR";
   gradientTransform: [[number, number, number], [number, number, number]];
@@ -26,7 +23,6 @@ export const hexOf = (c: RGB) =>
     )
     .join("")}`;
 
-/** A CSS number, percentage or angle as a plain number. `percent` is what 100% stands for. "none" reads as 0. */
 function channel(v: string, percent = 1) {
   if (v === "none") return 0;
 
@@ -43,7 +39,6 @@ function channel(v: string, percent = 1) {
 
 const encode = (c: number) => Math.min(1, Math.max(0, c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055));
 
-/** OKLab to sRGB, clipped to the sRGB gamut, as Chromium clips when it paints. */
 function fromOklab(L: number, a: number, b: number) {
   const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
   const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
@@ -63,7 +58,6 @@ function fromHsl(h: number, s: number, l: number) {
   return { r: f(0), g: f(8), b: f(4) };
 }
 
-/** A color as Chromium computes it: rgb(), hex, oklch(), oklab(), hsl() or transparent. Other forms give undefined. */
 export function parseColor(css: string): RGBA | undefined {
   const fn = css.match(/^(rgba?|hsla?|oklch|oklab)\(([^)]+)\)$/);
 
@@ -90,7 +84,6 @@ export function parseColor(css: string): RGBA | undefined {
   if (css === "transparent") return { r: 0, g: 0, b: 0, a: 0 };
 }
 
-/** Splits on commas that are not inside parentheses. */
 export function splitTop(s: string) {
   const out: string[] = [];
 
@@ -132,10 +125,6 @@ function angleOf(arg: string, w: number, h: number) {
   return (Math.atan2(x * h, -y * w) * 180) / Math.PI;
 }
 
-/**
- * One `linear-gradient()` layer as a Figma paint for a `w` by `h` box. Other layers, and gradients with a calc() position or a color
- * it cannot parse, give undefined.
- */
 export function gradientOf(layer: string, w: number, h: number): LinearGradient | undefined {
   const body = layer.match(/^linear-gradient\((.*)\)$/)?.[1];
 
@@ -211,7 +200,6 @@ export function gradientOf(layer: string, w: number, h: number): LinearGradient 
 const SHADOW =
   /^((?:rgba?|hsla?|oklch|oklab)\([^)]+\)|#[0-9a-f]{3,6}) (-?[\d.]+)px (-?[\d.]+)px ([\d.]+)px(?: (-?[\d.]+)px)?$/;
 
-/** A computed `box-shadow` with a single outer layer. Multi-layer and inset shadows give undefined. */
 export function shadowOf(css: string): { color: RGBA; y: number; radius: number } | undefined {
   const m = css.match(SHADOW);
 

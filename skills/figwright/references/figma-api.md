@@ -1,82 +1,68 @@
-# Working in Figma through the Plugin API
+# Figma Plugin API reference
 
-Read this before writing a `npx figwright eval` script or changing the code that builds nodes. Each item cost an earlier session at least one failed attempt. `eval` writes, so it needs the file: the commands below assume `FIGWRIGHT_FILE=<the file's URL or key>` is set. They use npm's `npx figwright`. With another package manager, run it as `pnpm exec figwright`, `yarn figwright`, or `bunx figwright`.
+Plugin API behaviors that differ from browser or DOM assumptions. Consult this before writing `figwright eval` scripts or changing node-building code in `src/figma/`.
 
-## Before you edit a file a person owns
+### Access
 
-- **Save a restore point.** `npx figwright eval -e 'figma.saveVersionHistoryAsync("Before figwright")'`.
-- **Record what you do not own.** List the top-level nodes with their ids, positions, and sizes before you start. It is the only way to put things back if someone asks.
-  `npx figwright eval -e 'figma.currentPage.children.map((n) => [n.id, n.type, n.name, n.x, n.y, n.width, n.height, n.visible])'`
-- **Check who else is in the file** with `npx figwright doctor` before you blame your own code for a change. Collaborators and other tools edit the same file. `doctor` also shows a figwright write still running in the tab, and a second `run` or `eval` refuses until it ends.
+- FigJam boards use the same workflow and report `figma.editorType === "figjam"`.
 
-## Behaviours that surprise
+### Plugin data
 
-**Access**
+- `clone()` and canvas duplication copy shared plugin data. A duplicated figwright node still reports the original owner.
+- An `INSTANCE` inherits shared plugin data from its main component. Skip `INSTANCE` nodes when searching for figwright-owned output.
 
-- `figma` is undefined until the file has loaded, and stays undefined when the account can only view the file. The commands wait 20 seconds for it. When it never appears, `npx figwright shot out/tab.png` shows which case it is: a view-only file says so in a banner.
-- FigJam boards work the same way. `figma.editorType` is `"figjam"` there.
+### Results and serialization
 
-**Plugin data**
+- `node.exportAsync({ format: "JSON_REST_V1" })` returns the node's REST representation without vector paths. Read `vectorNetwork` for vector geometry.
+- `figma.variables.getVariableByIdAsync` still resolves removed variables. Check `getLocalVariablesAsync()` to confirm a variable still exists.
+- `figma.mixed` is a Symbol. `figwright eval` serializes it as `"MIXED"`.
+- Return JSON-serializable values (ids, numbers, strings, plain objects) from `eval`, not live Figma node proxies.
+- Check `"characters" in node` (or `node.type === "TEXT"`) before reading `characters`.
 
-- `clone()`, and duplicating on the canvas, copy shared plugin data. A copy of figwright output still belongs to the run that built it.
-- An instance reads the shared plugin data of its main component. A person's instance of a figwright component reads as figwright output, so skip `INSTANCE` nodes when you look for output by owner.
+### Text
 
-**Results**
-
-- `node.exportAsync({ format: "JSON_REST_V1" })` returns the node's complete REST representation, without vector paths. Read `vectorNetwork` for those.
-- `figma.variables.getVariableByIdAsync` still returns a variable after it, or its collection, was removed. Look in `getLocalVariablesAsync()` to tell whether it exists.
-- `figma.mixed` is a Symbol. `npx figwright eval` returns it as `"MIXED"`.
-- An eval result must be data. Return ids and fields, not nodes.
-- Some nodes have no `name` or no `characters`. Guard before calling string methods on them.
-
-**Text**
-
-- Load a font before setting `characters` or `fontName`: `await figma.loadFontAsync(node.fontName)`. For mixed text, load every font from `node.getRangeAllFontNames(0, node.characters.length)`.
-- Families spell their styles differently: "Semi Bold" in Inter, "SemiBold" in Readex Pro. List a family's styles with
+- Load fonts before setting `characters` or `fontName`: `await figma.loadFontAsync(node.fontName)`. For mixed-style text, load every font returned by `node.getRangeAllFontNames(0, node.characters.length)`.
+- Font style names vary by family (`"Semi Bold"` in Inter, `"SemiBold"` in Readex Pro). List a family's styles with:
   `npx figwright eval -e '(async () => (await figma.listAvailableFontsAsync()).filter((f) => f.fontName.family === "Readex Pro").map((f) => f.fontName.style))()'`
-- To change text and keep its styling, use `insertCharacters(index, text, "BEFORE")` and `deleteCharacters`. Setting `characters` resets mixed styles.
-- Setting `textTruncation` resets `maxLines` to 1, so set the truncation first.
-- Figma draws glyphs slightly wider and lines about 1px taller than Chrome. Single-line text must hug its content, or it wraps.
+- Assigning `characters` resets mixed text styles. To preserve styles, call `insertCharacters(0, text, "AFTER")` at index `0` (or `"BEFORE"` at `index > 0`) and delete the old range with `deleteCharacters`.
+- Setting `textTruncation` resets `maxLines` to `1`. Set `textTruncation` before `maxLines`.
+- Figma renders glyphs slightly wider and lines about 1px taller than Chromium. Single-line text nodes must hug their content (`textAutoResize = "WIDTH_AND_HEIGHT"`) or they wrap.
 
-**Layout**
+### Layout
 
-- Setting `layoutMode` makes a frame hug. Set the sizing mode before `resize()`, or the size is lost.
-- `layoutSizingHorizontal = "FILL"` works only once the node sits in an auto-layout parent. Append first.
-- Grid tracks created while the grid hugs default to `HUG`. Switch the columns to `FLEX` once the grid has a width.
-- Padding cannot be negative.
-- Sections resize with `resizeWithoutConstraints`.
-- A mirrored node shows as a rotation of -180 with a negative determinant. Set `relativeTransform` to fix it.
+- Setting `layoutMode` resets `primaryAxisSizingMode` and `counterAxisSizingMode` to `"AUTO"`. Set sizing modes before calling `resize()`, or the explicit size is lost.
+- `layoutSizingHorizontal = "FILL"` throws until the node is a child of an auto-layout frame. Append the child first.
+- Grid tracks created while the grid hugs default to `HUG`. Switch columns to `FLEX` after setting the grid's width.
+- Use non-negative padding values; Figma throws on negative padding. Emulate negative offsets with parent padding or absolute positioning.
+- Resize `SECTION` nodes with `resizeWithoutConstraints`.
+- A mirrored node appears with rotation `-180` and a negative transform determinant. Fix it by setting `relativeTransform`.
 
-**Components**
+### Components
 
-- An instance whose text equals the component property's default carries no override and follows the main. Give text properties a placeholder default so real labels stay independent.
-- A TEXT or INSTANCE_SWAP property shared across variants gives every variant the first variant's value. Compare an override against the instance, not against the source element.
-- Setting a TEXT property rewrites the layer in one style. Leave mixed-style text unbound.
-- `isExposedInstance` throws unless the instance already sits inside its component.
+- An instance whose text equals the component property's default carries no override and updates whenever the main component changes. Give `TEXT` properties a placeholder default so instance labels stay independent.
+- A `TEXT` or `INSTANCE_SWAP` property shared across variants copies the first variant's value to every variant. Compare overrides against the live instance node, not against the source element.
+- Swapping a nested icon via an `INSTANCE_SWAP` property (`setProperties`) drops color overrides on the icon and renames the layer. Snapshot and reapply icon fill or stroke overrides after calling `setProperties`.
+- Calling `instance.rescale()` detaches text styles inside the instance. Create a size variant or draw an explicit frame instead of rescaling instances that hold styled text.
+- Binding a `TEXT` property rewrites the text node in a single style. Leave mixed-style text unbound.
+- `isExposedInstance` throws unless the instance is already inside its parent component.
 
-**Prototypes**
+### Prototypes
 
-- A page holds one flow per start node. Setting `flowStartingPoints` with two flows at one node throws "Found duplicate input nodeIds".
-- Giving a top-level frame its first reaction makes Figma start a flow there. Replace that flow, rather than add a second one at the frame.
+- A page allows one flow starting point per node. Passing duplicate `nodeId` entries to `flowStartingPoints` throws `"Found duplicate input nodeIds"`.
+- Adding the first reaction to a top-level frame automatically creates a flow starting point there. Replace that entry instead of appending a duplicate.
 
-**Paints and effects**
+### Paints and effects
 
-- Instances draw a variable-bound paint at full opacity, whatever the main sets. Keep translucent colors as raw paints.
-- A `BACKGROUND_BLUR` effect needs `blurType`.
+- Pass the variable's resolved RGB as the base color in `figma.variables.setBoundVariableForPaint`. If you pass `{ r: 0, g: 0, b: 0 }` and bind an instance override to the same variable as its main component, Figma renders the base color (black) instead of the variable color.
+- Instances render variable-bound solid paints at 100% opacity regardless of the main component's paint opacity. Keep translucent colors as raw paints.
+- A `BACKGROUND_BLUR` effect requires `blurType`.
 
-**Figma Make embeds**
+### Figma Make embeds
 
-- The embed is a `CODE_INSTANCE` node. It has no `resize`, and a screenshot of its iframe fails, but `exportAsync` works.
-- To get the reference image that `npx figwright parity` needs, export the embed before the first run hides it:
+- A Make embed is a `CODE_INSTANCE` node. It has no `resize` method and iframe screenshots fail, but `exportAsync` succeeds.
+- Export the reference PNG for `figwright parity` before the first run hides the embed:
 
-  ```bash
-  npx figwright eval -e 'figma.currentPage.findOne((n) => n.type === "CODE_INSTANCE").id'
-  npx figwright shot <dir>/ref/page.png <id>
-  ```
-
-## Checking a change
-
-- Export the node you changed and open the image: `npx figwright shot out/check.png <node-id> --scale 0.5`.
-- After regenerating content, search the file for strings you had already fixed. A regeneration from an older script brings them back.
-- Remove one import's nodes from the current page by name. Its variables and styles stay until the next run of that name replaces them:
-  `npx figwright eval -e '(() => { for (const n of figma.currentPage.children) if (n.type !== "INSTANCE" && n.getSharedPluginData("figwright", "owner") === "Acme") n.remove(); })()'`
+```bash
+npx figwright eval -e 'figma.currentPage.findOne((n) => n.type === "CODE_INSTANCE").id'
+npx figwright shot <dir>/ref/page.png <id>
+```

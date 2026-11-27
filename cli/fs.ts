@@ -1,10 +1,33 @@
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
-/**
- * Moves each staged path over its destination. If a move fails, every destination gets back what it held and the error is rethrown;
- * if that fails too, the old files stay in the .figwright-old- folder.
- */
+export const isFile = (path: string) => statSync(path, { throwIfNoEntry: false })?.isFile();
+
+export function write(file: string, data: string | Uint8Array) {
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, data);
+}
+
+// Copies file by file because cpSync cannot read the zip archives Yarn Plug'n'Play installs packages into.
+export function copy(from: string, to: string, skip: RegExp) {
+  for (const entry of readdirSync(from, { withFileTypes: true })) {
+    if (skip.test(entry.name)) continue;
+
+    if (entry.isDirectory()) copy(join(from, entry.name), join(to, entry.name), skip);
+    else write(join(to, entry.name), readFileSync(join(from, entry.name)));
+  }
+}
+
 export function swapIn(moves: [from: string, to: string][]) {
   if (!moves.length) return;
   const base = dirname(resolve(moves[0][1]));

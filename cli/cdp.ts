@@ -1,26 +1,19 @@
-// The debugging browser: launching it, finding its tabs, and evaluating code in them over the Chrome DevTools Protocol.
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Problem } from "./result";
 
-export { Problem };
-
-/** The tab did not answer in time. What it was asked to do may still be running there. */
 class Timeout extends Problem {}
 
 const PORT = process.env.CDP_PORT ?? "9333";
 
-/** Loopback only: the debugging port drives the logged-in Figma session. */
+// Loopback only: the debugging port drives the logged-in Figma session.
 const BASE = `http://127.0.0.1:${PORT}`;
-
-/** Holds the Figma login, apart from the user's everyday browser profile. */
 const PROFILE = join(homedir(), ".cache", "figwright-profile");
 
-/** Names looked up on the PATH, then the default install locations on macOS and Windows. */
-const BROWSERS = [
+const SYSTEM_BROWSERS = [
   "helium-browser",
   "chromium",
   "chromium-browser",
@@ -43,20 +36,91 @@ const BROWSERS = [
   ),
 ];
 
+const PLAYWRIGHT_CANDIDATES = [
+  "chrome-linux64/chrome",
+  "chrome-linux/chrome",
+  "chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+  "chrome-mac/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+  "chrome-mac/Chromium.app/Contents/MacOS/Chromium",
+  "chrome-win64/chrome.exe",
+  "chrome-win/chrome.exe",
+];
+
 const onPath = (name: string) =>
   (process.env.PATH ?? "").split(delimiter).some((dir) => dir && existsSync(join(dir, name)));
+
+export function findPlaywrightChromium(cacheRoots?: string[]) {
+  const roots =
+    cacheRoots ??
+    [
+      process.env.PLAYWRIGHT_BROWSERS_PATH,
+      process.platform === "darwin"
+        ? join(homedir(), "Library", "Caches", "ms-playwright")
+        : process.platform === "win32"
+          ? process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, "ms-playwright")
+          : join(homedir(), ".cache", "ms-playwright"),
+    ].filter((r): r is string => Boolean(r));
+
+  for (const root of roots) {
+    if (!existsSync(root)) continue;
+
+    const dirs = readdirSync(root)
+      .filter((d) => /^chromium-\d+$/.test(d))
+      .sort((a, b) => Number(b.slice(9)) - Number(a.slice(9)));
+
+    for (const dir of dirs) {
+      for (const rel of PLAYWRIGHT_CANDIDATES) {
+        const bin = join(root, dir, rel);
+
+        if (existsSync(bin)) return bin;
+      }
+    }
+  }
+}
+
+function findBrowser(preferPlaywright = false) {
+  const env = process.env.FIGWRIGHT_BROWSER;
+
+  if (env === "playwright") {
+    const pw = findPlaywrightChromium();
+
+    if (!pw)
+      throw new Problem(
+        "FIGWRIGHT_BROWSER=playwright was set, but no Playwright Chromium was found. Run `npx playwright install chromium` or unset FIGWRIGHT_BROWSER.",
+      );
+
+    return pw;
+  }
+
+  if (env) return env;
+  const system = () => SYSTEM_BROWSERS.find((b) => (isAbsolute(b) ? existsSync(b) : onPath(b)));
+  const found = preferPlaywright ? (findPlaywrightChromium() ?? system()) : (system() ?? findPlaywrightChromium());
+
+  if (!found)
+    throw new Problem(
+      "No Chromium-based browser found on PATH, in standard install folders, or in Playwright's cache. Set FIGWRIGHT_BROWSER to a Chromium binary, or run `npx playwright install chromium`.",
+    );
+
+  return found;
+}
+
+// Chromium's SingletonSocket fails on Linux when TMPDIR pushes the socket path past sun_path's 108-byte limit.
+function spawnEnv() {
+  return process.platform !== "win32" && (process.env.TMPDIR ?? "").length > 60
+    ? { ...process.env, TMPDIR: "/tmp" }
+    : process.env;
+}
 
 const FIGMA_HOSTS = new Set(["www.figma.com", "figma.com"]);
 const FIGMA_FILE_PATH = /^\/(design|file|board|slides|make)\//;
 
-/** Only a parsed https URL on Figma's own host counts, so a page that merely mentions a Figma URL never receives code. */
+// Only a parsed https URL on Figma's own host counts, so a page that merely mentions a Figma URL never receives code.
 export function isFigmaFile(url: string) {
   const u = URL.parse(url);
 
   return u?.protocol === "https:" && FIGMA_HOSTS.has(u.host) && FIGMA_FILE_PATH.test(u.pathname);
 }
 
-/** A Figma Make preview, served from a subdomain of figma.site. */
 export function isMakePreview(url: string) {
   const u = URL.parse(url);
 
@@ -84,19 +148,32 @@ export async function running() {
   }
 }
 
+const HEADLESS_ARGS = [
+  "--headless=new",
+  "--no-first-run",
+  "--no-default-browser-check",
+  "--use-gl=angle",
+  "--use-angle=swiftshader",
+  "--enable-webgl",
+];
+
 export async function launch(url: string) {
-  const browser = process.env.FIGWRIGHT_BROWSER ?? BROWSERS.find((b) => (isAbsolute(b) ? existsSync(b) : onPath(b)));
+  const browser = findBrowser();
 
   const fix =
-    "Set FIGWRIGHT_BROWSER to the path of a Chromium-based browser, such as Chrome, Edge, Brave, or Chromium.";
-
-  if (!browser)
-    throw new Problem(`No Chromium-based browser found on the PATH or in the usual install folders. ${fix}`);
+    "Set FIGWRIGHT_BROWSER to the path of a Chromium-based browser, such as Chrome, Edge, Brave, Chromium, or `playwright`.";
 
   const child = spawn(
     browser,
-    [`--user-data-dir=${PROFILE}`, "--remote-debugging-address=127.0.0.1", `--remote-debugging-port=${PORT}`, url],
-    { detached: true, stdio: "ignore" },
+    [
+      `--user-data-dir=${PROFILE}`,
+      // Its own window class, so a window manager can keep it from taking focus without touching the person's browser.
+      "--class=figwright",
+      "--remote-debugging-address=127.0.0.1",
+      `--remote-debugging-port=${PORT}`,
+      url,
+    ],
+    { detached: true, stdio: "ignore", env: spawnEnv() },
   );
 
   let failed: string | undefined;
@@ -121,7 +198,6 @@ export async function launch(url: string) {
   throw new Problem(`${browser} started, but nothing answers on port ${PORT}. ${fix}`);
 }
 
-/** Whether `profilePath`, a profile folder as chrome://version names it, is one inside figwright's own browser profile. */
 export function isFigwrightProfile(profilePath: string | undefined, profile = PROFILE) {
   if (!profilePath) return false;
   const same = (a: string, b: string) => (process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b);
@@ -129,13 +205,10 @@ export function isFigwrightProfile(profilePath: string | undefined, profile = PR
   return same(resolve(profilePath, ".."), resolve(profile));
 }
 
-/**
- * Refuses a debugging port another program answers on, before any code goes to it: the browser must run with figwright's profile, as
- * chrome://version shows in a background tab opened for the check.
- */
 type BrowserVersion = { Browser?: string; webSocketDebuggerUrl?: string };
 
-async function verify() {
+// Refuses a debugging port another program answers on: the browser must run with figwright's profile, verified via chrome://version.
+async function verify(): Promise<string> {
   const fix = `Close that program, or set CDP_PORT to a free port and run figwright browser.`;
   const answer = await (await fetch(`${BASE}/json/version`)).text();
   let version: BrowserVersion = {};
@@ -185,9 +258,11 @@ async function verify() {
       `The browser on port ${PORT}, ${version.Browser ?? "of unknown make"}, runs with ${profile ? `the profile ${profile}` : "a profile it does not name"}, so it is not the figwright browser, whose profile is ${PROFILE}. ${fix}`,
     );
   }
+
+  return version.webSocketDebuggerUrl;
 }
 
-let verified: Promise<void> | undefined;
+let verified: Promise<string> | undefined;
 
 export async function targets(): Promise<Target[]> {
   if (!(await running())) throw new Problem(`No debugging browser on port ${PORT}. Start it with: figwright browser`);
@@ -197,18 +272,10 @@ export async function targets(): Promise<Target[]> {
   return (await fetch(`${BASE}/json`)).json() as Promise<Target[]>;
 }
 
-/**
- * A blank tab in a fresh browser context, with its own cookies and storage, so the page it loads never sees the Figma login. Closing
- * it disposes the context.
- */
+// A blank tab in a fresh browser context, with its own cookies and storage, so the page it loads never sees the Figma login.
 export async function isolatedTab() {
-  await targets();
-
-  // SAFETY: targets() verified the port is the figwright Chromium, whose /json/version always names its browser socket.
-  const { webSocketDebuggerUrl } = (await (await fetch(`${BASE}/json/version`)).json()) as {
-    webSocketDebuggerUrl: string;
-  };
-
+  if (!(await running())) throw new Problem(`No debugging browser on port ${PORT}. Start it with: figwright browser`);
+  const webSocketDebuggerUrl = await (verified ??= verify());
   const browser = await connect({ url: "the browser", webSocketDebuggerUrl });
 
   const { browserContextId } = await browser.send<{ browserContextId: string }>("Target.createBrowserContext", {
@@ -235,7 +302,74 @@ export async function isolatedTab() {
   };
 }
 
-/** The key of the file a Figma URL opens: a branch's own key when the URL opens a branch. */
+// Ephemeral headless Chromium on a free port with an empty temp profile, so `capture` needs neither a running browser nor a Figma login.
+export async function ephemeralTab() {
+  const browser = findBrowser(true);
+  const baseTmp = process.platform !== "win32" && tmpdir().length > 60 ? "/tmp" : tmpdir();
+  const profile = mkdtempSync(join(baseTmp, "figwright-cap-"));
+
+  const child = spawn(
+    browser,
+    [
+      ...HEADLESS_ARGS,
+      `--user-data-dir=${profile}`,
+      "--remote-debugging-address=127.0.0.1",
+      "--remote-debugging-port=0",
+      "about:blank",
+    ],
+    { stdio: "ignore", env: spawnEnv() },
+  );
+
+  let failed: string | undefined;
+  child.once("error", (e) => (failed = e.message));
+  child.once("exit", (code, signal) => (failed = `exited with ${signal ?? `code ${code}`}`));
+
+  const cleanup = async () => {
+    child.kill();
+    await Promise.race([new Promise((done) => child.once("exit", done)), sleep(2000)]);
+    rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+  };
+
+  try {
+    const portFile = join(profile, "DevToolsActivePort");
+    let port: string | undefined;
+
+    for (let i = 0; i < 100 && !failed && !port; i++) {
+      if (existsSync(portFile)) port = readFileSync(portFile, "utf8").split("\n")[0]?.trim();
+
+      if (!port) await sleep(100);
+    }
+
+    if (!port) throw new Problem(`Could not start headless ${browser}${failed ? `: ${failed}` : ""}`);
+
+    let target: Target | undefined;
+
+    for (let i = 0; i < 50 && !target; i++) {
+      try {
+        // SAFETY: the port was read from this Chromium's DevToolsActivePort file.
+        const list = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()) as Target[];
+        target = list.find((t) => t.type === "page");
+      } catch {}
+
+      if (!target) await sleep(100);
+    }
+
+    if (!target) throw new Problem(`Headless ${browser} opened no page target.`);
+    const page = await connect(target);
+
+    return {
+      page,
+      async close() {
+        page.close();
+        await cleanup();
+      },
+    };
+  } catch (e) {
+    await cleanup();
+    throw e;
+  }
+}
+
 export function fileKeyOf(url: string) {
   if (!isFigmaFile(url)) return undefined;
   const parts = new URL(url).pathname.split("/");
@@ -243,7 +377,6 @@ export function fileKeyOf(url: string) {
   return parts[3] === "branch" && parts[4] ? parts[4] : parts[2];
 }
 
-/** A file named on the command line, by its Figma URL or its bare key. */
 export function parseFile(typed: string) {
   const key = /^[A-Za-z0-9]+$/.test(typed) ? typed : fileKeyOf(typed);
 
@@ -255,7 +388,6 @@ export function parseFile(typed: string) {
   return key;
 }
 
-/** The tab of the file with this key. Without one, a read takes the only open file and a write refuses, so it never lands by chance. */
 export function pickFile<T extends Pick<Target, "title" | "url">>(
   tabs: T[],
   key: string | undefined,
@@ -272,7 +404,7 @@ export function pickFile<T extends Pick<Target, "title" | "url">>(
   if (key) {
     const matches = files.filter((t) => fileKeyOf(t.url) === key);
 
-    // The lock that keeps two writes apart lives in one tab, so a second tab of the file would not see it.
+    // The write lock lives in one tab, so a second tab of the file would not see it.
     if (writes && matches.length > 1) {
       throw new Problem(
         `The file ${key} is open in ${matches.length} tabs, and ${command} writes through one tab only, so a write through another would not see it. ` +
@@ -297,7 +429,6 @@ export function pickFile<T extends Pick<Target, "title" | "url">>(
   );
 }
 
-/** `wanted` is the file's URL or key, as typed. */
 export async function figmaTarget(wanted: string | undefined, command: string, writes: boolean) {
   const key = wanted ? parseFile(wanted) : undefined;
 
@@ -309,7 +440,6 @@ export async function figmaTarget(wanted: string | undefined, command: string, w
   );
 }
 
-/** JSON data, as CDP params carry it. `send` leaves out a param that is undefined, as JSON.stringify does. */
 type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 
 type Evaluated<V = unknown> = {
@@ -317,13 +447,9 @@ type Evaluated<V = unknown> = {
   exceptionDetails?: { exception?: { description?: string }; text: string };
 };
 
-/** The write a figwright command holds the Figma tab for, as `write` records it there in `globalThis.figwrightWrite`. */
 export type Write = { command: string; started: number };
 
-/**
- * How long a write's lock outlives the CLI that took it, when that CLI stops before the write's code starts in the tab, as on a crash.
- * Once the code starts, the lock goes when it settles.
- */
+// Lease clears a crashed CLI's lock before its expression starts; once started, the promise's .finally() releases it.
 const LEASE_SECONDS = 900;
 
 export const inProgress = (w: Write, now = Date.now()) =>
@@ -379,10 +505,7 @@ export async function connect<T extends Pick<Target, "url" | "webSocketDebuggerU
   const thrown = (r: Evaluated) =>
     r.exceptionDetails && new Problem(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
 
-  /**
-   * Evaluates code in the tab, awaits its result, and returns it as JSON data. Symbols, such as figma.mixed, come back as "MIXED",
-   * since CDP cannot return them by value.
-   */
+  // Symbols such as figma.mixed cannot cross CDP by value, so objects serialize via JSON with symbols mapped to "MIXED".
   async function valueOf<T>(r: Evaluated, seconds: number): Promise<T> {
     const error = thrown(r);
 
@@ -407,12 +530,10 @@ export async function connect<T extends Pick<Target, "url" | "webSocketDebuggerU
 
     if (failed) throw failed;
 
-    // SAFETY: the function above returns the value's JSON, or undefined for a value JSON has no form for, such as a function. T is
-    // the type the caller's expression evaluates to.
+    // SAFETY: the function above returns JSON text or undefined; T is the type the caller's expression evaluates to.
     return (json.result.value === undefined ? undefined : JSON.parse(json.result.value)) as T;
   }
 
-  /** `T` is the type of the JSON that `expression` evaluates to. */
   async function evaluate<T>(expression: string, seconds = 120): Promise<T> {
     return valueOf(
       await send<Evaluated>("Runtime.evaluate", { expression, awaitPromise: true, userGesture: true }, seconds),
@@ -420,11 +541,6 @@ export async function connect<T extends Pick<Target, "url" | "webSocketDebuggerU
     );
   }
 
-  /**
-   * Runs `before`, then `expression`, and returns its value as `evaluate` does. The tab holds a lock until that value settles, even if
-   * this process stops waiting, and a second write refuses meanwhile. The lock goes when `before` fails, and expires when this process
-   * stops before `expression` starts. A tab that left its file, or navigated while `before` ran, gets no code.
-   */
   async function write<T>(
     command: string,
     before: () => Promise<void>,
@@ -498,7 +614,12 @@ export async function connect<T extends Pick<Target, "url" | "webSocketDebuggerU
     }
   }
 
-  return { target: t, send, evaluate, write, front: () => send("Page.bringToFront"), close: () => ws.close() };
+  // Page.bringToFront raises and focuses the window, so call it only when the tab is hidden and would be throttled.
+  async function front() {
+    if ((await evaluate<string>("document.visibilityState", 10)) !== "visible") await send("Page.bringToFront");
+  }
+
+  return { target: t, send, evaluate, write, front, close: () => ws.close() };
 }
 
 const stillRunning = (command: string, seconds: number) =>
@@ -506,19 +627,165 @@ const stillRunning = (command: string, seconds: number) =>
     `${command} did not finish within ${seconds}s and may still be writing to the file. Run figwright doctor before you retry: it shows a write still in progress.`,
   );
 
-/** Attaches to a Figma file's tab, in front, once its plugin API is up. */
+export async function stopBrowser() {
+  if (!(await running())) return false;
+  const webSocketDebuggerUrl = await (verified ??= verify());
+  const browser = await connect({ url: "the browser", webSocketDebuggerUrl });
+
+  try {
+    await browser.send("Browser.close");
+  } catch {
+  } finally {
+    browser.close();
+  }
+
+  verified = undefined;
+
+  return true;
+}
+
+export async function openTab(url: string) {
+  if (!(await running())) throw new Problem(`No debugging browser on port ${PORT}. Start it with: figwright browser`);
+  const webSocketDebuggerUrl = await (verified ??= verify());
+  const pages = (await targets()).filter((t) => t.type === "page");
+  const key = fileKeyOf(url);
+  const existing = key ? pages.find((t) => fileKeyOf(t.url) === key) : pages.find((t) => t.url === url);
+
+  if (existing) {
+    const s = await connect(existing);
+
+    try {
+      await s.front();
+    } finally {
+      s.close();
+    }
+
+    return { target: existing, reused: true };
+  }
+
+  const browser = await connect({ url: "the browser", webSocketDebuggerUrl });
+
+  try {
+    const { targetId } = await browser.send<{ targetId: string }>("Target.createTarget", { url });
+
+    const created: Target = {
+      id: targetId,
+      type: "page",
+      title: "",
+      url,
+      webSocketDebuggerUrl: `ws://127.0.0.1:${PORT}/devtools/page/${targetId}`,
+    };
+
+    return { target: created, reused: false };
+  } finally {
+    browser.close();
+  }
+}
+
+export function pickCloseTargets<T extends Pick<Target, "id" | "title" | "url">>(
+  tabs: T[],
+  wanted: string | undefined,
+  duplicates: boolean,
+): T[] {
+  if (duplicates) {
+    const filterKey = wanted ? parseFile(wanted) : undefined;
+    const seen = new Set<string>();
+    const extras: T[] = [];
+
+    for (const tab of tabs) {
+      const key = fileKeyOf(tab.url);
+
+      if (!key || (filterKey && key !== filterKey)) continue;
+
+      if (seen.has(key)) extras.push(tab);
+      else seen.add(key);
+    }
+
+    return extras;
+  }
+
+  if (!wanted) throw new Problem("Name a tab id, Figma URL, or file key to close, or pass --duplicates.");
+
+  const byId = tabs.filter((t) => t.id === wanted);
+
+  if (byId.length) return byId;
+
+  const byUrl = tabs.filter((t) => t.url === wanted);
+
+  if (byUrl.length) return byUrl;
+
+  const key = /^[A-Za-z0-9]+$/.test(wanted) ? wanted : fileKeyOf(wanted);
+  const byKey = key ? tabs.filter((t) => fileKeyOf(t.url) === key) : [];
+
+  if (byKey.length) return byKey;
+
+  const open = tabs.length
+    ? `Open tabs:\n${tabs.map((t) => `  ${t.id}  ${fileKeyOf(t.url) ?? "-"}  ${t.title}`).join("\n")}`
+    : "No tabs are open in the debugging browser.";
+
+  throw new Problem(`No open tab matches "${wanted}". ${open}`);
+}
+
+export async function closeTabs(wanted: string | undefined, duplicates: boolean) {
+  if (!(await running())) throw new Problem(`No debugging browser on port ${PORT}. Start it with: figwright browser`);
+  const webSocketDebuggerUrl = await (verified ??= verify());
+  const pages = (await targets()).filter((t) => t.type === "page");
+  const matched = pickCloseTargets(pages, wanted, duplicates);
+
+  if (!matched.length) return [];
+
+  const browser = await connect({ url: "the browser", webSocketDebuggerUrl });
+
+  try {
+    for (const tab of matched) await browser.send("Target.closeTarget", { targetId: tab.id });
+  } finally {
+    browser.close();
+  }
+
+  return matched.map((t) => ({ id: t.id, title: t.title, url: t.url, fileKey: fileKeyOf(t.url) ?? null }));
+}
+
+const FIGMA_PROBE = `(() => {
+  if (typeof figma === "object") return "ready";
+  if (document.readyState !== "complete" || !document.querySelector("canvas")) return "loading";
+  const badge = document.querySelector('[data-testid="view-only-badge"]');
+  if (badge) return "view-only";
+  for (const el of document.querySelectorAll('button, [role="button"], [role="status"]')) {
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    if (/^(view only|ask to edit|request edit access)$/i.test((el.textContent || "").trim())) return "view-only";
+  }
+  return "waiting";
+})()`;
+
 export async function figma(target: Target) {
   const session = await connect(target);
   await session.front();
+  let viewOnlyHits = 0;
 
   for (let i = 0; i < 40; i++) {
-    if ((await session.evaluate("typeof figma")) === "object") return session;
+    const state = await session.evaluate<string>(FIGMA_PROBE);
+
+    if (state === "ready") return session;
+
+    if (state === "view-only") {
+      viewOnlyHits++;
+
+      if (viewOnlyHits >= 2) {
+        session.close();
+        throw new Problem(
+          "This Figma file is view-only, so the plugin API (`figma`) is unavailable. " +
+            "Duplicate the file to your drafts (or request edit access) and pass the copy's URL. `figwright shot out/tab.png` can still screenshot the tab.",
+        );
+      }
+    } else viewOnlyHits = 0;
+
     await sleep(500);
   }
 
   session.close();
   throw new Problem(
-    "The Figma tab has no plugin API: `figma` is undefined. Either the file is still loading, or this account can only view it. " +
-      "Building needs edit access. `figwright shot out/tab.png` shows which: a view-only file says so in a banner.",
+    "The Figma tab has no plugin API: `figma` is undefined. Either the file is still loading, or this account only has view access. " +
+      "If it is view-only, duplicate the file to your drafts (or request edit access) and pass the copy's URL. `figwright shot out/tab.png` shows the tab state.",
   );
 }

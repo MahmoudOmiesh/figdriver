@@ -1,9 +1,7 @@
-// What each command prints with --json: one of these objects on stdout. `ok` is true only for a complete, clean result, and sets the exit status.
-import type { Api } from "../src/figma/inspect";
-import type { Outcome } from "../src/core/rerun";
-import type { OwnedAudit } from "../src/core/protocol";
+import type { Imported, ImportSummary, Inventory, Layer, Outcome, OwnedAudit, RunPage } from "../src/core/protocol";
 
-/** A failure the user can act on. Printed as one message, without a stack. */
+export type { Imported, ImportSummary, RunPage };
+
 export class Problem extends Error {}
 
 export type FileRef = { name: string; key: string; url: string };
@@ -20,12 +18,7 @@ type InFile = { file: FileRef; page: PageRef };
 
 export type Audit = OwnedAudit;
 
-/** The audit in full. `clean` is true when every problem list is empty. */
 export type AuditReport = Audit & { found: boolean; clean: boolean };
-
-import type { ImportSummary, Imported, RunPage } from "../src/core/protocol";
-
-export type { ImportSummary, Imported, RunPage };
 
 /** What `figwright run` records in <dir>/out/design.json, so the commands that read a build compare the one that run made. */
 export type BuiltDesign = { name: string; file: string; page: PageRef; owner: string; nodes: string[] };
@@ -105,23 +98,31 @@ export type ShotResult = Common & { command: "shot"; file: FileRef; page: PageRe
 export type EvalResult = Common & InFile & { command: "eval"; pageSource: "flag" | "current"; result: unknown };
 
 /** `result` is what `figwright inspect` prints without --json: the file's inventory, or the layers named with --node or --selection. */
-export type InspectResult = Common &
-  InFile & { command: "inspect"; result: Awaited<ReturnType<Api["inventory"]>> | Awaited<ReturnType<Api["layers"]>> };
+export type InspectResult = Common & InFile & { command: "inspect"; result: Inventory | Layer[] };
 
 export type BuildResult = Common & { command: "build"; dir: string };
 
 export type ExampleResult = Common & { command: "example"; dir: string };
 
-/** What `figwright skill --json` prints: the folder the agent skill went to, and its files. */
 export type SkillResult = Common & { command: "skill"; dir: string };
 
-/** What `figwright --version --json` prints. */
+export type TabInfo = { id: string; title: string; url: string; fileKey: string | null };
+
+export type TabsResult = Common & { command: "tabs"; tabs: TabInfo[]; duplicates: string[] };
+
+export type OpenResult = Common & { command: "open"; url: string; fileKey: string | null; reused: boolean };
+
+export type CloseResult = Common & { command: "close"; closed: TabInfo[] };
+
 export type VersionResult = Common & { command: "version"; version: string };
 
 export type ErrorResult = { command: string; ok: false; error: string };
 
 export type Result =
   | DoctorResult
+  | TabsResult
+  | OpenResult
+  | CloseResult
   | CaptureResult
   | RunResult
   | AuditResult
@@ -132,7 +133,8 @@ export type Result =
   | InspectResult
   | BuildResult
   | ExampleResult
-  | SkillResult;
+  | SkillResult
+  | VersionResult;
 
 /** A design named but absent from the file is an error, so an empty audit never reads as a clean one. */
 export function auditReport(audit: Audit, design: string | null): AuditReport {
@@ -160,7 +162,8 @@ export function screenFiles(dir: string, screens: { name: string; id: string }[]
   const taken = new Set<string>();
 
   return screens.map((s, i) => {
-    const base = bases.indexOf(bases[i]) !== bases.lastIndexOf(bases[i]) ? `${bases[i]}-${slug(s.id)}` : bases[i];
+    const raw = bases[i] ?? "screen";
+    const base = bases.indexOf(raw) !== bases.lastIndexOf(raw) ? `${raw}-${slug(s.id)}` : raw;
     let name = base;
 
     for (let n = 2; taken.has(name); n++) name = `${base}-${n}`;

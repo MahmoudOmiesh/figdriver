@@ -1,4 +1,3 @@
-// The design system a captured page implies: color variables, text styles, elevations and icons. Pure: no Figma calls.
 import { hexOf, parseColor, shadowOf, type RGB } from "./css";
 import { textRole, titleCase } from "./naming";
 import { walk, type El, type Run, type SvgEl } from "./snapshot";
@@ -12,31 +11,24 @@ export type TextStyleSpec = {
   case?: "ORIGINAL" | "UPPER" | "LOWER" | "TITLE" | "SMALL_CAPS" | "SMALL_CAPS_FORCED";
 };
 
-/** A color token by name, or a raw color when no token matches. */
 export type ColorRef = { token: string } | RGB;
 
 export type ElevationSpec = { name: string; color: ColorRef; alpha: number; y: number; radius: number };
 
-/** `svg` is the icon's key in the theme's `svgs`. */
 export type IconSpec = { svg: string; filled: boolean };
 
-/** What a page's design system holds. Keys become variable, style, and component names in Figma. */
 export type Theme = {
   font: string;
-  /** Hex by token name. */
   colors: Record<string, string>;
-  /** Colors that point at another color variable, by name. Their hex in `colors` is the target's. */
   colorAliases: Record<string, string>;
   spacing: Record<string, number>;
   radii: Record<string, number>;
   textStyles: Record<string, TextStyleSpec>;
   elevations: Record<string, ElevationSpec>;
   icons: Record<string, IconSpec>;
-  /** The color icons are drawn in until an instance recolors them: a color token, or a raw color when the page has no tokens. */
   iconColor: ColorRef;
   iconLibrary: string;
   svgs: Record<string, string>;
-  /** Base64 bytes by image name. */
   images: Record<string, string>;
 };
 
@@ -52,19 +44,15 @@ const WEIGHTS = new Map([
   [900, "Black"],
 ]);
 
-/** The conventional style name for a run's weight and slant, such as "Semi Bold Italic". */
 export const fontStyle = (r: Run) =>
   r.italic ? `${r.weight === 400 ? "" : `${WEIGHTS.get(r.weight)} `}Italic` : (WEIGHTS.get(r.weight) ?? "Regular");
 
-/** Runs with the same key share a text style. */
 export const typeKey = (r: Run) => [r.weight, r.size, r.lineHeight, r.letterSpacing, r.upper, r.italic].join("|");
 
-/** Runs with the same key look the same, so they merge into one range. */
 export const runKey = (r: Run) => `${typeKey(r)}|${r.color}|${r.underline}`;
 
 export const svgInner = (svg: string) => svg.replace(/^<svg[^>]*>|<\/svg>$/g, "");
 
-/** Markup with size and color stripped, so one icon drawn at two sizes or colors dedupes. */
 export const iconKey = (el: SvgEl) => svgInner(el.svg).replace(/ (stroke|fill|style|color)="[^"]*"/g, "");
 
 export const svgColor = (el: SvgEl) =>
@@ -74,18 +62,12 @@ export const svgColor = (el: SvgEl) =>
 
 export const viewBox = (el: SvgEl) => el.svg.match(/viewBox="([^"]+)"/)?.[1] ?? `0 0 ${el.box[2]} ${el.box[3]}`;
 
-/** Shapes painted by fill alone, such as a logo, rather than a stroked line icon. */
 export const filled = (el: SvgEl) => !/stroke="(rgb|#)/.test(el.svg);
 export const strokeWidth = (el: SvgEl) => parseFloat(el.svg.match(/stroke-width="([\d.]+)"/)?.[1] ?? "2");
 
 export type PaintUse = "fill" | "text" | "stroke";
 
-/**
- * Color variables from `:root` tokens. A var(--other) token becomes an alias, the tokens aliases point at go under palette/, and a
- * translucent token gets none.
- */
 export function colorTokens(tokens: Record<string, string>) {
-  /** Follows var() references to the token that holds a color. A reference to an undeclared token, or a loop, ends the chain. */
   const targetOf = (name: string, seen = new Set<string>()): string => {
     const ref = tokens[name]?.match(/^var\(--([\w-]+)\)$/)?.[1];
 
@@ -115,14 +97,9 @@ export function colorTokens(tokens: Record<string, string>) {
 
   for (const [name, hex] of Object.entries(colors)) tokensByHex.set(hex, [...(tokensByHex.get(hex) ?? []), name]);
 
-  /** The variable of `declared`, the token the page set the paint with, when it holds `hex`. */
   const declaredFor = (hex: string, declared?: string) =>
     declared && colors[varName(declared)] === hex ? varName(declared) : undefined;
 
-  /**
-   * The token the page set the paint with, when captured. Otherwise, among tokens of the same color, text prefers a "foreground" token,
-   * strokes a "border" or "ring" one, fills neither, and a semantic alias beats the palette entry it points at.
-   */
   const tokenFor = (hex: string, use: PaintUse = "fill", declared?: string) => {
     const names = tokensByHex.get(hex);
 
@@ -138,7 +115,6 @@ export function colorTokens(tokens: Record<string, string>) {
     return candidates.find((n) => n in colorAliases) ?? candidates[0];
   };
 
-  /** Every token of `hex` when `tokenFor` had to guess among several, because `declared` names none of them. */
   const guessedAmong = (hex: string, declared?: string) => {
     const names = tokensByHex.get(hex) ?? [];
 
@@ -150,10 +126,6 @@ export function colorTokens(tokens: Record<string, string>) {
 
 const ROLE_ORDER = ["Heading", "Body", "Eyebrow", "Label", "Button", "Link", "Text"];
 
-/**
- * The theme a page implies, with the lookups the importer needs to apply it. `root` is the normalized tree, and
- * `styleOf` gives a run's style name in `font`.
- */
 export function foundationsOf(spec: ImportSpec, root: El, font: string, styleOf: (r: Run) => string) {
   const { colors, colorAliases, tokenFor, guessedAmong } = colorTokens(spec.snapshot.tokens);
 
@@ -200,7 +172,6 @@ export function foundationsOf(spec: ImportSpec, root: El, font: string, styleOf:
     }
   });
 
-  // A style takes the role most of its runs play, and is named "Role/size style".
   const typeEntries = [...typeRuns.values()]
     .map(({ run, roles }) => ({
       run,
@@ -215,7 +186,6 @@ export function foundationsOf(spec: ImportSpec, root: El, font: string, styleOf:
     );
 
   const textStyles: Record<string, TextStyleSpec> = {};
-  /** Text style name by type key. */
   const textStyleNames = new Map<string, string>();
 
   for (const { run, role } of typeEntries) {
@@ -233,7 +203,6 @@ export function foundationsOf(spec: ImportSpec, root: El, font: string, styleOf:
     textStyleNames.set(typeKey(run), name);
   }
 
-  // Keyed by the CSS shadow, numbered from the tightest blur.
   const elevations: Record<string, ElevationSpec> = {};
   [...shadows.entries()]
     .sort((a, b) => a[1].radius - b[1].radius)
@@ -262,7 +231,6 @@ export function foundationsOf(spec: ImportSpec, root: El, font: string, styleOf:
     if (token) iconColorCounts.set(token, (iconColorCounts.get(token) ?? 0) + 1);
   }
 
-  // A page with no color tokens draws its icons in the first icon's own color.
   const iconToken = [...iconColorCounts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? Object.keys(colors)[0];
   const iconColor = iconToken === undefined ? (rawIconColor ?? { r: 0, g: 0, b: 0 }) : { token: iconToken };
 
@@ -289,3 +257,5 @@ export function foundationsOf(spec: ImportSpec, root: El, font: string, styleOf:
     iconNames: new Map([...icons].map(([key, { name }]) => [key, name])),
   };
 }
+
+export type Foundations = ReturnType<typeof foundationsOf>;

@@ -15,7 +15,7 @@ process.chdir(resolve(import.meta.dir, ".."));
 mkdirSync(dir, { recursive: true });
 
 const figwright = (...args: string[]) => Bun.$`bun cli/main.ts ${args}`.quiet();
-const wipe = await Bun.build({ entrypoints: ["src/figma/scratch.ts"], format: "iife", target: "browser" });
+const wipe = await Bun.build({ entrypoints: ["scripts/scratch.ts"], format: "iife", target: "browser" });
 
 await Bun.write("dist/scratch.js", wipe.outputs[0]);
 

@@ -1,4 +1,3 @@
-// Reads built output back: the audit, the tree, and the fingerprint a rerun compares to find edits.
 import { hexOf } from "../core/css";
 import type { Audit } from "../core/protocol";
 import { ownedBy, ownerOf, read } from "./owned";
@@ -6,7 +5,6 @@ import { ownedBy, ownerOf, read } from "./owned";
 // Unlike `instanceof Object`, this holds for an object from any realm.
 const isObject = <T>(v: T): v is Extract<T, object> => Object(v) === v;
 
-/** The colors of the variables in `collections`, each alias followed to the variable it names, in any collection. */
 export function variableColors(
   variables: Pick<Variable, "id" | "variableCollectionId" | "resolvedType" | "valuesByMode">[],
   collections: ReadonlySet<string>,
@@ -42,10 +40,6 @@ const pathOf = (n: BaseNode) => {
   return parts.join(" › ");
 };
 
-/**
- * Checks built output against what a designer would hand over. `problems` should all be empty. In `rawPaints`, translucent token
- * colors stay raw by design, and off-token colors are colors the source page never named.
- */
 export async function auditOf(roots: SceneNode[]): Promise<Audit> {
   // Section backgrounds and the variant-set outline are page chrome, not design paints.
   const nodes = roots
@@ -108,10 +102,6 @@ export async function auditOf(roots: SceneNode[]): Promise<Audit> {
   };
 }
 
-/**
- * `roots` and the variables and styles they could use, without node ids, so two runs of the same input give the same bytes.
- * With `owner`, only that owner's variables and styles.
- */
 export async function treeOf(roots: SceneNode[], owner?: string) {
   const mine = owner ? ownedBy(owner) : () => true;
   const collections = new Set((await figma.variables.getLocalVariableCollectionsAsync()).filter(mine).map((c) => c.id));
@@ -333,7 +323,6 @@ export async function treeOf(roots: SceneNode[], owner?: string) {
   };
 }
 
-/** Every property the Plugin API exposes on a variable, collection or style, except the layers that use a style. */
 function propertiesOf<T extends Variable | VariableCollection | BaseStyle>(x: T) {
   const out: Partial<T> = {};
 
@@ -351,10 +340,7 @@ function hash(text: string) {
   return (h >>> 0).toString(16);
 }
 
-/**
- * Changes when a person edits `roots`, `owner`'s variables and styles other than those in `skip`, or the flows a run started in
- * `roots`. Figma's REST JSON of a root holds every node property but vector paths. A flow a person starts is their work, not an edit.
- */
+// Figma's REST JSON of a root holds every node property but vector paths. A flow a person starts is their work, not an edit.
 export async function fingerprintOf(roots: SceneNode[], owner: string, skip: ReadonlySet<string> = new Set()) {
   const mine = (x: VariableCollection | BaseStyle) => ownedBy(owner)(x) && !skip.has(x.id);
   const nodes = roots.flatMap((r) => [r, ...("findAll" in r ? r.findAll() : [])]);

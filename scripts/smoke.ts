@@ -52,16 +52,12 @@ const consumerTsconfig = {
   },
 };
 
-/**
- * Runs the first bash block of the skill's import guide in `app`, with no debugging browser: `outline` must succeed, and each command
- * that opens Figma must get as far as looking for the browser or the last build, so none refuses its flags.
- */
 function runImportGuide(app: string, run: string) {
   const guide = readFileSync(join(app, "node_modules/figwright/skills/figwright/references/import.md"), "utf8");
   const block = guide.match(/```bash\n([^]*?)```/)?.[1];
 
   if (!block) throw new Error("the skill's import guide has no bash block");
-  const env: NodeJS.ProcessEnv = { CDP_PORT: "1" };
+  const env: NodeJS.ProcessEnv = { CDP_PORT: "1", FIGWRIGHT_BROWSER: "/nonexistent-figwright-browser" };
 
   for (const line of block
     .trim()
@@ -88,8 +84,8 @@ function runImportGuide(app: string, run: string) {
       // SAFETY: execSync, given an encoding, throws an error that carries the command's output as text.
       const { stderr } = e as { stderr: string };
 
-      // parity reads the build the last run recorded before it looks for the browser.
-      if (!/No debugging browser on port 1|Run it first/.test(stderr)) throw new Error(`"${line}" failed:\n${stderr}`);
+      if (!/No debugging browser on port 1|Run it first|Could not start headless/.test(stderr))
+        throw new Error(`"${line}" failed:\n${stderr}`);
     }
   }
 }
@@ -189,8 +185,27 @@ try {
           throw new Error(`the package ships ${shipped}`);
         runImportGuide(app, run);
         writeFileSync(join(app, "tsconfig.json"), JSON.stringify(consumerTsconfig));
+        writeFileSync(
+          join(app, "check-result.ts"),
+          `import type { RunResult } from "figwright/result";\nexport type Check = RunResult["outcome"];\n`,
+        );
         sh("npm install typescript", app);
         sh("npx tsc --noEmit", app);
+
+        try {
+          const captured: { ok: boolean; tokens: number; reference: string | null } = JSON.parse(
+            sh(`${run} capture ./captured ./lumen/source/index.html --json`, app),
+          );
+
+          if (!captured.ok || captured.tokens < 1 || !captured.reference || !existsSync(join(app, captured.reference)))
+            throw new Error(`headless capture returned unexpected result: ${JSON.stringify(captured)}`);
+        } catch (e) {
+          // SAFETY: execSync, given an encoding, throws an error that carries stderr text.
+          const err = e as { stderr?: string; message: string };
+          const msg = err.stderr ?? err.message;
+
+          if (!msg.includes("No Chromium-based browser found")) throw e;
+        }
 
         const imported = (() => {
           try {

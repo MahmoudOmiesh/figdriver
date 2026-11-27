@@ -1,49 +1,29 @@
-// What a design passes to importDesign(): the choices the importer cannot infer from the page.
 import { SYNTHETIC_TAGS } from "./layout";
 import { selectorOf, textOf, walk, type El, type Snapshot } from "./snapshot";
 
-/** `parent` is the parent in the normalized tree, so synthetic stacks can sit between an element and its DOM parent. */
 export type Match = (el: El, parent?: El) => boolean;
 
 export type ComponentRule = {
-  /** The component's name in Figma. A slash groups it, as in "Form/Input". */
   name: string;
-  /** Every element this matches becomes an instance. The first one seen, per variant value, becomes the main. */
   match: Match;
-  /** One variant property. Elements that give the same value share a variant. */
   variant?: { property: string; value: (el: El) => string };
   description?: string;
-  /**
-   * Placeholder text for the component's TEXT properties, such as `{ Label: "Button" }`, so instances keep their own labels. A
-   * property is named after its layer's BEM element (`card__title` gives "Title"), else Heading, Paragraph or Label, and " 2" for a repeat.
-   */
   text?: Record<string, string>;
 };
 
 export type ImportSpec = {
-  /** Names the import and owns its output: a rerun replaces what an earlier run of the same name built. */
   name: string;
   snapshot: Snapshot;
-  /** Base64 bytes by asset name, from the design's assets.gen.ts. */
   images: Record<string, string>;
-  /** The page's top-level parts, in order. Each becomes a component under "Section/", and the rebuilt page stacks their instances. */
   sections: { name: string; match: Match }[];
-  /** Reusable parts. When two rules match one element, the first listed wins, and every rule here wins over `sections`. */
   components: ComponentRule[];
-  /** Icon names keyed by a fragment of their normalized SVG markup. Icons that match none are named after their context. */
   icons?: Record<string, string>;
-  /** Font family for every text node and style. Weights map to the family's own style names. Defaults to Inter. */
   font?: string;
-  /** Each section becomes its own top-level frame, side by side, instead of one page that stacks them. */
   screens?: boolean;
-  /** Put the rebuilt page in place of the Figma Make embed it was captured from, and hide the embed. Defaults to true for a Make capture. */
   replace?: boolean;
-  /** Dimension variables by name. Paddings and gaps bind to the spacing variable of equal value, corners to the radius of equal value. */
   spacing?: Record<string, number>;
   radii?: Record<string, number>;
-  /** A column layout grid on each rebuilt page or screen. */
   grid?: { count: number; gutter: number; margin: number };
-  /** Prototype links: clicking an element with this class navigates to the screen of this name. Needs `screens`. */
   links?: Record<string, string>;
 };
 
@@ -57,10 +37,6 @@ const mainsOf = (occ: (Assigned & { el: El })[]) => {
   return mains;
 };
 
-/**
- * Which rule each element is an instance of. Drops a rule that matches nothing, with a warning, and throws when no section matches or
- * a component contains itself.
- */
 export function assignRules(spec: ImportSpec, root: El) {
   if (!spec.name.trim())
     throw new Error(
@@ -154,15 +130,10 @@ export function assignRules(spec: ImportSpec, root: El) {
     assignments,
     occurrences,
     warnings,
-    /** The element each variant's main is built from: the first occurrence that gives its value. */
     mains: new Map([...occurrences].map(([rule, occ]) => [rule, mainsOf(occ)])),
   };
 }
 
-/**
- * Text, images and icons no built layer shows, except what the page hides too: content off its top or left edge, or a pixel or less
- * across. `sections` names each block lost whole, and `elements` each element lost inside a block the build drew.
- */
 export function droppedContent(root: El, reached: ReadonlySet<El>) {
   const parentOf = new Map<El, El>();
   walk(root, (el, parent) => parent && parentOf.set(el, parent));

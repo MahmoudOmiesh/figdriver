@@ -1,4 +1,3 @@
-// Serializes the rendered page it runs in. `bun figwright capture` bundles this file and evaluates it in the page.
 import { splitTop } from "../core/css";
 import type { Asset, Box, Capture, El, Pseudo, Run, Style, Vars } from "../core/snapshot";
 
@@ -144,16 +143,18 @@ async function capture(): Promise<Capture> {
   }
 
   const assetUrls = new Map<string, string>();
+  const urlToAsset = new Map<string, string>();
 
   const assetName = (url: string) => {
-    const known = [...assetUrls].find(([, u]) => u === url);
+    const known = urlToAsset.get(url);
 
-    if (known) return known[0];
+    if (known !== undefined) return known;
     const path = new URL(url, location.href).pathname.replace(/^\/(assets\/)?/, "").replace(/\.\w+$/, "");
     let name = path.replace(/[^\w]+/g, "-");
 
     while (assetUrls.has(name)) name += "-";
     assetUrls.set(name, url);
+    urlToAsset.set(url, name);
 
     return name;
   };
@@ -240,19 +241,19 @@ async function capture(): Promise<Capture> {
   const textChild = (t: Text, parent: Style, cs: CSSStyleDeclaration): El => {
     const range = document.createRange();
     range.selectNodeContents(t);
+    const box = boxOf(range.getBoundingClientRect());
 
     return {
       kind: "text",
       tag: "#text",
       cls: [],
-      box: boxOf(range.getBoundingClientRect()),
-      content: boxOf(range.getBoundingClientRect()),
+      box,
+      content: box,
       style: inlineStyle(parent),
       runs: [runOf((t.textContent ?? "").trim().replace(/\s+/g, " "), cs)],
     };
   };
 
-  /** A text field paints its value or placeholder without DOM text, so the shown string becomes a text child on the field's centerline. */
   const fieldText = (
     e: HTMLInputElement | HTMLTextAreaElement,
     box: Box,
@@ -401,10 +402,6 @@ async function capture(): Promise<Capture> {
   return { snapshot, bytes, skipped };
 }
 
-/**
- * Records which token each element's colors came from, where several opaque tokens share a value: gives each such token a unique color
- * on the root, walks the page again, reads the colors back, and restores them.
- */
 function recordVars(root: El, names: string[], walk: () => El) {
   const probe = document.body.appendChild(document.createElement("i"));
   const rootStyle = getComputedStyle(document.documentElement);
@@ -447,7 +444,6 @@ function recordVars(root: El, names: string[], walk: () => El) {
     still.remove();
   }
 
-  /** A color that a token set in `probed` and another token of the same value set elsewhere in the element is left out. */
   const varsOf = (pairs: [string, string | undefined][]) => {
     const vars: Vars = {};
 
@@ -499,10 +495,6 @@ function recordVars(root: El, names: string[], walk: () => El) {
   zip(root, probed);
 }
 
-/**
- * An image's bytes as PNG or JPEG, with its natural size. Other formats are drawn to a canvas and read back as PNG, and a fetch the
- * page's origin refuses falls back to the image the page already loaded.
- */
 async function imageOf(url: string) {
   const response = await fetch(url).catch(() => undefined);
 
@@ -531,7 +523,6 @@ async function imageOf(url: string) {
   }
 }
 
-/** The tree without the images that could not be read: an image element becomes an empty frame, and a background drops that layer. */
 function withoutImages(e: El, missing: (name: string) => boolean): El {
   if (e.kind === "image") {
     if (!missing(e.image)) return e;

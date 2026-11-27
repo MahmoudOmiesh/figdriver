@@ -1,5 +1,3 @@
-// Each top-level node, variable collection and style a run creates carries its owner's name, so a rerun replaces only its own output.
-
 export const NS = "figwright";
 export const KEYS = { owner: "owner", anchor: "anchor", box: "box", fingerprint: "fingerprint", flow: "flow" } as const;
 
@@ -22,7 +20,6 @@ export function own<N extends Holder>(n: N, owner: string): N {
   return n;
 }
 
-/** What `owner` has built: its nodes on `page`, when one is given, its variable collections and its styles. */
 export async function ownedItems(owner: string, page?: PageNode) {
   const styles = [
     ...(await figma.getLocalTextStylesAsync()),

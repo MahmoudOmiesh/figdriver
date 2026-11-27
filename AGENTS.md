@@ -1,26 +1,26 @@
 # figwright
 
-Playwright for Figma: a CLI that runs Plugin API code in a logged-in Figma browser tab over the Chrome DevTools Protocol. In this repo, run it as `bun figwright <command>`. Its users, people and coding agents, learn it from `README.md` and from the shipped skill in `skills/figwright/`. Change those in the same diff as any command, flag or behaviour they describe.
+figwright is a CLI that runs Figma Plugin API code in a logged-in Chromium tab over the Chrome DevTools Protocol. In this repo, invoke commands as `bun run --silent figwright <command>` (or `bun cli/main.ts <command>`) so Bun does not echo the script command to stderr. Update `README.md` and `skills/figwright/` in the same diff as any command, flag, or behavior change.
 
-## Where code runs
+## Runtime boundaries
 
-- `src/core/`: pure logic. It runs in Node, in the tab and in tests, and is type-checked without Figma or DOM typings. Put logic here when it can be unit-tested.
-- `src/figma/`: the Figma tab. `import.ts` builds a design, `rerun.ts` replaces or drafts earlier output, `inspect.ts` and `read.ts` are the read API.
-- `src/page/capture.ts`: the captured web page.
-- `cli/`: Node. `main.ts` holds the commands, and `cdp.ts` connects to the browser.
-- `src/core/protocol.ts` types what crosses from the tab to the CLI. Type the tab's return values against it, so a renamed field breaks the type-check rather than the `--json` output.
+- `src/core/` holds pure TypeScript logic shared across Node, the Figma tab, and tests. It compiles with no DOM or Figma typings (`tsconfig.core.json`).
+- `src/core/protocol.ts` owns all types that cross between the Figma tab and the CLI. Type tab return values against it so renamed fields fail type-checking instead of breaking `--json` output.
+- `src/figma/` runs inside the Figma browser tab with `@figma/plugin-typings`.
+- `src/page/capture.ts` runs inside the captured web page with DOM typings only (`tsconfig.page.json`).
+- `cli/` runs in Node with zero `@figma/plugin-typings` (`tsconfig.cli.json`). Workflow modules are `cdp.ts` (browser/CDP), `bundle.ts` (esbuild-wasm), `capture.ts`, `parity.ts`, `outline.ts`, `tokens.ts`, `fs.ts`, `result.ts`, and `main.ts` (dispatch).
+- `scripts/` holds dev and release harnesses (`smoke.ts`, `pin.ts`, `e2e.ts`, `scratch.ts`) that do not ship in the npm package.
 
-## Checks
+## Verification
 
-- **`bun run check`** runs the type-checks, oxlint with the anti-slop rules, the oxfmt check, and the tests. It is the CI gate. Fix a lint finding in the code. Never disable a rule. `bun run lint --fix` and `bun run format` apply the mechanical fixes.
-- **Unit tests cover `src/core/` and CLI plumbing, and assert what a user sees.** What happens in Figma is proven by the two checks below, not by mocks.
-- **The engine's contract is the file it builds.** For any change under `src/`, run `FIGWRIGHT_FILE=<empty scratch file> bun run pin out/before` on the base, make the change, run it again into `out/after`, then `diff -r out/before out/after`. A refactor shows no diff. A behaviour change shows only the diff you meant.
-- **`bun run e2e` is the release check.** It proves in Figma that a rerun replaces clean output, refuses each kind of edit, moves what uses the old output, and leaves a person's work alone. Run it after changing the rerun lifecycle (`src/*/rerun.ts`, `migrate.ts`, `owned.ts`, `fingerprintOf`) or the write lock in `cli/cdp.ts`. It takes about 4 minutes. CI cannot run it, since it needs a Figma login.
-- Both need `bun figwright browser` running, logged in, with an empty scratch file open. Ask the person for the file if `FIGWRIGHT_FILE` isn't set.
+- **`bun run check`** is the CI gate (5 tsconfigs, oxlint with anti-slop rules, oxfmt, and unit tests). Fix lint findings in code. Never disable a rule.
+- **Unit tests** cover pure `src/core/` invariants, CLI security boundaries, and protocol contracts. Never mock Figma Plugin API nodes in unit tests; prove Figma behavior with `pin` and `e2e`.
+- **`bun run smoke`** packs the tarball and verifies installation, `tsc --noEmit` (including `figwright/result`), headless capture, and Lumen builds across npm, pnpm, Yarn Plug'n'Play, Bun, `npx`, `pnpm dlx`, and `yarn dlx`.
+- **`bun run pin`** verifies engine refactors under `src/`. Capture `FIGWRIGHT_FILE=<scratch> bun run pin out/before` before editing, re-run into `out/after`, and confirm `diff -r out/before out/after` shows only intended changes.
+- **`bun run e2e`** is the live-Figma release check for reruns and write safety. Run it after changing `src/core/rerun.ts`, `src/figma/rerun.ts`, `src/figma/migrate.ts`, `src/figma/owned.ts`, `fingerprintOf` in `src/figma/review.ts`, or the write lock in `cli/cdp.ts`.
+- `pin` and `e2e` both require `bun figwright browser` running, logged in, with an empty scratch file open. Ask the user for `FIGWRIGHT_FILE` if unset.
 
 ## Working in Figma
 
-- **Before writing an `eval` script or code that builds nodes, read `skills/figwright/references/figma-api.md`.** It lists the Plugin API behaviours that cost earlier sessions the most time.
-- **Ask the person before `run --force`.** It discards edits someone made to the output.
-- **One writer per Figma file.** `bun figwright doctor` lists who else is in it.
-- **Look before you report.** Open the PNGs in `<dir>/out/screens/` and `<dir>/out/parity/`. The summary numbers hide misplaced blocks.
+- When running `bun figwright` against a Figma file, follow `skills/figwright/SKILL.md`.
+- Before changing node-building code in `src/figma/`, read `skills/figwright/references/figma-api.md`.

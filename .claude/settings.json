@@ -8,9 +8,23 @@
       "Bash(bun run format:*)",
       "Bash(bun test:*)",
       "Bash(bun figwright --help)",
+      "Bash(bun figwright --version)",
       "Bash(bun figwright outline:*)",
       "Bash(bun figwright doctor:*)",
-      "Bash(bun figwright inspect:*)"
+      "Bash(bun figwright inspect:*)",
+      "Bash(bun figwright audit:*)",
+      "Bash(bun figwright tree:*)",
+      "Bash(bun figwright shot:*)",
+      "Bash(bun figwright tabs:*)",
+      "Bash(bun run --silent figwright --help)",
+      "Bash(bun run --silent figwright --version)",
+      "Bash(bun run --silent figwright outline:*)",
+      "Bash(bun run --silent figwright doctor:*)",
+      "Bash(bun run --silent figwright inspect:*)",
+      "Bash(bun run --silent figwright audit:*)",
+      "Bash(bun run --silent figwright tree:*)",
+      "Bash(bun run --silent figwright shot:*)",
+      "Bash(bun run --silent figwright tabs:*)"
     ]
   },
   "hooks": {
@@ -20,7 +34,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bun -e 'const f = JSON.parse(await Bun.stdin.text()).tool_input?.file_path; if (f && /\\.(ts|js|json|md)$/.test(f)) Bun.spawnSync([\"./node_modules/.bin/oxfmt\", \"--no-error-on-unmatched-pattern\", f]);'"
+            "command": "bun -e 'const f = JSON.parse(await Bun.stdin.text()).tool_input?.file_path; const dir = process.env.CLAUDE_PROJECT_DIR || process.cwd(); if (f && f.startsWith(dir + \"/\") && !f.startsWith(dir + \"/out/\") && /\\.(ts|js|json|md)$/.test(f)) Bun.spawnSync([dir + \"/node_modules/.bin/oxfmt\", \"--no-error-on-unmatched-pattern\", f]);'"
           }
         ]
       }

@@ -1,4 +1,3 @@
-// A run in the file: reads what earlier runs of the spec name left, builds, then replaces their output or keeps the build as a draft.
 import type { Audit, HookKey, Imported, ImportSummary } from "../core/protocol";
 import { blockers, cleanup, decide, drafted, transact, why, type Outcome, type Step } from "../core/rerun";
 import { migrate, partsOf, usesOf } from "./migrate";
@@ -7,10 +6,8 @@ import { auditOf, fingerprintOf } from "./review";
 
 export type Hook = (key: HookKey, summary?: ImportSummary) => void | Promise<void>;
 
-/** `page` names the page to build on when the file has no page of that name yet. */
 export type Options = { force: boolean; page?: string; hook?: Hook };
 
-/** Builds on the current page, beside `others`, at `kept` when an earlier run left its place. `source` is an embed it rebuilt. */
 type Draw = (others: SceneNode[], kept?: Vector) => Promise<{ summary: ImportSummary; source?: SceneNode }>;
 
 const NOTHING: ImportSummary = {
@@ -37,7 +34,6 @@ const NO_AUDIT: Audit = {
   rawPaints: { translucentTokenColors: 0, offToken: 0, offTokenColors: [] },
 };
 
-// A file at its plan's page limit has no room for the build page.
 function addPage(name: string) {
   const count = figma.root.children.length;
 
@@ -54,7 +50,6 @@ function addPage(name: string) {
   }
 }
 
-/** Whether `roots` and `owner`'s variables and styles, leaving out the ids in `skip`, are as the run that built them left them. */
 const unedited = async (roots: SceneNode[], owner: string, skip?: ReadonlySet<string>) =>
   read(roots[0], "fingerprint") === (await fingerprintOf(roots, owner, skip));
 
@@ -67,7 +62,6 @@ async function otherPageOf(owner: string, home?: PageNode) {
   }
 }
 
-/** `owner`'s draft pages, each with whether it is as figwright built it, and whether layers elsewhere use what the unchanged ones hold. */
 async function draftsOf(owner: string) {
   const drafts = [];
 
@@ -86,11 +80,6 @@ async function draftsOf(owner: string) {
   return { drafts, parts, used };
 }
 
-/**
- * Builds on a page of its own, then replaces `name`'s previous output as `decide` allows, or keeps the build page as the draft. A new
- * destination page is the build page itself, so a run needs one free page. A replace removes the old output last and undoes its steps
- * when one throws, and any failure returns "failed" with what stayed changed, leaving no empty page.
- */
 export async function run(name: string, { force, page, hook = () => {} }: Options, draw: Draw): Promise<Imported> {
   const draftName = drafted(name);
   const start = figma.currentPage;
@@ -145,7 +134,6 @@ export async function run(name: string, { force, page, hook = () => {} }: Option
     };
   };
 
-  /** Makes the build page the draft, its build owned by the draft's name. */
   const toDraft = async (p: PageNode) => {
     p.name = draftName;
     write(p, "owner", draftName);
@@ -334,7 +322,6 @@ export async function run(name: string, { force, page, hook = () => {} }: Option
   } catch (e) {
     const failure = e instanceof Error ? e.message : String(e);
 
-    /** Discards a build that never finished, drafts one that did until it lands, and removes a build page a replace emptied. */
     const recover = async () => {
       await figma.setCurrentPageAsync(landed && !home && stage ? stage : start);
 

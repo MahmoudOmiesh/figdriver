@@ -1,5 +1,6 @@
-// What crosses from the Figma tab to the CLI. Both sides use these types, so a renamed field breaks the type-check, not the --json output.
-import type { Outcome } from "./rerun";
+export type Outcome = "replace" | "refuse-other-page" | "refuse-edited" | "refuse-in-use" | "keep-and-draft" | "failed";
+
+export type HookKey = "check" | "migrate" | "place" | "links" | "flows" | "hide" | "moved" | "remove" | "removed";
 
 export type Audit = {
   frames: number;
@@ -14,13 +15,8 @@ export type Audit = {
   rawPaints: { translucentTokenColors: number; offToken: number; offTokenColors: string[] };
 };
 
-/** `owners` names whose output the audit read. */
 export type OwnedAudit = Audit & { owners: string[] };
 
-/**
- * `dropped` names each source block no section holds, and `lost` each text or image lost inside a block the build drew. Either keeps
- * the build as a draft.
- */
 export type ImportSummary = {
   variables: number;
   textStyles: number;
@@ -37,13 +33,8 @@ export type ImportSummary = {
   warnings: string[];
 };
 
-/** `id` is null when --page named a page the file does not have and the build did not replace anything, so no page took its name. */
 export type RunPage = { name: string; id: string | null };
 
-/**
- * What a run resolves to in the tab. `output` holds the ids of the new build's top-level nodes, empty when none stayed, and `owner`
- * is the name they carry: the design's own, or its draft's.
- */
 export type Imported = ImportSummary & {
   design: string;
   owner: string;
@@ -56,8 +47,129 @@ export type Imported = ImportSummary & {
   output: string[];
 };
 
-/**
- * Where a run calls the hook `bun run e2e` sets: "check" before the edit check, each replace step before it runs, "moved" after each
- * move, and "remove" and "removed" around removing the old output.
- */
-export type HookKey = "check" | "migrate" | "place" | "links" | "flows" | "hide" | "moved" | "remove" | "removed";
+export type Value = string | number | boolean | { alias: string };
+
+export type Collection = {
+  name: string;
+  id: string;
+  modes: string[];
+  variables: {
+    name: string;
+    id: string;
+    type: "BOOLEAN" | "COLOR" | "EASING" | "FLOAT" | "STRING" | "TIMING";
+    values: Record<string, Value>;
+    scopes?: string[];
+  }[];
+};
+
+export type PaintSummary =
+  | { color: string; variable?: string; visible?: false }
+  | { type: string; visible?: false; opacity?: number; stops?: string[]; image?: string | null };
+
+export type EffectSummary = {
+  type: string;
+  visible?: false;
+  color?: string;
+  offset?: [number, number];
+  radius?: number;
+  spread?: number;
+};
+
+export type Inventory = {
+  file: string;
+  pages: { name: string; id: string; children?: { name: string; id: string; type: string }[] }[];
+  collections: Collection[];
+  styles: {
+    text: {
+      name: string;
+      id: string;
+      family: string;
+      style: string;
+      size: number;
+      lineHeight?: string;
+      letterSpacing?: string;
+      paragraphSpacing?: number;
+      textCase?: string;
+      textDecoration?: string;
+      variables?: Record<string, string | undefined>;
+    }[];
+    paint: { name: string; id: string; paints?: string | PaintSummary[] }[];
+    effect: { name: string; id: string; effects: EffectSummary[] }[];
+  };
+  components: {
+    name: string;
+    id: string;
+    page: string;
+    description?: string;
+    properties?: Record<string, { type: string; default: string | boolean; options?: string[] }>;
+    variants?: { name: string; id: string }[];
+  }[];
+};
+
+export type Layer = {
+  id: string;
+  type: string;
+  name: string;
+  visible?: false;
+  size?: [number, number];
+  at?: [number, number];
+  sizing?: [string, string];
+  layout?: {
+    mode: string;
+    gap?: number | [number, number];
+    grid?: [number, number];
+    padding?: number[];
+    align?: [string, string];
+    wrap?: true;
+  };
+  fills?: string | PaintSummary[];
+  strokes?: string | PaintSummary[];
+  strokeWeight?: number | string | [number, number, number, number];
+  radius?: number | string | [number, number, number, number];
+  opacity?: number;
+  effects?: string | EffectSummary[];
+  variables?: Record<string, string | undefined>;
+  references?: Record<string, string>;
+  text?: string;
+  textStyle?: string | (readonly [number, number, string | null | undefined])[];
+  font?: [string, string, number | "MIXED"];
+  main?: { name: string; id: string; remote?: true };
+  properties?: Record<string, string | boolean>;
+  children?: Layer[];
+  childCount?: number;
+};
+
+export type TabStatus = {
+  file: string;
+  editor: string;
+  page: { name: string; id: string };
+  missing: string | null;
+  users: string[] | null;
+  owners: string[];
+};
+
+export type ScreenShot = { name: string; id: string; png: string };
+
+export type SectionShot = { name: string; id: string; box: [number, number, number, number]; png: string };
+
+export type DesignTree = {
+  variables: readonly object[];
+  textStyles: object[];
+  paintStyles: object[];
+  effectStyles: object[];
+  flows: string[];
+  nodes: object[];
+};
+
+export type InspectApi = {
+  status(page?: string | null, missing?: boolean): Promise<TabStatus>;
+  audit(design: string | null): Promise<OwnedAudit>;
+  screens(design: string | null, scale: number): Promise<ScreenShot[]>;
+  pageFrames(page: string | null, scale: number): Promise<ScreenShot[]>;
+  node(id: string, scale: number): Promise<string>;
+  nodes(ids: string[], scale: number): Promise<ScreenShot[]>;
+  sections(ids: string[]): Promise<SectionShot[]>;
+  tree(): Promise<DesignTree>;
+  inventory(): Promise<Inventory>;
+  layers(ids: string[], selection: boolean, depth: number): Promise<Layer[]>;
+};

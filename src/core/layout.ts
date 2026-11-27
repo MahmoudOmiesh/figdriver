@@ -1,4 +1,3 @@
-// Pure layout inference: rewrites a captured El tree into the shape Figma auto layout can express, then maps each El to an auto-layout spec.
 import type { Box, El, FrameEl, Pseudo, Style } from "./snapshot";
 
 export type Sizing = "FIXED" | "HUG" | "FILL";
@@ -39,7 +38,6 @@ export type Place =
 
 export type Layout = { container?: Container; place: Place; maxWidth?: number; minHeight?: number; rotation: number };
 
-/** What a child needs to know about the frame it sits in. */
 export type Parent = { el: FrameEl; container: Container; w: Sizing; h: Sizing };
 
 const TOL = 1.5;
@@ -159,7 +157,6 @@ function mainAlignOf(el: FrameEl, dir: Direction) {
   return dir === "HORIZONTAL" ? (TEXT_ALIGN.get(el.style.textAlign) ?? "MIN") : "MIN";
 }
 
-/** Where children narrower than the content box sit on its cross axis, by majority. Children capped by max-width vote too. */
 function looseAlign(el: FrameEl, dir: Direction): Align {
   const a: Axis = dir === "HORIZONTAL" ? "y" : "x";
   const cb = contentBox(el);
@@ -222,7 +219,6 @@ function cellOf(c: El, grid: FrameEl) {
   };
 }
 
-/** Whether CSS stretches `c` across its parent on axis `a`: block boxes span the content width, flex items stretch or grow, grid items fill their cell. */
 function wantsFill(c: El, parent: FrameEl, a: Axis): boolean {
   if (isAbsolute(c)) return false;
   const dir = directionOf(parent);
@@ -325,7 +321,6 @@ function rotationOf(t: string) {
   return m && m[1] !== 0 ? Math.round((-Math.atan2(m[1], m[0]) * 180) / Math.PI) : 0;
 }
 
-/** The auto-layout spec for `el` as a container, and how it sits in `parent`. Without a parent, it stands alone, so FILL becomes FIXED. */
 export function layoutOf(el: El, parent?: Parent): Layout {
   const container = el.kind === "frame" ? containerOf(el) : undefined;
   const rotation = rotationOf(el.style.transform);
@@ -426,7 +421,6 @@ const SYNTHETIC: Style = {
   objectFit: "fill",
 };
 
-/** Tags of frames the importer adds. They name the layer. */
 export const SYNTHETIC_TAGS = { stack: "Stack", offset: "Offset", align: "Wrapper" } as const;
 
 const synthetic = (
@@ -503,7 +497,6 @@ function marginWrapper(c: El, parent: FrameEl): El {
   );
 }
 
-/** In a block stack, a child aligned against the majority gets a full-width wrapper that carries its own alignment. */
 function alignWrappers(el: FrameEl): El[] {
   if (directionOf(el) !== "VERTICAL" || el.style.display.endsWith("flex")) return el.children;
   const majority = looseAlign(el, "VERTICAL");
@@ -516,7 +509,6 @@ function alignWrappers(el: FrameEl): El[] {
   );
 }
 
-/** Splits a stack at its widest gaps, the way a designer groups a label with its heading apart from the body below. */
 function groupByGaps(el: FrameEl): El[] {
   const dir = directionOf(el);
   const flow = flowOf(el);
@@ -559,7 +551,6 @@ function restructure(el: FrameEl): FrameEl {
   return { ...aligned, children: groupByGaps(aligned) };
 }
 
-/** Rewrites the captured tree into one auto layout can express: pseudo boxes become children, offsets become padding, uneven stacks nest. */
 export function normalize(el: El): El {
   if (el.kind !== "frame") return el;
   const children = el.children.map(normalize);

@@ -1,0 +1,295 @@
+import esbuild, { type Plugin } from "esbuild-wasm/lib/browser.js";
+import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isFile, write } from "./fs";
+import { Problem } from "./result";
+
+export const SRC = resolve(import.meta.dirname, "../src");
+
+type Target = string | null | Target[] | { [key: string]: Target };
+
+type Manifest = {
+  exports?: Target;
+  browser?: string | false | { [file: string]: string | false };
+  module?: string;
+  main?: string;
+};
+
+const EXTENSIONS = [".tsx", ".ts", ".jsx", ".js", ".css", ".json"];
+const BUNDLE_SECONDS = 60;
+const require = createRequire(import.meta.url);
+
+const LOADERS = new Map(
+  Object.entries({
+    ".ts": "ts",
+    ".mts": "ts",
+    ".cts": "ts",
+    ".tsx": "tsx",
+    ".jsx": "jsx",
+    ".json": "json",
+    ".css": "css",
+    ".txt": "text",
+  } as const),
+);
+
+const manifest = (root: string): Manifest => JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+
+const probe = (base: string) =>
+  [
+    base,
+    base.replace(/\.([mc]?)js(x?)$/, ".$1ts$2"),
+    ...EXTENSIONS.map((ext) => base + ext),
+    ...EXTENSIONS.map((ext) => join(base, `index${ext}`)),
+  ].find(isFile);
+
+function packageOf(dir: string) {
+  for (; ; dir = dirname(dir)) {
+    if (isFile(join(dir, "package.json"))) return dir;
+
+    if (dirname(dir) === dir) return undefined;
+  }
+}
+
+function browserAlias(root: string | undefined, keys: string[]): string | false | undefined {
+  const map = root && manifest(root).browser;
+
+  if (!(map instanceof Object)) return undefined;
+  const key = keys.find((k) => Object.hasOwn(map, k));
+
+  return key === undefined ? undefined : map[key];
+}
+
+function conditional(target: Target, conditions: string[]): string | undefined {
+  if (target === null) return undefined;
+
+  if (Array.isArray(target)) return target.map((t) => conditional(t, conditions)).find((t) => t !== undefined);
+
+  if (!(target instanceof Object)) return target;
+
+  for (const [condition, value] of Object.entries(target)) {
+    const found = conditions.includes(condition) ? conditional(value, conditions) : undefined;
+
+    if (found !== undefined) return found;
+  }
+}
+
+function exported(exports: Target, subpath: string, conditions: string[]) {
+  const map = new Map(
+    Object.entries(
+      exports instanceof Object && !Array.isArray(exports) && Object.keys(exports).some((k) => k.startsWith("."))
+        ? exports
+        : { ".": exports },
+    ),
+  );
+
+  const exact = map.get(subpath);
+
+  if (exact !== undefined) return conditional(exact, conditions);
+
+  const patterns = [...map].filter(([k]) => k.includes("*")).sort(([a], [b]) => b.indexOf("*") - a.indexOf("*"));
+
+  for (const [key, target] of patterns) {
+    const [pre, post] = key.split("*");
+
+    if (subpath.startsWith(pre) && subpath.endsWith(post) && subpath.length >= pre.length + post.length) {
+      return conditional(target, conditions)?.replaceAll("*", subpath.slice(pre.length, subpath.length - post.length));
+    }
+  }
+}
+
+export function packagePath(specifier: string, from: string, kind: "import" | "require") {
+  const [, name, sub = ""] = specifier.match(/^((?:@[^/]+\/)?[^/]+)(\/.*)?$/) ?? [];
+
+  if (!name) return undefined;
+
+  for (let dir = from; ; dir = dirname(dir)) {
+    const root = join(dir, "node_modules", name);
+
+    if (isFile(join(root, "package.json"))) {
+      const pkg = manifest(root);
+
+      if (pkg.exports !== undefined) {
+        const target = exported(pkg.exports, `.${sub}`, ["browser", "module", kind, "default"]);
+
+        return target && join(root, target);
+      }
+
+      const browser = pkg.browser instanceof Object || pkg.browser === false ? undefined : pkg.browser;
+
+      return join(root, sub || (browser ?? pkg.module ?? pkg.main ?? "index"));
+    }
+
+    if (dirname(dir) === dir) return undefined;
+  }
+}
+
+export function resolveImport(
+  specifier: string,
+  from: string,
+  kind: "import" | "require",
+  bare: boolean,
+): string | false | undefined {
+  if (bare) {
+    const root = packageOf(from);
+    const alias = browserAlias(root, [specifier]);
+
+    if (alias === false) return false;
+
+    if (alias && alias !== specifier)
+      return alias.startsWith(".") ? probe(join(root!, alias)) : resolveImport(alias, from, kind, true);
+  }
+
+  const base = bare ? packagePath(specifier, from, kind) : resolve(from, specifier);
+  const found = base && probe(base);
+
+  if (!found) return undefined;
+  // pnpm links each package into node_modules from its own store folder, beside its dependencies, so its imports resolve from there.
+  const file = realpathSync(found);
+  const root = packageOf(dirname(file));
+
+  if (!root) return file;
+  const own = `./${relative(root, file).split(sep).join("/")}`;
+  const plain = own.replace(/\.[^./]+$/, "");
+  const alias = browserAlias(root, [own, own.slice(2), plain, plain.slice(2)]);
+
+  return alias === undefined || alias === own ? file : alias && probe(join(root, alias));
+}
+
+// esbuild's browser build has no file system, so this plugin resolves files on disk and maps "figwright" to the bundled engine.
+const files: Plugin = {
+  name: "files",
+  setup(b) {
+    b.onResolve({ filter: /^figwright$/ }, () => ({ path: join(SRC, "figma/import.ts") }));
+    b.onResolve({ filter: /.*/ }, ({ path, resolveDir, kind }) => {
+      const bare = kind !== "entry-point" && !path.startsWith(".") && !isAbsolute(path);
+      const found = resolveImport(path, resolveDir, kind === "require-call" ? "require" : "import", bare);
+
+      if (found === false) return { path, namespace: "empty" };
+
+      return found ? { path: found } : { errors: [{ text: `Could not resolve "${path}"` }] };
+    });
+    b.onLoad({ filter: /.*/, namespace: "empty" }, () => ({ contents: "" }));
+    b.onLoad({ filter: /.*/, namespace: "file" }, ({ path }) => ({
+      contents: readFileSync(path),
+      loader: LOADERS.get(extname(path)) ?? "js",
+      resolveDir: dirname(path),
+    }));
+  },
+};
+
+declare global {
+  // @types/node 22 omits the WebAssembly global while esbuild-wasm declares only its Module type.
+  namespace WebAssembly {
+    function compile(bytes: Uint8Array): Promise<Module>;
+  }
+}
+
+let started: Promise<void> | undefined;
+
+// Runs esbuild's WebAssembly in-process with no child process; esbuild's browser build reads `self`, which Node lacks.
+async function start() {
+  if (!("self" in globalThis)) Object.assign(globalThis, { self: globalThis });
+  const wasmModule = await WebAssembly.compile(readFileSync(require.resolve("esbuild-wasm/esbuild.wasm")));
+  await esbuild.initialize({ wasmModule, worker: false });
+}
+
+export async function bundle(entry: string, define: Record<string, string> = {}, globalName?: string) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const stalled = new Promise<never>((_, fail) => {
+    timer = setTimeout(
+      () =>
+        fail(
+          new Problem(
+            `Bundling ${entry} did not finish in ${BUNDLE_SECONDS}s: esbuild-wasm did not answer. ` +
+              "Reinstall figwright so node_modules/esbuild-wasm/esbuild.wasm is whole, or run figwright with another Node release (22 or later).",
+          ),
+        ),
+      BUNDLE_SECONDS * 1000,
+    );
+  });
+
+  const run = async () => {
+    await (started ??= start());
+
+    return esbuild.build({
+      entryPoints: [entry],
+      absWorkingDir: process.cwd(),
+      bundle: true,
+      write: false,
+      format: "iife",
+      globalName,
+      platform: "browser",
+      define,
+      plugins: [files],
+      tsconfigRaw: {},
+      logLevel: "silent",
+    });
+  };
+
+  const result = await Promise.race([run(), stalled]).finally(() => clearTimeout(timer));
+
+  return result.outputFiles[0].text;
+}
+
+export async function bundleEval(entry: string) {
+  const code = await bundle(entry, {}, "__figwrightEval");
+
+  return `(() => { ${code}\n const mod = __figwrightEval; const out = mod && "default" in mod ? mod.default : mod; return typeof out === "function" ? out() : out; })()`;
+}
+
+export function writeAssets(root: string, out = `${root}/assets.gen.ts`, images = `${root}/assets/img`) {
+  const read = (dir: string, ext: RegExp, encode: (file: string) => string) =>
+    existsSync(dir)
+      ? Object.fromEntries(
+          readdirSync(dir)
+            .filter((f) => ext.test(f))
+            .sort()
+            .map((f) => [f.replace(ext, ""), encode(`${dir}/${f}`)]),
+        )
+      : {};
+
+  const encoded = read(images, /\.(png|jpe?g)$/, (f) => readFileSync(f).toString("base64"));
+
+  const icons = read(`${root}/assets/icons`, /\.svg$/, (f) =>
+    readFileSync(f, "utf8")
+      .replace(/<!--.*?-->/s, "")
+      .replace(/\s+/g, " ")
+      .trim(),
+  );
+
+  writeFileSync(
+    out,
+    `// Generated by \`figwright build\`. Do not edit.\n` +
+      `export const images = ${JSON.stringify(encoded)} as const;\n` +
+      `export const icons = ${JSON.stringify(icons, null, 1)} as const;\n` +
+      `export type ImageName = keyof typeof images;\nexport type IconSvgName = keyof typeof icons;\n`,
+  );
+}
+
+const MANIFEST = {
+  name: "figwright",
+  id: "figwright-local",
+  api: "1.0.0",
+  main: "code.js",
+  editorType: ["figma"],
+  documentAccess: "dynamic-page",
+};
+
+export async function buildDesign(dir: string) {
+  const entry = `${dir}/index.ts`;
+
+  if (!existsSync(entry))
+    throw new Problem(
+      `No ${entry}. A design needs one: see the import guide in skills/figwright/references/import.md.`,
+    );
+  writeAssets(dir);
+  const out = `${dir}/out/${basename(resolve(dir))}.js`;
+  const list = [`${dir}/assets.gen.ts`, out, `${dir}/out/plugin/code.js`, `${dir}/out/plugin/manifest.json`];
+  write(out, await bundle(entry, { IS_PLUGIN: "false" }));
+  write(list[2], await bundle(entry, { IS_PLUGIN: "true" }));
+  write(list[3], `${JSON.stringify(MANIFEST, null, 2)}\n`);
+
+  return { dir, out, files: list };
+}

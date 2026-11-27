@@ -1,5 +1,10 @@
 name: check
 on: [push, pull_request]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -23,6 +28,6 @@ jobs:
           node-version: 22
       - uses: oven-sh/setup-bun@v2
       - run: corepack enable pnpm yarn
-      - run: corepack install -g pnpm@latest yarn@stable
+      - run: corepack install -g pnpm@10 yarn@4
       - run: bun install --frozen-lockfile
       - run: bun run smoke

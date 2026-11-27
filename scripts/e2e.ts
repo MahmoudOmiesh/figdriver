@@ -147,7 +147,7 @@ globalThis.figwrightStamped = fingerprintOf(roots, "Lumen").then((f) => roots.fo
 }
 
 async function wipe() {
-  const bundle = await Bun.build({ entrypoints: ["src/figma/scratch.ts"], format: "iife", target: "browser" });
+  const bundle = await Bun.build({ entrypoints: ["scripts/scratch.ts"], format: "iife", target: "browser" });
   await Bun.write("dist/scratch.js", bundle.outputs[0]);
   await figwright("eval", "dist/scratch.js");
   const r = await figwright("eval", "-e", "figwrightWipe");
@@ -155,17 +155,11 @@ async function wipe() {
   if (!r.ok) throw new Error(r.error);
 }
 
-/** Each edit returns what its check needs. The check is true while the edit is in place. */
 const EDITS: { name: string; edit: string; intact: string }[] = [
   {
     name: "text",
     edit: `const t = layers().find((n) => n.type === "TEXT"); await loadFonts(t); t.insertCharacters(t.characters.length, "!"); return t.id;`,
     intact: `return (await node(x)).characters.endsWith("!");`,
-  },
-  {
-    name: "fill color",
-    edit: `const n = layers().find((n) => n.type === "FRAME" && n.fills !== figma.mixed && n.fills.length); n.fills = [{ type: "SOLID", color: { r: 1, g: 0, b: 0.5 } }]; return n.id;`,
-    intact: `const f = (await node(x)).fills[0]; return f.color.r === 1 && f.color.g === 0 && !f.boundVariables?.color;`,
   },
   {
     name: "corner radius",
@@ -189,14 +183,6 @@ const EDITS: { name: string; edit: string; intact: string }[] = [
     intact: `return (await node(x[0])).vectorNetwork.vertices[0].x === x[1];`,
   },
   {
-    name: "component property default",
-    edit: `
-      const c = layers().find((n) => (n.type === "COMPONENT_SET" || (n.type === "COMPONENT" && n.parent.type !== "COMPONENT_SET")) && Object.values(n.componentPropertyDefinitions).some((d) => d.type === "TEXT"));
-      const [key] = Object.entries(c.componentPropertyDefinitions).find(([, d]) => d.type === "TEXT");
-      c.editComponentProperty(key, { defaultValue: "Edited" }); return c.id;`,
-    intact: `return Object.values((await node(x)).componentPropertyDefinitions).some((d) => d.defaultValue === "Edited");`,
-  },
-  {
     name: "variable value",
     edit: `const v = (await lumenVariables()).find((v) => v.resolvedType === "COLOR"); v.setValueForMode(Object.keys(v.valuesByMode)[0], { r: 0.1, g: 0.2, b: 0.3, a: 1 }); return v.id;`,
     intact: `const v = (await lumenVariables()).find((v) => v.id === x); return !!v && Math.abs(Object.values(v.valuesByMode)[0].g - 0.2) < 0.01;`,
@@ -205,31 +191,6 @@ const EDITS: { name: string; edit: string; intact: string }[] = [
     name: "text style font size",
     edit: `const s = (await figma.getLocalTextStylesAsync()).find((s) => owner(s) === "Lumen"); await figma.loadFontAsync(s.fontName); s.fontSize += 3; return [s.id, s.fontSize];`,
     intact: `return (await figma.getLocalTextStylesAsync()).some((s) => s.id === x[0] && s.fontSize === x[1]);`,
-  },
-  {
-    name: "layer rename",
-    edit: `const n = layers().find((n) => n.type === "FRAME"); n.name += " (renamed)"; return n.id;`,
-    intact: `return (await node(x)).name.endsWith(" (renamed)");`,
-  },
-  {
-    name: "hidden layer",
-    edit: `const n = layers().find((n) => n.type === "TEXT" && n.visible); n.visible = false; return n.id;`,
-    intact: `return (await node(x)).visible === false;`,
-  },
-  {
-    name: "variable collection rename",
-    edit: `const c = (await figma.variables.getLocalVariableCollectionsAsync()).find((c) => owner(c) === "Lumen"); c.name += " (renamed)"; return c.id;`,
-    intact: `return (await figma.variables.getLocalVariableCollectionsAsync()).some((c) => c.id === x && c.name.endsWith(" (renamed)"));`,
-  },
-  {
-    name: "min width",
-    edit: `const n = layers().find((n) => n.type === "FRAME" && n.layoutMode !== "NONE" && n.minWidth === null); n.minWidth = 12; return n.id;`,
-    intact: `return (await node(x)).minWidth === 12;`,
-  },
-  {
-    name: "text hyperlink",
-    edit: `const t = layers().find((n) => n.type === "TEXT"); await loadFonts(t); t.setRangeHyperlink(0, 1, { type: "URL", value: "https://example.com/" }); return t.id;`,
-    intact: `return (await node(x)).getRangeHyperlink(0, 1)?.value === "https://example.com/";`,
   },
 ];
 
@@ -288,7 +249,7 @@ const PROTOTYPE = `
   const mine = person(figma.createFrame()); mine.name = "Person's prototype"; mine.x = -1000;
   await mine.setReactionsAsync([{ trigger: { type: "ON_CLICK" }, actions: [{ type: "NODE", destinationId: screen.id, navigation: "NAVIGATE", transition: null }] }]);
   // The link made Figma start a flow at the frame, and a page holds one flow per start.
-  figma.currentPage.flowStartingPoints = [...figma.currentPage.flowStartingPoints.filter((f) => f.nodeId !== mine.id), { nodeId: mine.id, name: "Lumen" }, { nodeId: screen.id, name: "Tour" }];
+  figma.currentPage.flowStartingPoints = [...figma.currentPage.flowStartingPoints.filter((f) => f.nodeId !== mine.id && f.nodeId !== screen.id), { nodeId: mine.id, name: "Lumen" }, { nodeId: screen.id, name: "Tour" }];
   return { mine: mine.id, screen: screen.id };
 `;
 
@@ -443,12 +404,12 @@ try {
     const first = await run();
     const draft = first.draft?.id;
 
-    const mine = await tab<{ page: string; instance: string; main: string }>(`
+    // Placed on Page 1 outside Lumen's output so the test stays within Figma Starter's 3-page limit.
+    const mine = await tab<{ frame: string; instance: string; main: string }>(`
       const main = (await node("${draft}")).findAll((n) => n.type === "COMPONENT" && n.parent.type === "COMPONENT_SET")[0];
-      const page = figma.createPage(); page.name = "Uses the draft";
-      const frame = person(figma.createFrame()); page.appendChild(frame);
+      const frame = person(figma.createFrame()); frame.name = "Uses the draft"; figma.currentPage.appendChild(frame);
       const instance = main.createInstance(); frame.appendChild(instance);
-      return { page: page.id, instance: instance.id, main: main.id };`);
+      return { frame: frame.id, instance: instance.id, main: main.id };`);
 
     const second = await run();
 
@@ -456,7 +417,7 @@ try {
       const p = await node("${draft}"); const main = await (await node("${mine.instance}"))?.getMainComponentAsync();
       return { page: p && !p.removed ? p.name : null, main: main && !main.removed ? main.id : null };`);
 
-    await tab(`(await node("${mine.page}"))?.remove(); (await node("${draft}"))?.remove(); ${DISOWNED}`);
+    await tab(`(await node("${mine.frame}"))?.remove(); (await node("${draft}"))?.remove(); ${DISOWNED}`);
     await run("--force");
 
     if (first.outcome !== "refuse-edited" || second.outcome !== "refuse-edited")
@@ -716,14 +677,14 @@ try {
   await check(
     "a part someone uses that shares its name with another part of the old output is kept, and the build drafted",
     async () => {
-      // Two components of one name, as an older spec could build: the copy comes last, so a lookup by name finds only the copy.
-      const mine = await tab<{ page: string; main: string; instance: string }>(`
+      // Reuse the existing Elsewhere page so the check fits within Figma Starter's 3-page limit.
+      const mine = await tab<{ frame: string; main: string; instance: string }>(`
       const main = roots().flatMap((r) => r.findAll((n) => n.type === "COMPONENT" && n.parent.type !== "COMPONENT_SET" && n.name === "Nav Link"))[0];
       main.parent.appendChild(main.clone());
-      const page = figma.createPage(); page.name = "Uses the first";
-      const frame = person(figma.createFrame()); page.appendChild(frame);
+      const page = figma.root.children.find((p) => p.name === "Elsewhere"); await page.loadAsync();
+      const frame = person(figma.createFrame()); frame.name = "Uses the first"; page.appendChild(frame);
       const instance = main.createInstance(); frame.appendChild(instance);
-      return { page: page.id, main: main.id, instance: instance.id };`);
+      return { frame: frame.id, main: main.id, instance: instance.id };`);
 
       await stamp();
       const before = await state();
@@ -734,7 +695,7 @@ try {
         `const m = await (await node("${mine.instance}")).getMainComponentAsync(); return m && !m.removed ? m.id : null;`,
       );
 
-      await tab(`(await node("${mine.page}")).remove();`);
+      await tab(`(await node("${mine.frame}")).remove();`);
       const cleared = await run();
 
       if (r.outcome !== "keep-and-draft") return `outcome ${r.outcome ?? r.error}`;

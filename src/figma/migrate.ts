@@ -1,4 +1,3 @@
-// On a replace, moves what uses the old output's parts onto the new build's parts of the same name, so removing it breaks nothing.
 import { read, type ownedItems } from "./owned";
 import type { Use } from "../core/rerun";
 
@@ -15,7 +14,6 @@ type Move = Use & Place & { apply(to: Part): void | Promise<void> };
 const componentKey = (c: ComponentNode) =>
   `component:${c.parent?.type === "COMPONENT_SET" ? `${c.parent.name}/` : ""}${c.name}`;
 
-/** Each component, screen (a frame directly in a section), variable and style in `items`, keyed to match the same part of another build. */
 export async function partsOf(items: Items) {
   const parts: [string, Part][] = [];
 
@@ -92,7 +90,6 @@ const MOVABLE_ALIASES = [
 
 export const movableAlias = (path: Path) => MOVABLE_ALIASES.some((r) => r.test(path.join("/")));
 
-/** `path` is one `movableAlias` accepts. */
 function rebindAlias(x: Variable | Style, [, at, , key]: Path, to: Variable) {
   const replace = <T>(list: readonly T[], f: (item: T) => T) => list.map((item, i) => (i === at ? f(item) : item));
 
@@ -121,10 +118,6 @@ const retarget = (reactions: readonly Reaction[], from: string, to: string): Rea
     actions: r.actions?.map((a) => (a.type === "NODE" && a.destinationId === from ? { ...a, destinationId: to } : a)),
   }));
 
-/**
- * Every use of `old`'s parts outside `old` and the `skip` pages, with how to move it to a counterpart. A prototype link or flow into
- * `old` can move only when it leads to a screen.
- */
 export async function usesOf(old: Items, skip: PageNode[]) {
   const parts = await partsOf(old);
   const keyOf = new Map(parts.map(([key, part]) => [part.id, key]));
@@ -288,10 +281,6 @@ export async function usesOf(old: Items, skip: PageNode[]) {
   return moves;
 }
 
-/**
- * Moves each use of `old`'s parts of the given `kinds`, such as "component" or "screen", to `fresh`'s part with the same key, which a
- * replace makes sure is unique. `moved` runs after each move, so `bun run e2e` can fail a migration part way.
- */
 export async function migrate(
   old: Items,
   fresh: Items,

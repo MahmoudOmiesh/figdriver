@@ -1,4 +1,3 @@
-// Layer and text-style role names, read from an element's BEM classes and tag. Pure: no Figma calls.
 import { SYNTHETIC_TAGS } from "./layout";
 import { textOf, type El, type Run, type TextEl } from "./snapshot";
 
@@ -36,7 +35,6 @@ export const titleCase = (s: string) =>
     .map((w) => w[0].toUpperCase() + w.slice(1))
     .join(" ");
 
-/** A layer name: the BEM element, else the block, else the tag's role. */
 export function nameOf(el: El): string {
   const synthetic = SYNTHETIC_ROLES.get(el.tag);
 
@@ -53,7 +51,6 @@ export function nameOf(el: El): string {
   return TAG_ROLES.get(el.tag) ?? (el.kind === "text" ? "Label" : "Frame");
 }
 
-/** Bare text takes its role from the element that holds it. */
 const hostOf = (el: El, parent: El | undefined) => (el.tag === "#text" && parent ? parent : el);
 
 /** Components name text layers by role so their properties read well; elsewhere a short text names itself. */
@@ -74,7 +71,6 @@ export function textName(el: TextEl, parent: El | undefined, library: boolean) {
   return text.length <= 32 ? text : role;
 }
 
-/** The text-style group a run belongs to, such as "Heading" or "Button". */
 export function textRole(el: El, parent: El | undefined, r: Run) {
   const host = hostOf(el, parent);
 

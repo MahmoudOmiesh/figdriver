@@ -1,4 +1,3 @@
-// Pure: whether an occurrence can be drawn as an instance of a main built from another, given what an instance override carries.
 import { layoutOf, type Layout, type Parent, type Sizing } from "./layout";
 import { selectorOf, type El } from "./snapshot";
 import type { Assigned, ComponentRule } from "./spec";
@@ -10,7 +9,6 @@ type Keyed = Layout[keyof Layout] | Sizing;
 /** Whole pixels: layout inference leaves sub-pixel noise, such as a 0.01px padding, that no one can see. */
 const key = (v: Keyed | Keyed[]) => JSON.stringify(v, (_, x) => (Number.isFinite(x) ? Math.round(x) : x));
 
-/** How a node sits in its parent: the part of its layout an instance cannot override. A FIXED axis keeps its size. */
 function placeKey(el: El, l: Layout) {
   const { w, h } = l.place;
 

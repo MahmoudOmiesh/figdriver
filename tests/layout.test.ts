@@ -1,32 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { isAbsolute, layoutOf, normalize, paintOrder, type Parent } from "../src/core/layout";
 import type { Box, El, FrameEl, Pseudo } from "../src/core/snapshot";
-import { frame, STYLE } from "./fixture";
+import { frame, STYLE, words } from "./fixture";
 
-/** Text whose lines are 20px tall: a 20px box is one line, a taller one wraps. */
-const text = (box: Box): El => ({
-  kind: "text",
-  tag: "p",
-  cls: [],
-  box,
-  style: STYLE,
-  content: box,
-  runs: [
-    {
-      text: "Lorem ipsum",
-      weight: 400,
-      size: 16,
-      lineHeight: 20,
-      letterSpacing: 0,
-      color: "rgb(0, 0, 0)",
-      upper: false,
-      underline: false,
-      italic: false,
-    },
-  ],
-});
+const text = (box: Box): El => ({ ...words("p", "Lorem ipsum", { lineHeight: 20 }), box, content: box });
 
-/** `el` as the parent a child is laid out in. */
 function inside(el: FrameEl): Parent {
   const { container } = layoutOf(el);
 

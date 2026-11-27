@@ -1,10 +1,8 @@
-// Read-only reports on the open file. `bun figwright` bundles this file into the Figma tab and calls `figwright.<name>()`.
+import type { InspectApi, OwnedAudit, ScreenShot, SectionShot, TabStatus } from "../core/protocol";
 import { ownerOf, read } from "./owned";
 import { inventory, layers } from "./read";
 import { auditOf, treeOf } from "./review";
-import type { OwnedAudit } from "../core/protocol";
 
-/** The top-level nodes runs have built, on every page. `design` narrows them to what the spec of that `name` built. */
 async function ownedRoots(design: string | null) {
   const roots: SceneNode[] = [];
 
@@ -28,11 +26,7 @@ function users() {
   }
 }
 
-/**
- * Which file and page a command is about to touch, who else is in it, and whose output it holds. `page`, an id or a name, is made
- * current first. With `missing` set, a name no page has comes back as `missing`, for `figwright run` to create, instead of an error.
- */
-async function status(page: string | null = null, missing = false) {
+async function status(page: string | null = null, missing = false): Promise<TabStatus> {
   let absent: string | null = null;
 
   if (page !== null) {
@@ -67,9 +61,8 @@ async function audit(design: string | null): Promise<OwnedAudit> {
   return { owners: [...new Set(roots.map(ownerOf))], ...(await auditOf(roots)) };
 }
 
-/** Every screen built, as base64 PNG: the frames that sit directly in a section. Across designs, the owner leads the name. */
-async function screens(design: string | null, scale: number) {
-  const out: { name: string; id: string; png: string }[] = [];
+async function screens(design: string | null, scale: number): Promise<ScreenShot[]> {
+  const out: ScreenShot[] = [];
 
   for (const root of await ownedRoots(design)) {
     if (root.type !== "SECTION") continue;
@@ -87,6 +80,31 @@ async function screens(design: string | null, scale: number) {
   return out;
 }
 
+async function pageFrames(page: string | null, scale: number): Promise<ScreenShot[]> {
+  let target = figma.currentPage;
+
+  if (page !== null) {
+    const found = figma.root.children.find((p) => p.id === page || p.name === page);
+
+    if (!found) throw new Error(`The file has no page "${page}".`);
+    target = found;
+  }
+
+  await target.loadAsync();
+  const out: ScreenShot[] = [];
+
+  for (const child of target.children) {
+    if (child.type === "FRAME") out.push({ name: child.name, id: child.id, png: await png(child, scale) });
+    else if (child.type === "SECTION") {
+      for (const frame of child.children) {
+        if (frame.type === "FRAME") out.push({ name: frame.name, id: frame.id, png: await png(frame, scale) });
+      }
+    }
+  }
+
+  return out;
+}
+
 async function node(id: string, scale: number) {
   const n = await figma.getNodeByIdAsync(id);
 
@@ -95,9 +113,21 @@ async function node(id: string, scale: number) {
   return png(n, scale);
 }
 
-/** Each section of the build whose top-level nodes have these ids, at 1x, beside the box it had in the source page, for a pixel comparison. */
-async function sections(ids: string[]) {
-  const out: { name: string; id: string; box: [number, number, number, number]; png: string }[] = [];
+async function nodes(ids: string[], scale: number): Promise<ScreenShot[]> {
+  const out: ScreenShot[] = [];
+
+  for (const id of ids) {
+    const n = await figma.getNodeByIdAsync(id);
+
+    if (!n || !("exportAsync" in n) || n.type === "PAGE") throw new Error(`No exportable node with id ${id}`);
+    out.push({ name: n.name, id: n.id, png: await png(n, scale) });
+  }
+
+  return out;
+}
+
+async function sections(ids: string[]): Promise<SectionShot[]> {
+  const out: SectionShot[] = [];
 
   for (const id of ids) {
     const root = await figma.getNodeByIdAsync(id);
@@ -113,11 +143,8 @@ async function sections(ids: string[]) {
   return out;
 }
 
-/** Everything runs have built. Compare a tree taken before an engine change with one taken after. */
 const tree = async () => treeOf(await ownedRoots(null));
 
-const api = { status, audit, screens, node, sections, tree, inventory, layers };
-
-export type Api = typeof api;
+const api: InspectApi = { status, audit, screens, pageFrames, node, nodes, sections, tree, inventory, layers };
 
 Object.assign(globalThis, { figwright: api });
