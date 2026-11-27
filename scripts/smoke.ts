@@ -116,7 +116,7 @@ function writeFixture(dir: string) {
 }
 
 function runImportGuide(app: string, run: string) {
-  const guide = readFileSync(join(repo, "skills/figwright/references/import.md"), "utf8");
+  const guide = readFileSync(join(repo, "skills/figwright/references/import.md"), "utf8").replaceAll("\r\n", "\n");
   const block = guide.match(/```bash\n([^]*?)```/)?.[1];
 
   if (!block) throw new Error("the skill's import guide has no bash block");
