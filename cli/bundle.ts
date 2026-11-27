@@ -156,25 +156,44 @@ export function resolveImport(
   return alias === undefined || alias === own ? file : alias && probe(join(root, alias));
 }
 
+// esbuild-wasm runs a POSIX Go binary, so Windows paths must cross its API as `/`-rooted paths.
+export const toEsbuildPath = (path: string) => {
+  const posix = path.replaceAll("\\", "/");
+
+  return posix.startsWith("/") ? posix : `/${posix}`;
+};
+
+export const fromEsbuildPath = (path: string) => (/^\/[A-Za-z]:(?:\/|$)/.test(path) ? path.slice(1) : path);
+
 // esbuild's browser build has no file system, so this plugin resolves files on disk and maps "figwright" to the bundled engine.
 const files: Plugin = {
   name: "files",
   setup(b) {
-    b.onResolve({ filter: /^figwright$/ }, () => ({ path: join(SRC, "figma/import.ts") }));
+    b.onResolve({ filter: /^figwright$/ }, () => ({ path: toEsbuildPath(join(SRC, "figma/import.ts")) }));
     b.onResolve({ filter: /.*/ }, ({ path, resolveDir, kind }) => {
       const bare = kind !== "entry-point" && !path.startsWith(".") && !isAbsolute(path);
-      const found = resolveImport(path, resolveDir, kind === "require-call" ? "require" : "import", bare);
+
+      const found = resolveImport(
+        path,
+        fromEsbuildPath(resolveDir),
+        kind === "require-call" ? "require" : "import",
+        bare,
+      );
 
       if (found === false) return { path, namespace: "empty" };
 
-      return found ? { path: found } : { errors: [{ text: `Could not resolve "${path}"` }] };
+      return found ? { path: toEsbuildPath(found) } : { errors: [{ text: `Could not resolve "${path}"` }] };
     });
     b.onLoad({ filter: /.*/, namespace: "empty" }, () => ({ contents: "" }));
-    b.onLoad({ filter: /.*/, namespace: "file" }, ({ path }) => ({
-      contents: readFileSync(path),
-      loader: LOADERS.get(extname(path)) ?? "js",
-      resolveDir: dirname(path),
-    }));
+    b.onLoad({ filter: /.*/, namespace: "file" }, ({ path }) => {
+      const file = fromEsbuildPath(path);
+
+      return {
+        contents: readFileSync(file),
+        loader: LOADERS.get(extname(file)) ?? "js",
+        resolveDir: toEsbuildPath(dirname(file)),
+      };
+    });
   },
 };
 
@@ -215,7 +234,7 @@ export async function bundle(entry: string, define: Record<string, string> = {},
 
     return esbuild.build({
       entryPoints: [entry],
-      absWorkingDir: process.cwd(),
+      absWorkingDir: toEsbuildPath(process.cwd()),
       bundle: true,
       write: false,
       format: "iife",

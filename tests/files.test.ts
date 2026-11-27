@@ -12,7 +12,7 @@ import {
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { packagePath, resolveImport } from "../cli/bundle";
+import { fromEsbuildPath, packagePath, resolveImport, toEsbuildPath } from "../cli/bundle";
 import { serve, servedFile, STABLE_ORIGIN } from "../cli/capture";
 import { swapIn } from "../cli/fs";
 
@@ -190,5 +190,15 @@ describe("a package's browser map", () => {
   test("does not reach imports from outside the package, or files in no package at all", () => {
     expect(resolveImport("fs", join(app, "src"), "import", true)).toBeUndefined();
     expect(resolveImport("./index.ts", join(app, "src"), "import", false)).toBe(join(app, "src/index.ts"));
+  });
+});
+
+describe("esbuild-wasm path translation", () => {
+  test("maps Windows drive paths to POSIX-rooted paths and back while leaving POSIX paths unchanged", () => {
+    const win = "C:\\Users\\runner\\AppData\\Local\\Temp\\index.ts";
+    expect(toEsbuildPath(win)).toBe("/C:/Users/runner/AppData/Local/Temp/index.ts");
+    expect(fromEsbuildPath(toEsbuildPath(win))).toBe("C:/Users/runner/AppData/Local/Temp/index.ts");
+    expect(toEsbuildPath("/home/user/index.ts")).toBe("/home/user/index.ts");
+    expect(fromEsbuildPath("/home/user/index.ts")).toBe("/home/user/index.ts");
   });
 });

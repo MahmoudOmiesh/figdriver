@@ -15,10 +15,10 @@ const PROFILE = join(homedir(), ".cache", "figwright-profile");
 
 const SYSTEM_BROWSERS = [
   "helium-browser",
-  "chromium",
-  "chromium-browser",
   "google-chrome-stable",
   "google-chrome",
+  "chromium",
+  "chromium-browser",
   "brave-browser",
   "microsoft-edge",
   ...["Google Chrome", "Chromium", "Microsoft Edge", "Brave Browser"].map(
@@ -317,10 +317,20 @@ export async function ephemeralTab() {
       "--remote-debugging-port=0",
       "about:blank",
     ],
-    { stdio: "ignore", env: spawnEnv() },
+    { stdio: ["ignore", "ignore", "pipe"], env: spawnEnv() },
   );
 
   let failed: string | undefined;
+  let stderr = "";
+  let port: string | undefined;
+
+  child.stderr.on("data", (chunk: Buffer) => {
+    const text = chunk.toString("utf8");
+    stderr = (stderr + text).slice(-1000);
+    const listening = stderr.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//);
+
+    if (listening) port ??= listening[1];
+  });
   child.once("error", (e) => (failed = e.message));
   child.once("exit", (code, signal) => (failed = `exited with ${signal ?? `code ${code}`}`));
 
@@ -340,15 +350,16 @@ export async function ephemeralTab() {
 
   try {
     const portFile = join(profile, "DevToolsActivePort");
-    let port: string | undefined;
 
-    for (let i = 0; i < 100 && !failed && !port; i++) {
+    for (let i = 0; i < 150 && !failed && !port; i++) {
       if (existsSync(portFile)) port = readFileSync(portFile, "utf8").split("\n")[0]?.trim();
 
       if (!port) await sleep(100);
     }
 
-    if (!port) throw new Problem(`Could not start headless ${browser}${failed ? `: ${failed}` : ""}`);
+    const detail = [failed, stderr.trim().split("\n").slice(-3).join(" | ")].filter(Boolean).join(" — ");
+
+    if (!port) throw new Problem(`Could not start headless ${browser}${detail ? `: ${detail}` : ""}`);
 
     let target: Target | undefined;
 
