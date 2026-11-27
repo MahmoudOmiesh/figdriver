@@ -1,4 +1,5 @@
 import { splitTop } from "../core/css";
+import { assetSlug } from "../core/naming";
 import type { Asset, Box, Capture, El, Pseudo, Run, Style, Vars } from "../core/snapshot";
 
 const px = (v: string) => parseFloat(v) || 0;
@@ -144,15 +145,14 @@ async function capture(): Promise<Capture> {
 
   const assetUrls = new Map<string, string>();
   const urlToAsset = new Map<string, string>();
+  const takenAssetNames = new Set<string>();
 
   const assetName = (url: string) => {
     const known = urlToAsset.get(url);
 
     if (known !== undefined) return known;
-    const path = new URL(url, location.href).pathname.replace(/^\/(assets\/)?/, "").replace(/\.\w+$/, "");
-    let name = path.replace(/[^\w]+/g, "-");
-
-    while (assetUrls.has(name)) name += "-";
+    const name = assetSlug(url, takenAssetNames);
+    takenAssetNames.add(name);
     assetUrls.set(name, url);
     urlToAsset.set(url, name);
 

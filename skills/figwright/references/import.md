@@ -61,7 +61,8 @@ Check `ImportSpec` in `index.d.ts` for `spacing`, `radii`, `grid`, and `links`.
 ## Authoring rules
 
 - Use BEM class names (`card__media`, `button--ghost`) for layer naming and variant rules.
-- Declare colors as `:root` custom properties and apply them with `var(--token)` so opaque colors become Figma color variables.
+- Declare colors as `:root` custom properties and apply them with `var(--token)` so opaque colors become Figma color variables. Apply tokens to inline SVGs with `style="fill: var(--token)"` or `style="stroke: var(--token)"` rather than hex attributes.
+- Load the same font family as `font` in your source HTML so `ref/page.png` and Figma render matching glyphs.
 - Use flex and grid for layout. Use padding or absolute positioning in place of negative margins.
 - Use at most one outer shadow per element; inset and multi-layer shadows are dropped.
 - Give each prototype link target its own element when using `links`.

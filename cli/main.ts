@@ -174,10 +174,12 @@ async function writeShotDir(
   const files = screenFiles(dir, shots);
   mkdirSync(dirname(resolve(dir)), { recursive: true });
   const stage = mkdtempSync(join(dirname(resolve(dir)), ".screens-"));
+  const out = join(stage, "out");
+  mkdirSync(out, { recursive: true });
 
   try {
-    shots.forEach(({ png }, i) => write(join(stage, basename(files[i])), Buffer.from(png, "base64")));
-    swapIn(replace ? [[stage, dir]] : files.map((f) => [join(stage, basename(f)), f]));
+    shots.forEach(({ png }, i) => write(join(out, basename(files[i])), Buffer.from(png, "base64")));
+    swapIn(replace ? [[out, dir]] : files.map((f) => [join(out, basename(f)), f]));
   } finally {
     rmSync(stage, { recursive: true, force: true });
   }

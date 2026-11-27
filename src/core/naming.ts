@@ -86,3 +86,43 @@ export function textRole(el: El, parent: El | undefined, r: Run) {
 
   return "Text";
 }
+
+function shortHash(input: string) {
+  let hash = 0x811c9dc5;
+
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+/** Safe, bounded filename stem for a captured image URL, hashing inline data/blob URIs and overly long paths. */
+export function assetSlug(url: string, taken: Set<string>): string {
+  const hash = shortHash(url);
+  let base: string;
+
+  if (/^(data|blob):/i.test(url)) {
+    base = `inline-${hash}`;
+  } else {
+    const pathname = url
+      .replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, "")
+      .replace(/[?#].*$/, "")
+      .replace(/^\/(assets\/)?/, "")
+      .replace(/\.\w+$/, "");
+
+    const cleaned = pathname.replace(/[^\w]+/g, "-").replace(/^-+|-+$/g, "");
+    base = !cleaned
+      ? `asset-${hash}`
+      : cleaned.length > 64
+        ? `${cleaned.slice(0, 48).replace(/-+$/, "")}-${hash}`
+        : cleaned;
+  }
+
+  let name = base;
+
+  for (let n = 2; taken.has(name); n++) name = `${base}-${n}`;
+
+  return name;
+}

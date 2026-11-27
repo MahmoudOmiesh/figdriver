@@ -17,7 +17,7 @@ import {
 import { outline } from "../cli/outline";
 import { compareSection } from "../cli/parity";
 import { screenFiles } from "../cli/result";
-import { nameOf, textName } from "../src/core/naming";
+import { assetSlug, nameOf, textName } from "../src/core/naming";
 import { block, icon, page, words } from "./fixture";
 
 const figwright = (...args: string[]) =>
@@ -59,6 +59,30 @@ describe("layer names", () => {
         false,
       ),
     ).toBe("Paragraph");
+  });
+
+  test("hashes inline data URIs and overly long asset URLs into bounded, unique filenames", () => {
+    const taken = new Set<string>();
+
+    const next = (url: string) => {
+      const name = assetSlug(url, taken);
+      taken.add(name);
+
+      return name;
+    };
+
+    expect(next("https://cdn.example.com/assets/hero/bg.webp?w=1440")).toBe("hero-bg");
+    expect(next("https://cdn.example.com/assets/hero/bg.png")).toBe("hero-bg-2");
+
+    const dataA = next(`data:image/jpeg;base64,${"A".repeat(4000)}`);
+    const dataB = next(`data:image/jpeg;base64,${"B".repeat(4000)}`);
+    expect(dataA).toMatch(/^inline-[0-9a-f]{8}$/);
+    expect(dataB).toMatch(/^inline-[0-9a-f]{8}$/);
+    expect(dataA).not.toBe(dataB);
+
+    const longUrl = next(`https://cdn.example.com/${"segment/".repeat(40)}photo.jpg`);
+    expect(longUrl.length).toBeLessThanOrEqual(64);
+    expect(longUrl).toMatch(/-[0-9a-f]{8}$/);
   });
 });
 
