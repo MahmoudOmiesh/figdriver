@@ -327,7 +327,15 @@ export async function ephemeralTab() {
   const cleanup = async () => {
     child.kill();
     await Promise.race([new Promise((done) => child.once("exit", done)), sleep(2000)]);
-    rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill("SIGKILL");
+      await Promise.race([new Promise((done) => child.once("exit", done)), sleep(500)]);
+    }
+
+    try {
+      rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    } catch {}
   };
 
   try {

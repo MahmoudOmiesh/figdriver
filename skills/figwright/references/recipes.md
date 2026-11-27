@@ -1,32 +1,30 @@
-# Recipes for an existing Figma file
+# Edit recipes
 
-Replace the node, component, variable, and property ids at the top of each script with ids from `npx figwright inspect`, then run `npx figwright eval <file.js>`.
+Replace ids at the top of each script with ids from `npx figwright inspect`, then run `npx figwright eval <file.js>`.
 
-## Record unowned top-level nodes before editing
-
-Save top-level geometry before editing a shared file so you can restore positions if asked:
+## Record top-level bounds before editing
 
 ```bash
-npx figwright eval -e 'figma.currentPage.children.map((n) => [n.id, n.type, n.name, n.x, n.y, n.width, n.height, n.visible])'
+npx figwright eval --read-only -e 'figma.currentPage.children.map((n) => [n.id, n.type, n.name, n.x, n.y, n.width, n.height, n.visible])'
 ```
 
 ## Export variables as CSS custom properties
 
-Run `npx figwright inspect --css tokens.css` to export color and number variables as CSS custom properties:
+`npx figwright inspect --css tokens.css` exports color and number variables:
 
-- Variable names are lowercased and non-alphanumeric runs (other than `-` and `_`) collapse into a single `-` (`palette/Primary 500` becomes `--palette-primary-500`).
-- The default mode exports under `:root`, and additional modes export under `[data-theme="<slugged-mode>"]`.
-- Aliases emit `var(--...)` when the target is exported, inline the resolved value when the target is local but unexported, or skip with a warning for external library targets.
+- Names lowercase and collapse non-alphanumeric runs (other than `-` and `_`) into `-` (`palette/Primary 500` becomes `--palette-primary-500`).
+- Default mode exports under `:root`; other modes export under `[data-theme="<slugged-mode>"]`.
+- Aliases emit `var(--...)` when the target is exported, inline local unexported values, and skip external library aliases with a warning.
 - Number variables receive `px` unless scoped exclusively to `FONT_WEIGHT` or `OPACITY`.
 
 ## Change text while preserving mixed styles
 
-Assigning `characters` clears mixed styles. This script inserts the new text with the first character's style and deletes the old range. If `inspect` shows `references.characters` on the text node, set the component property on its parent instance instead.
+If `inspect` shows `references.characters` on the text node, update the component property on its parent instance instead.
 
 ```js
 (async () => {
   const id = "I1:6351;1:6310";
-  const text = "Ship calmer releases with Acme";
+  const text = "Ship calmer releases";
   const node = await figma.getNodeByIdAsync(id);
   await Promise.all(node.getRangeAllFontNames(0, node.characters.length).map((font) => figma.loadFontAsync(font)));
   const old = node.characters.length;
@@ -36,7 +34,7 @@ Assigning `characters` clears mixed styles. This script inserts the new text wit
 })();
 ```
 
-## Swap an instance's variant and set its properties
+## Swap a variant and set instance properties
 
 Read property keys from the instance's `properties` field in `figwright inspect`. Variant keys use plain names; other properties end in `#<id>`.
 
@@ -52,7 +50,7 @@ Read property keys from the instance's `properties` field in `figwright inspect`
 
 ## Bind a fill to a variable
 
-Read variable ids from `collections` in `figwright inspect`. Strokes work the same way through `node.strokes`. Resolve the variable's RGB as the base color so instance overrides matching the main component never fall back to black.
+Read variable ids from `collections` in `figwright inspect`. Strokes follow the same pattern via `node.strokes`.
 
 ```js
 (async () => {
@@ -69,7 +67,7 @@ Read variable ids from `collections` in `figwright inspect`. Strokes work the sa
 
 ## Place an instance inside an auto-layout frame
 
-Read component ids from `components` in `figwright inspect`. A `COMPONENT_SET` id uses its default variant; a variant id uses that specific variant. The target frame must not sit inside an instance.
+Read component ids from `components` in `figwright inspect`. Target frame must sit outside an instance.
 
 ```js
 (async () => {
@@ -85,9 +83,7 @@ Read component ids from `components` in `figwright inspect`. A `COMPONENT_SET` i
 })();
 ```
 
-## Create a screen from existing components and variables
-
-This script builds a 1440px-wide screen to the right of existing content on the current page: a navbar instance above a horizontal row of plan cards.
+## Build a screen from existing components and variables
 
 ```js
 (async () => {
@@ -141,8 +137,6 @@ This script builds a 1440px-wide screen to the right of existing content on the 
 ```
 
 ## Remove one import's nodes from the current page
-
-Removes figwright-owned top-level nodes for a given spec `name` on the current page. Its variables and styles stay until the next run of that `name` replaces them:
 
 ```bash
 npx figwright eval -e '(() => { for (const n of figma.currentPage.children) if (n.type !== "INSTANCE" && n.getSharedPluginData("figwright", "owner") === "Acme") n.remove(); })()'

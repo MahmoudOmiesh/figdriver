@@ -2,29 +2,23 @@
 
 ## 0.1.0
 
-First release of figwright, a CLI and design-system importer that drives Figma through its Plugin API.
+First release of figwright.
 
-### Core CLI and browser automation
+### CLI and browser automation
 
-- `figwright browser [url | stop]` starts or stops a Chromium browser with an isolated profile (`~/.cache/figwright-profile`), detecting system Chromium browsers and Playwright's cached Chromium (`FIGWRIGHT_BROWSER=playwright`).
-- `figwright tabs`, idempotent `figwright open <url>`, and `figwright close [url|key|tab-id] [--duplicates]` list open tabs with duplicate-file warnings, focus existing tabs without opening duplicates, and close specific or duplicate tabs.
-- `figwright` detects view-only Figma files early and suggests duplicating to drafts instead of waiting the full startup timeout.
-- `figwright doctor` verifies the browser profile, Figma file, edit access, active collaborators, figwright-built designs, and in-progress writes.
-- `figwright inspect` reads pages, variables, styles, and components as JSON, inspects layer trees with `--node` or `--selection`, and exports color and number variables as CSS custom properties with `--css`. When a variable aliases an unexported local variable, `--css` inlines that target's value or skips external aliases with a warning.
-- `figwright eval` executes Plugin API code in the open file, awaits promises, and prints JSON. Supports `--bundle` (automatic for `.ts`) to bundle multi-file imports in-process, and `--read-only` for non-mutating queries.
-- `figwright shot` exports one node, multiple `--node` ids in a single connection, or the tab itself; `figwright export [--page]` exports figwright screens or any page's frames; `figwright audit` and `figwright tree` check builds and dump stable trees.
-- Write commands (`run` and `eval`) require `--file` or `FIGWRIGHT_FILE`, enforce a per-tab write lock, verify the debugging browser's profile via `chrome://version`, and reject files open in multiple tabs.
+- Added `browser`, `tabs`, `open`, `close`, and `doctor` to manage an isolated Chromium profile at `~/.cache/figwright-profile`, detect system and Playwright Chromium builds, deduplicate tabs, and verify file edit access.
+- Added `inspect` to read pages, variables, styles, components, and layer trees as JSON, and `--css` to export color and number variables as CSS custom properties.
+- Added `eval` to run Plugin API code in the open file, with `--bundle` for multi-file TypeScript and JavaScript imports and `--read-only` for non-mutating queries.
+- Added `shot`, `export`, `audit`, and `tree` to export nodes or pages as PNGs, audit builds, and print stable JSON trees.
+- Enforced `--file` or `FIGWRIGHT_FILE` on write commands, a per-tab write lock, `chrome://version` profile verification, early view-only detection, and duplicate-tab rejection on writes.
 
-### Web-to-Figma import and safe reruns
+### Web-to-Figma import
 
-- `figwright capture` captures a URL, local HTML file, or Figma Make embed into `snapshot.json`, images, `ref/page.png`, and a starter `index.ts`. Runs in an ephemeral headless Chromium automatically when `figwright browser` is not running.
-- `figwright outline` prints a collapsed tree of tags, classes, icon paths, and color tokens for writing specs.
-- `figwright run` builds components, variants, text properties, color variables, text and effect styles, and auto layout in Figma, audits the build, exports screens, and records the build in `out/design.json`.
-- Safe reruns replace existing output only when the build is clean, the existing output is unedited, and every external instance, variable binding, style binding, and prototype link can migrate unambiguously. Otherwise the new build stays on a draft page and leaves existing work intact. Failures before deleting old output roll back automatically.
-- `figwright parity` compares each rebuilt section against `ref/page.png` and writes side-by-side diff sheets.
+- Added `capture` to render a URL, local HTML file, or Figma Make embed into `snapshot.json`, images, `ref/page.png`, and a starter `index.ts`. Runs headless when `figwright browser` is not open.
+- Added `outline`, `run`, `parity`, and `build` to inspect captured trees, build Figma components and tokens, compare rebuilt sections against `ref/page.png`, and bundle offline scripts or development plugins.
+- Added safe reruns that replace prior output only when the build is clean, the existing output is unedited, and every external reference migrates unambiguously. Failed replacements roll back automatically before removing old output.
 
-### Packaging and agent tooling
+### Packaging and agent skill
 
-- `figwright build` bundles a spec in-process with `esbuild-wasm` into an offline console script and development plugin, resolving browser entries and pnpm stores.
-- `figwright skill` installs the agent skill (`SKILL.md`, Plugin API reference, edit recipes, and import guide) into `.claude/skills/figwright` or a custom directory.
-- Ships typed `--json` result definitions under `figwright/result` (`cli/result.ts`), `index.d.ts`, and supports Node 22+ across npm, pnpm, Yarn Plug'n'Play, and Bun.
+- Shipped the agent skill in `skills/figwright/` for installation with `npx skills add MahmoudOmiesh/figwright`.
+- Shipped TypeScript types in `index.d.ts` and JSON result types under `figwright/result` (`cli/result.ts`), targeting Node.js 22.1 or later across npm, pnpm, Yarn Plug'n'Play, and Bun.

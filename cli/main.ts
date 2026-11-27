@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { InspectApi } from "../src/core/protocol";
@@ -22,7 +22,7 @@ import {
   type Write,
 } from "./cdp";
 import { runCapture } from "./capture";
-import { copy, isFile, swapIn, write } from "./fs";
+import { swapIn, write } from "./fs";
 import { outline } from "./outline";
 import { runParity } from "./parity";
 import {
@@ -47,7 +47,6 @@ import {
   type RunResult,
   type Screen,
   type ShotResult,
-  type SkillResult,
   type TabsResult,
   type VersionResult,
 } from "./result";
@@ -763,27 +762,6 @@ const COMMANDS = {
     about: "Print everything figwright built as stable JSON, to diff the output of two engine versions.",
     async run(_, { flags }) {
       await withFigma(flags, "tree", async (s) => console.log(JSON.stringify(await inspect(s, "tree"), null, 1)));
-    },
-  },
-  skill: {
-    args: "[skills-dir] [--json]",
-    most: 1,
-    flags: ["json"],
-    about:
-      "Copy the figwright agent skill into skills-dir/figwright, .claude/skills by default. Use .agents/skills for agents other than Claude Code.",
-    async run([parent = ".claude/skills"], { say }): Promise<SkillResult> {
-      const dir = join(parent, "figwright");
-      rmSync(dir, { recursive: true, force: true });
-      copy(resolve(import.meta.dirname, "../skills/figwright"), dir, /^$/);
-
-      const files = readdirSync(dir, { recursive: true, encoding: "utf8" })
-        .map((f) => join(dir, f))
-        .filter(isFile)
-        .sort();
-
-      say(`Installed the figwright skill in ${dir}. Your agent picks it up in its next session.`);
-
-      return { command: "skill", ok: true, dir, warnings: [], files };
     },
   },
   build: {

@@ -102,8 +102,6 @@ export type InspectResult = Common & InFile & { command: "inspect"; result: Inve
 
 export type BuildResult = Common & { command: "build"; dir: string };
 
-export type SkillResult = Common & { command: "skill"; dir: string };
-
 export type TabInfo = { id: string; title: string; url: string; fileKey: string | null };
 
 export type TabsResult = Common & { command: "tabs"; tabs: TabInfo[]; duplicates: string[] };
@@ -130,7 +128,6 @@ export type Result =
   | EvalResult
   | InspectResult
   | BuildResult
-  | SkillResult
   | VersionResult;
 
 /** A design named but absent from the file is an error, so an empty audit never reads as a clean one. */

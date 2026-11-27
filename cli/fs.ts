@@ -1,14 +1,4 @@
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 export const isFile = (path: string) => statSync(path, { throwIfNoEntry: false })?.isFile();
@@ -16,16 +6,6 @@ export const isFile = (path: string) => statSync(path, { throwIfNoEntry: false }
 export function write(file: string, data: string | Uint8Array) {
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, data);
-}
-
-// Copies file by file because cpSync cannot read the zip archives Yarn Plug'n'Play installs packages into.
-export function copy(from: string, to: string, skip: RegExp) {
-  for (const entry of readdirSync(from, { withFileTypes: true })) {
-    if (skip.test(entry.name)) continue;
-
-    if (entry.isDirectory()) copy(join(from, entry.name), join(to, entry.name), skip);
-    else write(join(to, entry.name), readFileSync(join(from, entry.name)));
-  }
 }
 
 export function swapIn(moves: [from: string, to: string][]) {

@@ -116,7 +116,7 @@ function writeFixture(dir: string) {
 }
 
 function runImportGuide(app: string, run: string) {
-  const guide = readFileSync(join(app, "node_modules/figwright/skills/figwright/references/import.md"), "utf8");
+  const guide = readFileSync(join(repo, "skills/figwright/references/import.md"), "utf8");
   const block = guide.match(/```bash\n([^]*?)```/)?.[1];
 
   if (!block) throw new Error("the skill's import guide has no bash block");
@@ -244,7 +244,7 @@ try {
       if (pm === "npm" && install) {
         const shipped = readdirSync(installed).sort().join();
 
-        if (shipped !== "CHANGELOG.md,LICENSE,README.md,cli,dist,index.d.ts,index.js,package.json,skills,src")
+        if (shipped !== "CHANGELOG.md,LICENSE,README.md,cli,dist,index.d.ts,index.js,package.json,src")
           throw new Error(`the package ships ${shipped}`);
         runImportGuide(app, run);
         writeFileSync(join(app, "tsconfig.json"), JSON.stringify(consumerTsconfig));

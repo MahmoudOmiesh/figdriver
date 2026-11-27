@@ -29,7 +29,6 @@
     "index.d.ts",
     "cli/result.ts",
     "src",
-    "skills",
     "CHANGELOG.md",
     "LICENSE"
   ],

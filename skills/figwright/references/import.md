@@ -8,25 +8,15 @@ npx figwright run ./landing
 npx figwright parity ./landing
 ```
 
-1. `capture` renders a URL or local HTML file at `1440x900` into `snapshot.json`, images, `ref/page.png`, and a starter `index.ts` if none exists. When `figwright browser` is not running, `capture` launches an ephemeral headless Chromium automatically. Lines starting with `!` list CSS features the importer drops or cannot reproduce.
-2. `outline` prints the captured page as an indented tree of tags, classes, icon path prefixes, and color tokens.
-3. Write the spec in `./landing/index.ts`. See [Write the spec](#write-the-spec).
-4. `run` builds the design in Figma, audits it, and exports every screen to `./landing/out/screens/`. It exits 0 only when the build is clean and replaces earlier output cleanly. Otherwise it lists fallbacks, dropped blocks, audit issues, or the reason it kept the build as a draft.
-5. `parity` diffs each rebuilt section against `ref/page.png` and writes triptychs to `./landing/out/parity/`. It compares the build recorded by the last `run` (including drafts) and exits with an error if the open file differs from that build's file. Open every PNG because a low mismatch percentage can hide a shifted block. Text-heavy sections typically bottom out at 1 to 2% due to Figma glyph metrics.
+1. `capture` renders a URL or local HTML file at `1440x900` into `snapshot.json`, images, `ref/page.png`, and a starter `index.ts` when none exists. It launches an ephemeral headless Chromium automatically when `figwright browser` is not open. Lines starting with `!` report CSS features the importer drops. Omit the source argument to capture a Figma Make embed from the open file.
+2. `outline` prints the captured tree of tags, classes, icon path prefixes, and color tokens.
+3. Edit `./landing/index.ts` to declare sections, components, variants, and icons.
+4. `run` builds the design in Figma, audits it, and exports screens to `./landing/out/screens/`. Pass `--page <name|id>` to target a specific page. It exits 0 only when the build is clean and replaces prior output cleanly.
+5. `parity` diffs each rebuilt section against `ref/page.png` and writes triptychs to `./landing/out/parity/`. Open every PNG because low mismatch percentages can hide a shifted block. Text-heavy sections typically bottom out at 1 to 2% due to Figma glyph metrics.
 
-Additional options:
+To create a new design from scratch, author an HTML page following [Authoring rules](#authoring-rules) and capture it locally with `npx figwright capture ./new ./new.html`.
 
-- Pass `--page <name|id>` to `run` to target a specific page (created if missing).
-- Run `capture <dir>` with no URL or file to capture a Figma Make embed from the open Figma file.
-- Run `build <dir>` to generate an offline console script (`out/<folder>.js`) and development plugin (`out/plugin/`) without connecting to the browser.
-
-## Design something new
-
-Author the design as an HTML page following [Prepare the page](#prepare-the-page), then capture it locally with `npx figwright capture ./new ./new.html`.
-
-## Write the spec
-
-The importer infers layout, styles, and tokens automatically. The spec defines the decisions the importer cannot infer: sections, reusable components, variants, and icon names.
+## Spec format
 
 ```ts
 import { importDesign, type Match } from "figwright";
@@ -59,43 +49,38 @@ importDesign({
 });
 ```
 
-- **`name`**: Give `name` a non-empty string, and give every component and section a unique name. Reruns match prior output by `name`.
-- **`sections`**: Top-level parts of the page in order. Set `screens: true` to build each section as its own side-by-side frame.
-- **`components`**: Every matched element becomes an instance. Elements sharing the same variant value may differ in text, icons, colors, borders, corners, and shadows, but must share structure and fixed layer sizes. Structural differences become plain fallback frames reported by `run`; split them into a variant or narrow the rule.
-- **`text`**: Maps each component text property (derived from the layer's BEM element, such as `card__title` -> `Title`) to a placeholder default so instance labels stay independent of the main component.
-- **`icons`**: Maps a substring of the SVG path data printed by `outline` to an icon name.
-- **`font`**: Font family used for all text nodes and styles. The family must be available in Figma (including Google Fonts).
+- `name`: non-empty string used to match prior output on reruns. Give every section and component a unique name.
+- `sections`: top-level parts in order. Set `screens: true` to emit each section as a side-by-side frame.
+- `components`: matched elements become instances. Elements sharing one variant value may differ in text, icons, colors, borders, corners, and shadows, and must share structure and fixed layer sizes. Structural mismatches fall back to plain frames reported by `run`; split them into variants or narrow the rule.
+- `text`: placeholder defaults for component text properties (derived from BEM element names, such as `card__title` becoming `Title`) so instance labels stay independent of the main component.
+- `icons`: maps a substring of SVG path data from `outline` to an icon name.
+- `font`: font family available in Figma (including Google Fonts). Defaults to `Inter`.
 
-`ImportSpec` in `index.d.ts` documents the remaining options (`spacing`, `radii`, `grid`, and `links`).
+Check `ImportSpec` in `index.d.ts` for `spacing`, `radii`, `grid`, and `links`.
 
-## Prepare the page
+## Authoring rules
 
-When authoring source HTML, follow these conventions for the cleanest Figma output:
+- Use BEM class names (`card__media`, `button--ghost`) for layer naming and variant rules.
+- Declare colors as `:root` custom properties and apply them with `var(--token)` so opaque colors become Figma color variables.
+- Use flex and grid for layout. Use padding or absolute positioning in place of negative margins.
+- Use at most one outer shadow per element; inset and multi-layer shadows are dropped.
+- Give each prototype link target its own element when using `links`.
+- Lay out multiple screens side by side and enable `screens: true`.
 
-- **Use BEM class names.** `card__media` names its frame `Media`, and `button--ghost` cleanly drives variant rules.
-- **Declare colors as `:root` custom properties and apply them with `var(--token)`.** Each opaque token becomes a Figma color variable; undeclared colors remain raw paints.
-- **Use flex and grid for layout.** Both convert to Figma auto layout. Use padding or absolute positioning instead of negative margins.
-- **Use at most one outer shadow per element.** The importer drops inset shadows and multi-layer shadows.
-- **Give prototype links their own element** when targeting them via `links`.
-- **Lay out multiple screens side by side** (one element per screen) and enable `screens: true`.
+## Reruns
 
-## What a rerun does
+Each `run` builds on a temporary page first, then compares against existing output of the same `name`:
 
-Every `run` builds on a temporary page first, then compares against existing output of the same `name` on the target page:
+- **Replace**: clean build, unedited prior output, and every external instance, variable binding, style binding, and prototype link migrates unambiguously.
+- **Refuse**: prior output exists on another page, was edited by a human, or holds an external reference that cannot migrate. The new build stays on `<name> (figwright draft)` and exits 1. `--force` overrides refusals after user approval, and never overrides a build with audit or fallback problems.
+- **Draft**: any build with fallbacks, dropped blocks, lost content, or audit issues stays on `<name> (figwright draft)` and leaves prior output untouched.
 
-1. **Refusal**: `run` keeps the new build on `<name> (figwright draft)` and exits 1 if the same `name` already exists on another page, if someone edited the existing output, or if outside layers, variables, styles, or prototype links depend on a part the new build cannot migrate. Pass `--force` to override these refusals (ask the user first because `--force` discards human edits).
-2. **Replacement**: If the build has no fallbacks, unknown text placeholders, dropped blocks, lost content, or audit problems, and every externally referenced part has a unique namesake in both builds, `run` migrates all external references to the new parts and deletes the old output.
-3. **Drafting**: Any build with problems stays on `<name> (figwright draft)` and leaves existing output untouched. `--force` never replaces output with a build that has problems.
-
-Before building, `run` deletes any earlier unedited, unused draft of the same `name`. If someone edited a draft or referenced its parts, `run` renames that draft to `<name> (edited draft)` and clears its figwright ownership. When `--page` names a page that does not exist yet, a successful build renames the temporary build page to that name.
-
-A mid-run failure returns `outcome: "failed"`, lists every committed step in `committed`, and names where the build remains in `reason`. Failures before old-output deletion roll back automatically, and `run` never leaves an empty temporary page behind.
+Earlier unedited, unused drafts of the same `name` are removed before building. Edited or referenced drafts are renamed to `<name> (edited draft)` and disowned. Failures before old-output removal roll back automatically.
 
 ## Limits
 
-- The importer supports `translateY` and rotation transforms only, and approximates `backdrop-filter` blur.
-- `capture` converts SVG, WebP, AVIF, and GIF images to PNG, and warns about any image it cannot fetch.
-- The importer drops `lab()`, `lch()`, and `color()` values (reported by `capture`), and clips out-of-gamut colors to sRGB.
-- Translucent token colors remain raw paints because Figma renders variable-bound paints at 100% opacity inside instances.
-- Input and textarea values or placeholders are captured as text.
-- Specs resolve bare imports from `node_modules`. Under Yarn Plug'n'Play, specs may import only `figwright` and relative files.
+- Supports `translateY` and rotation transforms only; approximates `backdrop-filter` blur.
+- Converts SVG, WebP, AVIF, and GIF images to PNG.
+- Drops `lab()`, `lch()`, and `color()` values; clips out-of-gamut colors to sRGB.
+- Translucent color tokens stay raw paints because Figma renders variable-bound solid paints at 100% opacity inside instances.
+- Under Yarn Plug'n'Play, specs may import only `figwright` and relative files.
