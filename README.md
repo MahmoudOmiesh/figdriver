@@ -1,25 +1,67 @@
 # figwright
 
-**Playwright for Figma.** Drive a Figma or FigJam file from your terminal or a coding agent. Read layers, script edits, take screenshots, export CSS tokens, and rebuild web pages in Figma as design systems.
+**Playwright for Figma — built for coding agents and the terminal.** Drive any Figma or FigJam file you can edit: inspect layers, script edits with the Plugin API, take screenshots, export CSS tokens, and rebuild web pages in Figma as design systems.
 
 ![A source page, its rebuild in Figma, and the pixel diff between them](https://github.com/MahmoudOmiesh/figwright/blob/main/docs/parity.png?raw=true)
 
 _The source web page on the left, figwright's rebuild in Figma in the center, and their pixel diff on the right._
 
-Figma's REST API is read-only for canvas edits. figwright runs Figma's Plugin API inside a logged-in Chromium tab over the Chrome DevTools Protocol, so scripts and agents get full read and write access to any file you can edit. You do not need an API token, a paid plan, an MCP server, or a published plugin.
+Figma's REST API is read-only for canvas edits. figwright runs Figma's Plugin API inside a logged-in Chromium tab over the Chrome DevTools Protocol, giving coding agents and scripts full read and write access without an API token, paid plan, MCP server, or published plugin.
 
-## Quick start
+## Agent quick guide
+
+figwright is designed so coding agents (Claude Code, Codex, Cursor, etc.) can drive Figma directly through `npx figwright` with structured `--json` output and visual verification via exported PNGs.
+
+### Option 1: Install the agent skill (recommended)
+
+```bash
+npx figwright skill                  # Claude Code (.claude/skills/figwright)
+npx figwright skill .agents/skills   # Codex, Cursor, and other agents
+```
+
+The skill teaches your agent how to connect, avoid Figma Plugin API pitfalls, apply tested edit recipes, and run the web-to-Figma import workflow.
+
+### Option 2: Paste a prompt directly (no install required)
+
+If you haven't installed the skill yet, paste this into your agent:
+
+```text
+Use `npx figwright` to work with my Figma file <file URL>.
+Run `npx figwright --help` to see all commands, and pass `--json` for structured output.
+
+Workflow:
+1. Run `npx figwright browser "<file URL>"` (ask me to log in once if needed), then set `export FIGWRIGHT_FILE="<file URL>"`.
+2. Run `npx figwright doctor --json` to confirm edit access before making changes.
+3. Inspect with `npx figwright inspect` or `npx figwright inspect --node <id> --depth 3`.
+4. Script edits with `npx figwright eval <script.ts>` (or `eval -e '...'`), or rebuild a web page with `capture`, `outline`, `run`, and `parity`.
+5. Export changed nodes or screens with `npx figwright shot` / `npx figwright export` and open every PNG to visually verify before finishing.
+```
+
+Example tasks to hand your agent:
+
+```text
+Rebuild https://example.com in my Figma file <file URL> with npx figwright,
+and show me the exported screens and parity diffs before calling it done.
+```
+
+```text
+Inspect my Figma file <file URL> with npx figwright, export its color and spacing
+variables to tokens.css, and update the Hero CTA button text to "Start free trial".
+```
+
+Commands that list `--json` in `--help` print one JSON result object on stdout, typed in [cli/result.ts](cli/result.ts) (`import type { RunResult } from "figwright/result"`). Exit status 0 means `"ok": true`.
+
+## Quick start (CLI)
 
 You need Node.js 22.1 or later, a Chromium-based browser (system Chromium or Playwright's cached Chromium), and edit access to a Figma file.
 
 ```bash
-npm install -D figwright
 npx figwright browser "<file URL>"     # log in once, in figwright's own browser profile
 export FIGWRIGHT_FILE="<file URL>"
 npx figwright doctor                   # check the browser, the file, and edit access
 ```
 
-You can also run commands without installing via `npx figwright`, `pnpm dlx figwright`, or `yarn dlx figwright`. Installing locally adds TypeScript types for design specs.
+Run commands directly with `npx figwright`, `pnpm dlx figwright`, or `yarn dlx figwright`, or install locally (`npm install -D figwright`) for TypeScript types in design specs.
 
 Inspect, script, and screenshot the open file:
 
@@ -52,23 +94,7 @@ npx figwright parity ./landing                        # diff each rebuilt sectio
 
 The rebuild creates components with variants and text properties, color variables bound to the page's CSS tokens, text and effect styles, and auto layout on every frame. A rerun replaces its earlier output only when nobody edited it and every external reference can migrate cleanly. Otherwise, the run leaves the new build on a draft page.
 
-Try the bundled example with `npx figwright example ./lumen && npx figwright run ./lumen`. See [the import guide](skills/figwright/references/import.md) for the full spec reference.
-
-## With a coding agent
-
-```bash
-npx figwright skill                  # install into .claude/skills/figwright
-npx figwright skill .agents/skills   # for Codex, Cursor, and other agents
-```
-
-The skill covers connecting to Figma, Plugin API edge cases, edit recipes, and the import workflow. After installing it, prompt your agent:
-
-```text
-Rebuild https://example.com in my Figma file <file URL> with figwright,
-and show me the exported screens and parity images before you call it done.
-```
-
-Commands that list `--json` in `--help` print one JSON result object on stdout, typed in [cli/result.ts](cli/result.ts) (`import type { RunResult } from "figwright/result"`). Exit status 0 means `"ok": true`.
+See [the import guide](skills/figwright/references/import.md) for the full spec reference.
 
 ## Commands
 
@@ -77,7 +103,7 @@ Commands that list `--json` in `--help` print one JSON result object on stdout, 
 | `browser`, `tabs`, `open`, `close`, `doctor`   | Start or stop the debugging browser, manage or deduplicate tabs, verify access   |
 | `inspect`, `eval`, `shot`, `export`            | Read, script, and screenshot any Figma or FigJam file you can edit               |
 | `capture`, `outline`, `run`, `parity`, `audit` | Capture a web page or Make embed, rebuild it in Figma, and audit or diff results |
-| `example`, `build`, `tree`, `skill`            | Copy the example, bundle an offline plugin, diff engine output, install skill    |
+| `build`, `tree`, `skill`                       | Bundle an offline plugin, diff engine output, install the agent skill            |
 
 Run `npx figwright --help` for every command and flag.
 

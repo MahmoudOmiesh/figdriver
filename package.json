@@ -29,9 +29,6 @@
     "index.d.ts",
     "cli/result.ts",
     "src",
-    "examples/lumen",
-    "!examples/lumen/out",
-    "!examples/lumen/assets.gen.ts",
     "skills",
     "CHANGELOG.md",
     "LICENSE"
@@ -49,7 +46,7 @@
   },
   "scripts": {
     "figwright": "bun cli/main.ts",
-    "typecheck": "bun cli/main.ts build examples/lumen && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.core.json && tsc --noEmit -p tsconfig.page.json && tsc --noEmit -p tsconfig.cli.json && tsc --noEmit -p tsconfig.dev.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.core.json && tsc --noEmit -p tsconfig.page.json && tsc --noEmit -p tsconfig.cli.json && tsc --noEmit -p tsconfig.dev.json",
     "lint": "oxlint",
     "format": "oxfmt",
     "check": "bun run typecheck && oxlint && oxfmt --check && bun test",

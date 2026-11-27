@@ -10,5 +10,5 @@
     "types": ["@figma/plugin-typings"],
     "resolveJsonModule": false
   },
-  "include": ["src/core", "src/figma", "examples"]
+  "include": ["src/core", "src/figma"]
 }

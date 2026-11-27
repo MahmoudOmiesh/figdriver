@@ -1,6 +1,3 @@
 node_modules/
 dist/
 out/
-examples/*/assets.gen.ts
-examples/*/assets/raw/
-examples/*/source/shots/

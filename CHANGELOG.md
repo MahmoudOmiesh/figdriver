@@ -26,6 +26,5 @@ First release of figwright, a CLI and design-system importer that drives Figma t
 ### Packaging and agent tooling
 
 - `figwright build` bundles a spec in-process with `esbuild-wasm` into an offline console script and development plugin, resolving browser entries and pnpm stores.
-- `figwright example` copies the Lumen landing-page example into a new directory.
 - `figwright skill` installs the agent skill (`SKILL.md`, Plugin API reference, edit recipes, and import guide) into `.claude/skills/figwright` or a custom directory.
 - Ships typed `--json` result definitions under `figwright/result` (`cli/result.ts`), `index.d.ts`, and supports Node 22+ across npm, pnpm, Yarn Plug'n'Play, and Bun.

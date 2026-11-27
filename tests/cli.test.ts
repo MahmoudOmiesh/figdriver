@@ -206,7 +206,7 @@ describe("CLI contract", () => {
     }
 
     const dir = join(import.meta.dirname, ".never");
-    expect(figwright("example", dir, "extra").status).toBe(1);
+    expect(figwright("skill", dir, "extra").status).toBe(1);
     expect(existsSync(dir)).toBe(false);
   });
 

@@ -102,8 +102,6 @@ export type InspectResult = Common & InFile & { command: "inspect"; result: Inve
 
 export type BuildResult = Common & { command: "build"; dir: string };
 
-export type ExampleResult = Common & { command: "example"; dir: string };
-
 export type SkillResult = Common & { command: "skill"; dir: string };
 
 export type TabInfo = { id: string; title: string; url: string; fileKey: string | null };
@@ -132,7 +130,6 @@ export type Result =
   | EvalResult
   | InspectResult
   | BuildResult
-  | ExampleResult
   | SkillResult
   | VersionResult;
 

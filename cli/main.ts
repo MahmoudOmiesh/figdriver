@@ -37,7 +37,6 @@ import {
   type DoctorResult,
   type ErrorResult,
   type EvalResult,
-  type ExampleResult,
   type ExportResult,
   type FileRef,
   type Imported,
@@ -764,31 +763,6 @@ const COMMANDS = {
     about: "Print everything figwright built as stable JSON, to diff the output of two engine versions.",
     async run(_, { flags }) {
       await withFigma(flags, "tree", async (s) => console.log(JSON.stringify(await inspect(s, "tree"), null, 1)));
-    },
-  },
-  example: {
-    args: "<dir> [--json]",
-    most: 1,
-    flags: ["json"],
-    about:
-      "Copy the Lumen example, a captured landing page with its spec and source, into a new folder. Then: figwright run <dir> --file <url|key>",
-    async run([typed], { say }): Promise<ExampleResult> {
-      const dir = folderOf(typed);
-
-      if (existsSync(dir) && readdirSync(dir).length)
-        throw new Problem(`${dir} is not empty. Name a new folder for the example.`);
-      copy(resolve(import.meta.dirname, "../examples/lumen"), dir, /^(out|assets\.gen\.ts)$/);
-
-      const files = readdirSync(dir, { recursive: true, encoding: "utf8" })
-        .map((f) => join(dir, f))
-        .filter(isFile)
-        .sort();
-
-      say(
-        `Copied the Lumen example to ${dir}. Next: figwright run ${dir} --file <url|key>, with that Figma file open in the debugging browser (figwright browser).`,
-      );
-
-      return { command: "example", ok: true, dir, warnings: [], files };
     },
   },
   skill: {

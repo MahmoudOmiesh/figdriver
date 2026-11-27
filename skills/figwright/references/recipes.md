@@ -1,6 +1,6 @@
 # Recipes for an existing Figma file
 
-Replace the node, component, variable, and property ids at the top of each script with ids from `npx figwright inspect`, then run `npx figwright eval <file.js>`. The example ids below come from the Lumen example (`npx figwright example`).
+Replace the node, component, variable, and property ids at the top of each script with ids from `npx figwright inspect`, then run `npx figwright eval <file.js>`.
 
 ## Record unowned top-level nodes before editing
 
@@ -26,7 +26,7 @@ Assigning `characters` clears mixed styles. This script inserts the new text wit
 ```js
 (async () => {
   const id = "I1:6351;1:6310";
-  const text = "Ship calmer releases with Lumen";
+  const text = "Ship calmer releases with Acme";
   const node = await figma.getNodeByIdAsync(id);
   await Promise.all(node.getRangeAllFontNames(0, node.characters.length).map((font) => figma.loadFontAsync(font)));
   const old = node.characters.length;

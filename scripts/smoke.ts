@@ -1,4 +1,4 @@
-// Packs the package and builds its example every way a user can: installed by npm, pnpm, yarn or bun, and through npx or dlx.
+// Packs the package and builds a design spec every way a user can: installed by npm, pnpm, yarn or bun, and through npx or dlx.
 import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -52,6 +52,69 @@ const consumerTsconfig = {
   },
 };
 
+const FIXTURE_HTML = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fixture</title>
+<style>
+  :root { --color-bg: #ffffff; --color-primary: #4f46e5; --color-text: #0f172a; }
+  body { margin: 0; font-family: sans-serif; background: var(--color-bg); color: var(--color-text); }
+  .hero { display: flex; flex-direction: column; gap: 16px; padding: 64px; }
+  .button { display: inline-flex; padding: 12px 20px; border-radius: 8px; background: var(--color-primary); color: #ffffff; }
+</style>
+</head>
+<body>
+  <section class="hero">
+    <h1>Smoke fixture</h1>
+    <a class="button" href="#start">Get started</a>
+  </section>
+</body>
+</html>
+`;
+
+const FIXTURE_SPEC = `import { importDesign, type Match } from "figwright";
+import { images } from "./assets.gen";
+import snapshot from "./snapshot.json";
+
+const has =
+  (cls: string): Match =>
+  (el) =>
+    el.cls.includes(cls);
+
+importDesign({
+  name: "Smoke",
+  snapshot,
+  images,
+  sections: [{ name: "Hero", match: has("hero") }],
+  components: [{ name: "Button", match: has("button"), text: { Label: "Button" } }],
+});
+`;
+
+const FIXTURE_SNAPSHOT = {
+  url: "http://127.0.0.1:4873/",
+  viewport: [1440, 900],
+  tokens: { "--color-bg": "#ffffff", "--color-primary": "#4f46e5" },
+  root: {
+    kind: "frame",
+    tag: "body",
+    cls: [],
+    box: [0, 0, 1440, 900],
+    style: {},
+    children: [],
+    pseudos: [],
+    bgImages: [],
+  },
+  assets: {},
+};
+
+function writeFixture(dir: string) {
+  mkdirSync(join(dir, "source"), { recursive: true });
+  writeFileSync(join(dir, "source/index.html"), FIXTURE_HTML);
+  writeFileSync(join(dir, "snapshot.json"), JSON.stringify(FIXTURE_SNAPSHOT));
+  writeFileSync(join(dir, "index.ts"), FIXTURE_SPEC);
+}
+
 function runImportGuide(app: string, run: string) {
   const guide = readFileSync(join(app, "node_modules/figwright/skills/figwright/references/import.md"), "utf8");
   const block = guide.match(/```bash\n([^]*?)```/)?.[1];
@@ -62,7 +125,7 @@ function runImportGuide(app: string, run: string) {
   for (const line of block
     .trim()
     .split("\n")
-    .map((l) => l.replaceAll("./landing", "./lumen").replaceAll("<link>", "AbC123"))) {
+    .map((l) => l.replaceAll("<link>", "AbC123"))) {
     const exported = line.match(/^export (\w+)="?([^"]*)"?$/);
 
     if (exported) {
@@ -139,7 +202,7 @@ try {
         if (pm === yarn && !existsSync(join(app, ".pnp.cjs"))) throw new Error("yarn did not install with Plug'n'Play");
       }
 
-      sh(`${run} example ./lumen`, app);
+      writeFixture(join(app, "landing"));
 
       if (pm === "pnpm" && install) {
         // Packed, as a registry would serve them, so pnpm links figwright-inner beside figwright-outer in its store, not where the spec can see it.
@@ -161,27 +224,27 @@ try {
           `pnpm add "${pack("figwright-outer", { dependencies: { "figwright-inner": `file:${inner}` } }, "export { word } from 'figwright-inner';")}"`,
           app,
         );
-        const spec = join(app, "lumen/index.ts");
+        const spec = join(app, "landing/index.ts");
         writeFileSync(
           spec,
           `import { word } from "figwright-outer";\nconsole.log(word);\n${readFileSync(spec, "utf8")}`,
         );
       }
 
-      sh(`${run} build ./lumen`, app);
+      sh(`${run} build ./landing`, app);
 
-      for (const file of ["lumen.js", "plugin/code.js", "plugin/manifest.json"]) {
-        if (!existsSync(join(app, "lumen/out", file))) throw new Error(`no lumen/out/${file}`);
+      for (const file of ["landing.js", "plugin/code.js", "plugin/manifest.json"]) {
+        if (!existsSync(join(app, "landing/out", file))) throw new Error(`no landing/out/${file}`);
       }
 
-      if (!readFileSync(join(app, "lumen/out/lumen.js"), "utf8").includes("figwrightResult"))
-        throw new Error("lumen.js does not define figwrightResult");
+      if (!readFileSync(join(app, "landing/out/landing.js"), "utf8").includes("figwrightResult"))
+        throw new Error("landing.js does not define figwrightResult");
       const installed = join(app, "node_modules/figwright");
 
       if (pm === "npm" && install) {
         const shipped = readdirSync(installed).sort().join();
 
-        if (shipped !== "CHANGELOG.md,LICENSE,README.md,cli,dist,examples,index.d.ts,index.js,package.json,skills,src")
+        if (shipped !== "CHANGELOG.md,LICENSE,README.md,cli,dist,index.d.ts,index.js,package.json,skills,src")
           throw new Error(`the package ships ${shipped}`);
         runImportGuide(app, run);
         writeFileSync(join(app, "tsconfig.json"), JSON.stringify(consumerTsconfig));
@@ -194,7 +257,7 @@ try {
 
         try {
           const captured: { ok: boolean; tokens: number; reference: string | null } = JSON.parse(
-            sh(`${run} capture ./captured ./lumen/source/index.html --json`, app),
+            sh(`${run} capture ./captured ./landing/source/index.html --json`, app),
           );
 
           if (!captured.ok || captured.tokens < 1 || !captured.reference || !existsSync(join(app, captured.reference)))
@@ -220,7 +283,7 @@ try {
           throw new Error(`importing the package in Node did not explain itself:\n${imported}`);
       }
 
-      console.log(`✓ ${how} (${pm} ${version}): built lumen in ${((Date.now() - started) / 1000).toFixed(1)}s`);
+      console.log(`✓ ${how} (${pm} ${version}): built spec in ${((Date.now() - started) / 1000).toFixed(1)}s`);
     } catch (e) {
       // SAFETY: what throws here is an Error, and execSync's, given an encoding, also carries the command's output as text.
       const { stdout, stderr, message } = e as { stdout?: string; stderr?: string; message: string };

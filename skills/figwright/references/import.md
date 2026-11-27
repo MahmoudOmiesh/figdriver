@@ -22,7 +22,7 @@ Additional options:
 
 ## Design something new
 
-Author the design as an HTML page following [Prepare the page](#prepare-the-page), then capture it locally with `npx figwright capture ./new ./new.html`. Start from `examples/lumen/source/index.html` (`npx figwright example ./lumen`) for a working template.
+Author the design as an HTML page following [Prepare the page](#prepare-the-page), then capture it locally with `npx figwright capture ./new ./new.html`.
 
 ## Write the spec
 

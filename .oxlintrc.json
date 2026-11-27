@@ -4,8 +4,6 @@
   "categories": { "correctness": "error" },
   "ignorePatterns": [
     "dist/**",
-    "examples/*/out/**",
-    "examples/*/assets.gen.ts",
     ".agent/**",
     ".agents/**",
     ".claude/**",

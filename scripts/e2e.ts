@@ -1,6 +1,6 @@
 // The release check for reruns, in a live Figma file, so it cannot run in CI: FIGWRIGHT_FILE=<key of an empty scratch file> bun run e2e
 // It runs only in an empty file, which it marks as its own, or one it marked before, and empties the file before and after.
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { KEYS, NS } from "../src/figma/owned";
@@ -13,8 +13,104 @@ if (!process.env.FIGWRIGHT_FILE) {
 process.chdir(resolve(import.meta.dir, ".."));
 
 const HOME = "Page 1";
-const DRAFT = "Lumen (figwright draft)";
+const DRAFT = "Fixture (figwright draft)";
 const temp = join(homedir(), ".cache", `figwright-e2e-${process.pid}`);
+const fixture = join(temp, "fixture");
+
+const FIXTURE_HTML = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fixture</title>
+<style>
+  :root { --color-bg: #ffffff; --color-surface: #f5f7fb; --color-text: #0f172a; --color-muted: #475569; --color-border: #e2e8f0; --color-primary: #4f46e5; --color-on-primary: #ffffff; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: "Inter", sans-serif; background: var(--color-bg); color: var(--color-text); }
+  a { text-decoration: none; color: inherit; }
+  .navbar { display: flex; align-items: center; justify-content: space-between; padding: 20px 80px; border-bottom: 1px solid var(--color-border); background: var(--color-bg); }
+  .navbar__brand { font-size: 20px; font-weight: 700; }
+  .navbar__links { display: flex; gap: 32px; }
+  .nav-link { font-size: 15px; font-weight: 500; color: var(--color-muted); }
+  .button { display: flex; align-items: center; justify-content: center; padding: 14px 24px; border-radius: 10px; font-size: 16px; font-weight: 600; border: 1px solid var(--color-primary); }
+  .button--primary { background: var(--color-primary); color: var(--color-on-primary); }
+  .button--ghost { background: var(--color-bg); color: var(--color-primary); }
+  .hero { display: flex; flex-direction: column; align-items: center; gap: 24px; padding: 80px; background: var(--color-surface); }
+  .hero__title { font-size: 48px; line-height: 56px; font-weight: 700; }
+  .hero__actions { display: flex; gap: 16px; }
+  .features { display: flex; gap: 24px; padding: 64px 80px; background: var(--color-bg); }
+  .feature { display: flex; flex-direction: column; gap: 12px; flex: 1; padding: 24px; border: 1px solid var(--color-border); border-radius: 12px; }
+  .feature__icon { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 10px; background: var(--color-surface); color: var(--color-primary); }
+  .feature__icon svg { width: 20px; height: 20px; }
+  .feature__title { font-size: 18px; line-height: 26px; font-weight: 600; }
+</style>
+</head>
+<body>
+  <nav class="navbar">
+    <a class="navbar__brand" href="#">Fixture</a>
+    <div class="navbar__links">
+      <a class="nav-link" href="#features">Features</a>
+      <a class="nav-link" href="#pricing">Pricing</a>
+    </div>
+  </nav>
+  <header class="hero">
+    <h1 class="hero__title">Ship calmer releases</h1>
+    <div class="hero__actions">
+      <a class="button button--primary" href="#start">Start trial</a>
+      <a class="button button--ghost" href="#demo">Book demo</a>
+    </div>
+  </header>
+  <section class="features" id="features">
+    <article class="feature">
+      <div class="feature__icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></div>
+      <h3 class="feature__title">Live activity</h3>
+    </article>
+    <article class="feature">
+      <div class="feature__icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
+      <h3 class="feature__title">Safe rollouts</h3>
+    </article>
+  </section>
+</body>
+</html>
+`;
+
+const FIXTURE_SPEC = `import { importDesign, type El, type Match } from "figwright";
+import { images } from "./assets.gen";
+import snapshot from "./snapshot.json";
+
+const has =
+  (cls: string): Match =>
+  (el) =>
+    el.cls.includes(cls);
+
+const modifier = (block: string, fallback: string) => (el: El) => {
+  const mod = el.cls.find((c) => c.startsWith(\`\${block}--\`))?.slice(block.length + 2);
+
+  return mod ? mod.charAt(0).toUpperCase() + mod.slice(1) : fallback;
+};
+
+importDesign({
+  name: "Fixture",
+  snapshot,
+  images,
+  font: "Inter",
+  sections: [
+    { name: "Navbar", match: has("navbar") },
+    { name: "Hero", match: has("hero") },
+    { name: "Features", match: has("features") },
+  ],
+  components: [
+    { name: "Nav Link", match: has("nav-link"), text: { Label: "Link" } },
+    {
+      name: "Button",
+      match: has("button"),
+      variant: { property: "Style", value: modifier("button", "Primary") },
+      text: { Label: "Button" },
+    },
+    { name: "Feature Card", match: has("feature"), text: { Title: "Title" } },
+  ],
+  icons: { "M22 12h-4l-3 9": "Activity", "M12 22s8-4 8-10": "Shield" },
+});
+`;
 
 type Result = {
   ok: boolean;
@@ -39,17 +135,17 @@ async function figwright(...args: string[]): Promise<Result> {
   return JSON.parse(out);
 }
 
-/** Tab code: Lumen's output on the home page, its layers outside instances, and a mark for a person's work that lets the wipe remove it. */
+/** Tab code: Fixture's output on the home page, its layers outside instances, and a mark for a person's work that lets the wipe remove it. */
 const PRELUDE = `
   const ns = ${JSON.stringify(NS)};
   const owner = (n) => n.getSharedPluginData(ns, ${JSON.stringify(KEYS.owner)});
-  const roots = () => figma.currentPage.children.filter((n) => n.type !== "INSTANCE" && owner(n) === "Lumen");
+  const roots = () => figma.currentPage.children.filter((n) => n.type !== "INSTANCE" && owner(n) === "Fixture");
   const free = (n) => { for (let p = n.parent; p; p = p.parent) if (p.type === "INSTANCE") return false; return true; };
   const layers = () => roots().flatMap((r) => r.findAll(free));
   const person = (n) => (n.setSharedPluginData(ns, ${JSON.stringify(KEYS.owner)}, "e2e"), n);
   const node = (id) => figma.getNodeByIdAsync(id);
-  const lumenVariables = async () => {
-    const mine = new Set((await figma.variables.getLocalVariableCollectionsAsync()).filter((c) => owner(c) === "Lumen").map((c) => c.id));
+  const fixtureVariables = async () => {
+    const mine = new Set((await figma.variables.getLocalVariableCollectionsAsync()).filter((c) => owner(c) === "Fixture").map((c) => c.id));
     return (await figma.variables.getLocalVariablesAsync()).filter((v) => mine.has(v.variableCollectionId));
   };
   const loadFonts = (t) => Promise.all(t.getRangeAllFontNames(0, t.characters.length).map((f) => figma.loadFontAsync(f)));
@@ -71,7 +167,7 @@ const state = () =>
     `return { roots: roots().map((n) => n.id), drafts: figma.root.children.filter((p) => p.name === "${DRAFT}" && owner(p) === "${DRAFT}" && p.children.length).map((p) => p.id) };`,
   );
 
-const run = (...flags: string[]) => figwright("run", "examples/lumen", "--page", HOME, ...flags);
+const run = (...flags: string[]) => figwright("run", fixture, "--page", HOME, ...flags);
 
 let failed = 0;
 
@@ -105,17 +201,17 @@ const CLAIM = `(async () => {
   return empty;
 })()`;
 
-/** A copy of the Lumen example whose spec `edit` changes. */
+/** A copy of the fixture whose spec `edit` changes. */
 async function variant(name: string, edit: (spec: string) => string) {
   const dir = join(temp, name);
   mkdirSync(temp, { recursive: true });
-  await Bun.$`bun cli/main.ts example ${dir}`.quiet();
+  cpSync(fixture, dir, { recursive: true, filter: (p) => !p.endsWith("/out") && !p.endsWith("/assets.gen.ts") });
   writeFileSync(join(dir, "index.ts"), edit(readFileSync(join(dir, "index.ts"), "utf8")));
 
   return dir;
 }
 
-const named = (name: string) => (spec: string) => spec.replace(`name: "Lumen",`, `name: ${JSON.stringify(name)},`);
+const named = (name: string) => (spec: string) => spec.replace(`name: "Fixture",`, `name: ${JSON.stringify(name)},`);
 
 /** Records the most pages the file holds while a run builds, in the tab's figwrightPages, read back by `pages`. */
 const COUNT_PAGES = `globalThis.figwrightHook = (key) => { if (key === "check") globalThis.figwrightPages = figma.root.children.length; };`;
@@ -125,7 +221,7 @@ const pages = () =>
     `return { most: globalThis.figwrightPages, names: figma.root.children.map((p) => p.name) };`,
   );
 
-/** Stamps Lumen's output with the fingerprint of what it now holds, as a run does, so an edit made here reads as the run's own. */
+/** Stamps Fixture's output with the fingerprint of what it now holds, as a run does, so an edit made here reads as the run's own. */
 async function stamp() {
   const entry = join(temp, "stamp.ts");
   mkdirSync(temp, { recursive: true });
@@ -133,8 +229,8 @@ async function stamp() {
     entry,
     `import { outputOf, write } from ${JSON.stringify(resolve("src/figma/owned.ts"))};
 import { fingerprintOf } from ${JSON.stringify(resolve("src/figma/review.ts"))};
-const roots = figma.currentPage.children.filter(outputOf("Lumen"));
-globalThis.figwrightStamped = fingerprintOf(roots, "Lumen").then((f) => roots.forEach((r) => write(r, "fingerprint", f)));`,
+const roots = figma.currentPage.children.filter(outputOf("Fixture"));
+globalThis.figwrightStamped = fingerprintOf(roots, "Fixture").then((f) => roots.forEach((r) => write(r, "fingerprint", f)));`,
   );
   const bundle = await Bun.build({ entrypoints: [entry], format: "iife", target: "browser" });
   await Bun.write(join(temp, "stamp.js"), bundle.outputs[0]);
@@ -184,26 +280,26 @@ const EDITS: { name: string; edit: string; intact: string }[] = [
   },
   {
     name: "variable value",
-    edit: `const v = (await lumenVariables()).find((v) => v.resolvedType === "COLOR"); v.setValueForMode(Object.keys(v.valuesByMode)[0], { r: 0.1, g: 0.2, b: 0.3, a: 1 }); return v.id;`,
-    intact: `const v = (await lumenVariables()).find((v) => v.id === x); return !!v && Math.abs(Object.values(v.valuesByMode)[0].g - 0.2) < 0.01;`,
+    edit: `const v = (await fixtureVariables()).find((v) => v.resolvedType === "COLOR"); v.setValueForMode(Object.keys(v.valuesByMode)[0], { r: 0.1, g: 0.2, b: 0.3, a: 1 }); return v.id;`,
+    intact: `const v = (await fixtureVariables()).find((v) => v.id === x); return !!v && Math.abs(Object.values(v.valuesByMode)[0].g - 0.2) < 0.01;`,
   },
   {
     name: "text style font size",
-    edit: `const s = (await figma.getLocalTextStylesAsync()).find((s) => owner(s) === "Lumen"); await figma.loadFontAsync(s.fontName); s.fontSize += 3; return [s.id, s.fontSize];`,
+    edit: `const s = (await figma.getLocalTextStylesAsync()).find((s) => owner(s) === "Fixture"); await figma.loadFontAsync(s.fontName); s.fontSize += 3; return [s.id, s.fontSize];`,
     intact: `return (await figma.getLocalTextStylesAsync()).some((s) => s.id === x[0] && s.fontSize === x[1]);`,
   },
 ];
 
-/** A person's work that uses Lumen's parts from outside its output, on its own page and in its own collection and style. */
+/** A person's work that uses Fixture's parts from outside its output, on its own page and in its own collection and style. */
 const OUTSIDE = `
   const page = figma.createPage(); page.name = "Elsewhere";
   const frame = person(figma.createFrame()); frame.name = "Person's work"; page.appendChild(frame);
   const main = roots().flatMap((r) => r.findAll((n) => n.type === "COMPONENT" && n.parent.type === "COMPONENT_SET"))[0];
   const instance = main.createInstance(); frame.appendChild(instance);
-  const color = (await lumenVariables()).find((v) => v.resolvedType === "COLOR");
+  const color = (await fixtureVariables()).find((v) => v.resolvedType === "COLOR");
   const rect = figma.createRectangle(); frame.appendChild(rect);
   rect.fills = [figma.variables.setBoundVariableForPaint({ type: "SOLID", color: { r: 0, g: 0, b: 0 } }, "color", color)];
-  const style = (await figma.getLocalTextStylesAsync()).find((s) => owner(s) === "Lumen");
+  const style = (await figma.getLocalTextStylesAsync()).find((s) => owner(s) === "Fixture");
   await figma.loadFontAsync(style.fontName); await figma.loadFontAsync({ family: "Inter", style: "Regular" });
   const text = figma.createText(); frame.appendChild(text); text.characters = "Mine"; await text.setTextStyleIdAsync(style.id);
   const brand = person(figma.variables.createVariableCollection("Brand"));
@@ -216,26 +312,26 @@ const OUTSIDE = `
 
 type Outside = { instance: string; rect: string; text: string; accent: string; paint: string; old: string[] };
 
-/** For each of a person's layers, variables and styles, the Lumen part it now uses, or why it uses none. */
+/** For each of a person's layers, variables and styles, the Fixture part it now uses, or why it uses none. */
 const pointsAt = (o: Outside) =>
   tab<Record<string, string>>(`
     const o = ${JSON.stringify(o)};
-    const variables = new Set((await lumenVariables()).map((v) => v.id));
-    const current = (id, ok) => (!id ? "nothing" : o.old.includes(id) ? "the removed part" : ok ? "ok" : "a part Lumen no longer has");
+    const variables = new Set((await fixtureVariables()).map((v) => v.id));
+    const current = (id, ok) => (!id ? "nothing" : o.old.includes(id) ? "the removed part" : ok ? "ok" : "a part Fixture no longer has");
     const instance = await node(o.instance), rect = await node(o.rect), text = await node(o.text);
     const main = instance && (await instance.getMainComponentAsync());
     const style = text && (await figma.getStyleByIdAsync(text.textStyleId));
     const accent = await figma.variables.getVariableByIdAsync(o.accent);
     const paint = await figma.getStyleByIdAsync(o.paint);
     return {
-      "instance on another page": instance ? current(main?.id, main && !main.removed && owner(main) === "Lumen") : "deleted",
+      "instance on another page": instance ? current(main?.id, main && !main.removed && owner(main) === "Fixture") : "deleted",
       "bound rectangle": rect ? current(rect.fills[0]?.boundVariables?.color?.id, variables.has(rect.fills[0]?.boundVariables?.color?.id)) : "deleted",
-      "styled text": text ? current(text.textStyleId, style && owner(style) === "Lumen") : "deleted",
+      "styled text": text ? current(text.textStyleId, style && owner(style) === "Fixture") : "deleted",
       "aliasing variable in another collection": accent ? current(Object.values(accent.valuesByMode)[0]?.id, variables.has(Object.values(accent.valuesByMode)[0]?.id)) : "deleted",
       "paint style bound to a variable": paint ? current(paint.paints[0]?.boundVariables?.color?.id, variables.has(paint.paints[0]?.boundVariables?.color?.id)) : "deleted",
     };`);
 
-/** The id of the Lumen part each of a person's layers, variables and styles uses. */
+/** The id of the Fixture part each of a person's layers, variables and styles uses. */
 const targetsOf = (o: Outside) =>
   tab<string[]>(`
     const o = ${JSON.stringify(o)};
@@ -243,26 +339,26 @@ const targetsOf = (o: Outside) =>
     return [(await instance.getMainComponentAsync()).id, rect.fills[0].boundVariables.color.id, text.textStyleId,
       Object.values((await figma.variables.getVariableByIdAsync(o.accent)).valuesByMode)[0].id, (await figma.getStyleByIdAsync(o.paint)).paints[0].boundVariables.color.id];`);
 
-/** A person's prototype on the home page: a frame that links to Lumen's screen, a flow of the design's name that starts at it, and a flow that starts at the screen. */
+/** A person's prototype on the home page: a frame that links to Fixture's screen, a flow of the design's name that starts at it, and a flow that starts at the screen. */
 const PROTOTYPE = `
   const screen = roots().flatMap((r) => (r.type === "SECTION" ? r.children : [])).find((n) => n.type === "FRAME");
   const mine = person(figma.createFrame()); mine.name = "Person's prototype"; mine.x = -1000;
   await mine.setReactionsAsync([{ trigger: { type: "ON_CLICK" }, actions: [{ type: "NODE", destinationId: screen.id, navigation: "NAVIGATE", transition: null }] }]);
   // The link made Figma start a flow at the frame, and a page holds one flow per start.
-  figma.currentPage.flowStartingPoints = [...figma.currentPage.flowStartingPoints.filter((f) => f.nodeId !== mine.id && f.nodeId !== screen.id), { nodeId: mine.id, name: "Lumen" }, { nodeId: screen.id, name: "Tour" }];
+  figma.currentPage.flowStartingPoints = [...figma.currentPage.flowStartingPoints.filter((f) => f.nodeId !== mine.id && f.nodeId !== screen.id), { nodeId: mine.id, name: "Fixture" }, { nodeId: screen.id, name: "Tour" }];
   return { mine: mine.id, screen: screen.id };
 `;
 
 type Prototype = { mine: string; screen: string };
 
-/** Where the person's link and flows lead: [link destination, start of the flow named Lumen, start of the flow named Tour]. */
+/** Where the person's link and flows lead: [link destination, start of the flow named Fixture, start of the flow named Tour]. */
 const prototypeOf = (p: Prototype) =>
   tab<(string | null)[]>(`
     const mine = await node("${p.mine}");
     const flow = (name) => figma.currentPage.flowStartingPoints.find((f) => f.name === name)?.nodeId ?? null;
-    return [mine?.reactions[0]?.actions?.[0]?.destinationId ?? null, flow("Lumen"), flow("Tour")];`);
+    return [mine?.reactions[0]?.actions?.[0]?.destinationId ?? null, flow("Fixture"), flow("Tour")];`);
 
-/** Whether `id` is the screen of Lumen's current output. */
+/** Whether `id` is the screen of Fixture's current output. */
 const isScreen = (id: string | null) =>
   tab<boolean>(
     `const n = ${JSON.stringify(id)} && (await node(${JSON.stringify(id)})); return !!n && n.type === "FRAME" && roots().includes(n.parent);`,
@@ -278,11 +374,19 @@ if (!claimed.ok || !claimed.result) {
 }
 
 try {
+  mkdirSync(join(temp, "source"), { recursive: true });
+  const sourceHtml = join(temp, "source/index.html");
+  writeFileSync(sourceHtml, FIXTURE_HTML);
+  const captured = await figwright("capture", fixture, sourceHtml);
+
+  if (!captured.ok) throw new Error(`capturing the e2e fixture failed: ${captured.error}`);
+  writeFileSync(join(fixture, "index.ts"), FIXTURE_SPEC);
+
   await wipe();
   const first = await run();
 
   if (first.outcome !== "replace")
-    throw new Error(`the first build of examples/lumen did not land: ${first.error ?? first.outcome}`);
+    throw new Error(`the first build of the e2e fixture did not land: ${first.error ?? first.outcome}`);
 
   await check(
     "a blank name is refused before anything changes, and a person's untagged variables and styles stay",
@@ -404,7 +508,7 @@ try {
     const first = await run();
     const draft = first.draft?.id;
 
-    // Placed on Page 1 outside Lumen's output so the test stays within Figma Starter's 3-page limit.
+    // Placed on Page 1 outside Fixture's output so the test stays within Figma Starter's 3-page limit.
     const mine = await tab<{ frame: string; instance: string; main: string }>(`
       const main = (await node("${draft}")).findAll((n) => n.type === "COMPONENT" && n.parent.type === "COMPONENT_SET")[0];
       const frame = person(figma.createFrame()); frame.name = "Uses the draft"; figma.currentPage.appendChild(frame);
@@ -423,7 +527,8 @@ try {
     if (first.outcome !== "refuse-edited" || second.outcome !== "refuse-edited")
       return `outcomes ${first.outcome}, ${second.outcome}`;
 
-    if (kept.page !== "Lumen (edited draft)") return `the draft page is ${kept.page ? `named "${kept.page}"` : "gone"}`;
+    if (kept.page !== "Fixture (edited draft)")
+      return `the draft page is ${kept.page ? `named "${kept.page}"` : "gone"}`;
 
     if (kept.main !== mine.main) return "the person's instance lost its main component";
   });
@@ -458,7 +563,7 @@ try {
   });
 
   await check("an edit made after the build started is refused, drafted, and kept", async () => {
-    // A build of Lumen takes about a second, too short to edit in reliably, so the edit runs at the last moment before the check.
+    // A build of the fixture takes about a second, too short to edit in reliably, so the edit runs at the last moment before the check.
     await tab(
       `globalThis.figwrightHook = async (key) => { if (key === "check") globalThis.figwrightEdited = await (async () => { ${EDITS[0].edit} })(); };`,
     );
@@ -578,7 +683,7 @@ try {
 
   await check("a reference that cannot move blocks the replace", async () => {
     const style = await tab<string>(`
-      const color = (await lumenVariables()).find((v) => v.resolvedType === "COLOR");
+      const color = (await fixtureVariables()).find((v) => v.resolvedType === "COLOR");
       const s = person(figma.createPaintStyle()); s.name = "Brand gradient";
       s.paints = [{ type: "GRADIENT_LINEAR", gradientTransform: [[1, 0, 0], [0, 1, 0]], gradientStops: [
         { position: 0, color: { r: 0, g: 0, b: 0, a: 1 }, boundVariables: { color: { type: "VARIABLE_ALIAS", id: color.id } } },
@@ -611,7 +716,7 @@ try {
 
   await check("the same name on another page is refused", async () => {
     const before = await state();
-    const r = await figwright("run", "examples/lumen", "--page", "Other");
+    const r = await figwright("run", fixture, "--page", "Other");
     const after = await state();
 
     if (r.outcome !== "refuse-other-page") return `outcome ${r.outcome}`;
@@ -736,12 +841,12 @@ try {
   await check("a run onto a page the file does not have makes its build page into that page", async () => {
     const before = await pages();
     await tab(COUNT_PAGES);
-    const r = await figwright("run", await variant("fresh", named("Lumen Fresh")), "--page", "Fresh");
+    const r = await figwright("run", await variant("fresh", named("Fixture Fresh")), "--page", "Fresh");
     const after = await pages();
 
     const holds =
       await tab<boolean>(`const p = figma.root.children.find((p) => p.name === "Fresh"); await p?.loadAsync();
-      const ok = !!p && p.children.some((n) => owner(n) === "Lumen Fresh"); p?.remove(); return ok;`);
+      const ok = !!p && p.children.some((n) => owner(n) === "Fixture Fresh"); p?.remove(); return ok;`);
 
     if (r.outcome !== "replace" || r.page?.name !== "Fresh" || !r.page.id)
       return `outcome ${r.outcome ?? r.error}, page ${JSON.stringify(r.page)}`;

@@ -15,8 +15,8 @@ figwright is a CLI that runs Figma Plugin API code in a logged-in Chromium tab o
 
 - **`bun run check`** is the CI gate (5 tsconfigs, oxlint with anti-slop rules, oxfmt, and unit tests). Fix lint findings in code. Never disable a rule.
 - **Unit tests** cover pure `src/core/` invariants, CLI security boundaries, and protocol contracts. Never mock Figma Plugin API nodes in unit tests; prove Figma behavior with `pin` and `e2e`.
-- **`bun run smoke`** packs the tarball and verifies installation, `tsc --noEmit` (including `figwright/result`), headless capture, and Lumen builds across npm, pnpm, Yarn Plug'n'Play, Bun, `npx`, `pnpm dlx`, and `yarn dlx`.
-- **`bun run pin`** verifies engine refactors under `src/`. Capture `FIGWRIGHT_FILE=<scratch> bun run pin out/before` before editing, re-run into `out/after`, and confirm `diff -r out/before out/after` shows only intended changes.
+- **`bun run smoke`** packs the tarball and verifies installation, `tsc --noEmit` (including `figwright/result`), headless capture, and spec builds across npm, pnpm, Yarn Plug'n'Play, Bun, `npx`, `pnpm dlx`, and `yarn dlx`.
+- **`bun run pin`** verifies engine refactors under `src/`. Capture `FIGWRIGHT_FILE=<scratch> bun run pin out/before <design-dir>...` before editing, re-run into `out/after`, and confirm `diff -r out/before out/after` shows only intended changes.
 - **`bun run e2e`** is the live-Figma release check for reruns and write safety. Run it after changing `src/core/rerun.ts`, `src/figma/rerun.ts`, `src/figma/migrate.ts`, `src/figma/owned.ts`, `fingerprintOf` in `src/figma/review.ts`, or the write lock in `cli/cdp.ts`.
 - `pin` and `e2e` both require `bun figwright browser` running, logged in, with an empty scratch file open. Ask the user for `FIGWRIGHT_FILE` if unset.
 
