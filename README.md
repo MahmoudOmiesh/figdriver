@@ -2,8 +2,6 @@
 
 Playwright for Figma. Drive a Figma or FigJam file from the terminal or a coding agent. Read layers, run Plugin API scripts, take screenshots, export CSS variables, and rebuild web pages in Figma as design systems.
 
-![Source web page, Figma rebuild, and pixel diff](https://github.com/MahmoudOmiesh/figwright/blob/main/docs/parity.png?raw=true)
-
 Figma's REST API cannot edit a canvas. figwright runs Figma's Plugin API inside a logged-in Chromium tab over the Chrome DevTools Protocol. You get full read and write access to any file you can edit, with no API token, paid plan, MCP server, or published plugin.
 
 ## Use with a coding agent
@@ -72,18 +70,7 @@ A rerun replaces earlier output only when nobody edited it and every external re
 | `capture`, `outline`, `run`, `parity`, `audit` | Capture a web page or Make embed, rebuild it in Figma, and audit or diff results |
 | `build`, `tree`                                | Bundle an offline plugin or dump stable JSON for engine diffs                    |
 
-Run `npx figwright --help` for every flag.
-
-## Safety and environment
-
-- Any local process can control the debugging browser on `127.0.0.1:9333` while it runs. Close it with `npx figwright browser stop`, or delete `~/.cache/figwright-profile` to log out.
-- figwright checks `chrome://version` and refuses any browser not running its own profile.
-- `eval` and `run` execute inside your logged-in Figma tab. Run only code you trust.
-- `capture` runs in an isolated context with no access to your Figma login. Local HTML files serve their folder and everything below it.
-- Only one `run` or `eval` executes per tab at a time. Write commands fail if the target file is open in two tabs.
-- `FIGWRIGHT_FILE` sets the default file URL or key.
-- `CDP_PORT` sets the debugging port. The default is `9333`.
-- `FIGWRIGHT_BROWSER` sets the Chromium binary path, or `playwright` to use Playwright's cached Chromium.
+Run `npx figwright --help` for every flag and environment variable.
 
 ## Contributing
 

@@ -788,6 +788,7 @@ const usage = () =>
     "",
     "--file takes a Figma file's URL or key, matched exactly. FIGWRIGHT_FILE does the same. run and eval write, so they need one.",
     "The other commands read, and without one take the only Figma file open in the debugging browser.",
+    "Environment: FIGWRIGHT_FILE (default file URL or key), CDP_PORT (default 9333), FIGWRIGHT_BROWSER (Chromium path or 'playwright').",
     "--json, where a command lists it, prints one JSON object on stdout, and sends the lines for people to stderr.",
     `${resolve(import.meta.dirname, "../cli/result.ts")} types each object.`,
     "Exit status 0 means ok: true. Any error, a bad command or flag included, prints { command, ok: false, error } under --json and exits 1.",
