@@ -1,5 +1,10 @@
 # figwright
 
+[![npm version](https://img.shields.io/npm/v/figwright)](https://www.npmjs.com/package/figwright)
+[![CI](https://github.com/MahmoudOmiesh/figwright/actions/workflows/check.yml/badge.svg)](https://github.com/MahmoudOmiesh/figwright/actions/workflows/check.yml)
+[![node](https://img.shields.io/node/v/figwright)](https://nodejs.org)
+[![license](https://img.shields.io/npm/l/figwright)](LICENSE)
+
 Playwright for Figma. Drive a Figma or FigJam file from the terminal or a coding agent. Read layers, run Plugin API scripts, take screenshots, export CSS variables, and rebuild web pages in Figma as design systems.
 
 Figma's REST API cannot edit a canvas. figwright runs Figma's Plugin API inside a logged-in Chromium tab over the Chrome DevTools Protocol. You get full read and write access to any file you can edit, with no API token, paid plan, MCP server, or published plugin.
@@ -74,7 +79,7 @@ Run `npx figwright --help` for every flag and environment variable.
 
 ## Contributing
 
-Pull requests must pass `bun run check`. See [AGENTS.md](https://github.com/MahmoudOmiesh/figwright/blob/main/AGENTS.md) for verification checks and [SECURITY.md](https://github.com/MahmoudOmiesh/figwright/blob/main/SECURITY.md) for reporting security issues.
+Pull requests must pass `bun run check`. See [CONTRIBUTING.md](https://github.com/MahmoudOmiesh/figwright/blob/main/CONTRIBUTING.md) for setup and release workflow, [AGENTS.md](https://github.com/MahmoudOmiesh/figwright/blob/main/AGENTS.md) for verification checks, [CHANGELOG.md](https://github.com/MahmoudOmiesh/figwright/blob/main/CHANGELOG.md) for release history, and [SECURITY.md](https://github.com/MahmoudOmiesh/figwright/blob/main/SECURITY.md) for reporting security issues.
 
 ## License
 

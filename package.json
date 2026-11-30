@@ -43,6 +43,10 @@
       "types": "./cli/result.ts"
     }
   },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "scripts": {
     "figwright": "bun cli/main.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.core.json && tsc --noEmit -p tsconfig.page.json && tsc --noEmit -p tsconfig.cli.json && tsc --noEmit -p tsconfig.dev.json",
@@ -52,7 +56,8 @@
     "pin": "bun scripts/pin.ts",
     "e2e": "bun scripts/e2e.ts",
     "prepack": "esbuild cli/main.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=dist/cli.js",
-    "smoke": "bun scripts/smoke.ts"
+    "smoke": "bun scripts/smoke.ts",
+    "release": "bun scripts/release.ts"
   },
   "dependencies": {
     "esbuild-wasm": "^0.28.2",
