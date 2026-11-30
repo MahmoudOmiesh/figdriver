@@ -48,7 +48,10 @@ npx figwright eval --read-only -e 'figma.currentPage.selection.map((n) => n.name
 npx figwright eval ./script.ts
 npx figwright shot out/frame.png 1:23
 npx figwright shot out/ --node 1:23 --node 1:24
+npx figwright shot out/ --selection
 ```
+
+`--node` and `shot` accept colon IDs (`1:23`), dashed IDs (`1-23`), or Figma layer links (`?node-id=...`). Pass `eval -` to read code from stdin, and `--timeout <seconds>` on `eval` or `run` for long jobs; `console.log` from Figma scripts streams to stderr so `--json` stdout stays clean.
 
 Install locally with `npm install -D figwright` to get TypeScript types for design specs.
 

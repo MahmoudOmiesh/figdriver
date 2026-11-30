@@ -150,6 +150,8 @@ export type TabStatus = {
 
 export type ScreenShot = { name: string; id: string; png: string };
 
+export type PageFrames = { page: { name: string; id: string }; shots: ScreenShot[] };
+
 export type SectionShot = { name: string; id: string; box: [number, number, number, number]; png: string };
 
 export type DesignTree = {
@@ -165,9 +167,8 @@ export type InspectApi = {
   status(page?: string | null, missing?: boolean): Promise<TabStatus>;
   audit(design: string | null): Promise<OwnedAudit>;
   screens(design: string | null, scale: number): Promise<ScreenShot[]>;
-  pageFrames(page: string | null, scale: number): Promise<ScreenShot[]>;
-  node(id: string, scale: number): Promise<string>;
-  nodes(ids: string[], scale: number): Promise<ScreenShot[]>;
+  pageFrames(page: string | null, scale: number): Promise<PageFrames>;
+  nodes(ids: string[], scale: number, selection?: boolean): Promise<ScreenShot[]>;
   sections(ids: string[]): Promise<SectionShot[]>;
   tree(): Promise<DesignTree>;
   inventory(): Promise<Inventory>;

@@ -407,6 +407,34 @@ export function parseFile(typed: string) {
   return key;
 }
 
+const NODE_ID = /^I?\d+:\d+(?:;I?\d+:\d+)*$/;
+
+export function parseNodeId(input: string): string {
+  const trimmed = input.trim();
+  let raw = trimmed;
+
+  if (isFigmaFile(trimmed)) {
+    const param = URL.parse(trimmed)?.searchParams.get("node-id")?.trim();
+
+    if (!param)
+      throw new Problem(
+        `Figma URL "${trimmed}" has no node-id query parameter. Copy a layer link or pass a node id such as 1:23.`,
+      );
+    raw = param;
+  } else if (/^https?:\/\//i.test(trimmed)) {
+    throw new Problem(`"${trimmed}" is not a Figma file URL. Pass a Figma layer link or a node id such as 1:23.`);
+  }
+
+  const normalized = raw.replace(/(\d+)-(\d+)/g, "$1:$2");
+
+  if (!NODE_ID.test(normalized))
+    throw new Problem(
+      `"${trimmed}" is not a valid Figma node id or layer URL. Pass an id like 1:23, 1-23, or a Figma URL with ?node-id=...`,
+    );
+
+  return normalized;
+}
+
 export function pickFile<T extends Pick<Target, "title" | "url">>(
   tabs: T[],
   key: string | undefined,
@@ -461,6 +489,27 @@ export async function figmaTarget(wanted: string | undefined, command: string, w
 
 type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 
+type ConsoleArg = {
+  type: string;
+  value?: Json;
+  description?: string;
+};
+
+type ConsoleEvent = {
+  type?: string;
+  args?: ConsoleArg[];
+};
+
+function formatConsole(event: ConsoleEvent): string | null {
+  const args = event.args ?? [];
+
+  if (!args.length) return null;
+  const text = args.map((a) => (a.value !== undefined ? String(a.value) : (a.description ?? a.type))).join(" ");
+  const tag = event.type === "warning" || event.type === "error" ? `figma:${event.type}` : "figma";
+
+  return `[${tag}] ${text}`;
+}
+
 type Evaluated<V = unknown> = {
   result: { value?: V; objectId?: string; subtype?: string };
   exceptionDetails?: { exception?: { description?: string }; text: string };
@@ -482,9 +531,23 @@ export async function connect<T extends Pick<Target, "url" | "webSocketDebuggerU
   });
   let seq = 0;
   const pending = new Map<number, (msg: { result?: unknown; error?: { message: string } }) => void>();
+  const consoleListeners = new Set<(line: string) => void>();
   ws.addEventListener("message", (e) => {
     const msg = JSON.parse(String(e.data));
-    pending.get(msg.id)?.(msg);
+
+    if (msg.id !== undefined) {
+      pending.get(msg.id)?.(msg);
+
+      return;
+    }
+
+    if (msg.method === "Runtime.consoleAPICalled" && consoleListeners.size && msg.params) {
+      const line = formatConsole(msg.params);
+
+      if (line !== null) {
+        for (const onLine of consoleListeners) onLine(line);
+      }
+    }
   });
   ws.addEventListener("close", () => {
     for (const settle of pending.values())
@@ -568,10 +631,11 @@ export async function connect<T extends Pick<Target, "url" | "webSocketDebuggerU
   ): Promise<T> {
     const id = JSON.stringify(crypto.randomUUID());
     const release = `if (globalThis.figwrightWrite?.id === ${id}) { clearTimeout(globalThis.figwrightWrite.lease); delete globalThis.figwrightWrite; }`;
+    const leaseSeconds = Math.max(LEASE_SECONDS, seconds);
 
     const taken = await evaluate<{ held?: Write; href?: string }>(`(() => {
       if (globalThis.figwrightWrite) return { held: globalThis.figwrightWrite };
-      globalThis.figwrightWrite = { id: ${id}, command: ${JSON.stringify(command)}, started: Date.now(), lease: setTimeout(() => { ${release} }, ${LEASE_SECONDS * 1000}) };
+      globalThis.figwrightWrite = { id: ${id}, command: ${JSON.stringify(command)}, started: Date.now(), lease: setTimeout(() => { ${release} }, ${leaseSeconds * 1000}) };
       return { href: location.href };
     })()`);
 
@@ -638,7 +702,17 @@ export async function connect<T extends Pick<Target, "url" | "webSocketDebuggerU
     if ((await evaluate<string>("document.visibilityState", 10)) !== "visible") await send("Page.bringToFront");
   }
 
-  return { target: t, send, evaluate, write, front, close: () => ws.close() };
+  async function streamConsole(onLine: (line: string) => void): Promise<() => void> {
+    await send("Runtime.enable");
+    await send("Runtime.discardConsoleEntries").catch(() => {});
+    consoleListeners.add(onLine);
+
+    return () => {
+      consoleListeners.delete(onLine);
+    };
+  }
+
+  return { target: t, send, evaluate, write, front, console: streamConsole, close: () => ws.close() };
 }
 
 const stillRunning = (command: string, seconds: number) =>

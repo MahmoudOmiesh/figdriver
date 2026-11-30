@@ -1,4 +1,4 @@
-import type { InspectApi, OwnedAudit, ScreenShot, SectionShot, TabStatus } from "../core/protocol";
+import type { InspectApi, OwnedAudit, PageFrames, ScreenShot, SectionShot, TabStatus } from "../core/protocol";
 import { ownerOf, read } from "./owned";
 import { inventory, layers } from "./read";
 import { auditOf, treeOf } from "./review";
@@ -26,20 +26,26 @@ function users() {
   }
 }
 
+function resolvePage(page: string, missing: boolean): PageNode | null {
+  const pages = figma.root.children.map((p) => `"${p.name}" (${p.id})`).join(", ");
+  const matches = figma.root.children.filter((p) => p.id === page || p.name === page);
+
+  if (matches.length > 1)
+    throw new Error(`Several pages are named "${page}". Pass one's id to --page instead: ${pages}`);
+
+  if (!matches.length && (!missing || /^\d+:\d+$/.test(page)))
+    throw new Error(`The file has no page "${page}". Its pages: ${pages}`);
+
+  return matches[0] ?? null;
+}
+
 async function status(page: string | null = null, missing = false): Promise<TabStatus> {
   let absent: string | null = null;
 
   if (page !== null) {
-    const pages = figma.root.children.map((p) => `"${p.name}" (${p.id})`).join(", ");
-    const matches = figma.root.children.filter((p) => p.id === page || p.name === page);
+    const target = resolvePage(page, missing);
 
-    if (matches.length > 1)
-      throw new Error(`Several pages are named "${page}". Pass one's id to --page instead: ${pages}`);
-
-    if (!matches.length && (!missing || /^\d+:\d+$/.test(page)))
-      throw new Error(`The file has no page "${page}". Its pages: ${pages}`);
-
-    if (matches.length) await figma.setCurrentPageAsync(matches[0]);
+    if (target) await figma.setCurrentPageAsync(target);
     else absent = page;
   }
 
@@ -80,16 +86,10 @@ async function screens(design: string | null, scale: number): Promise<ScreenShot
   return out;
 }
 
-async function pageFrames(page: string | null, scale: number): Promise<ScreenShot[]> {
-  let target = figma.currentPage;
+async function pageFrames(page: string | null, scale: number): Promise<PageFrames> {
+  const target = page === null ? figma.currentPage : resolvePage(page, false);
 
-  if (page !== null) {
-    const found = figma.root.children.find((p) => p.id === page || p.name === page);
-
-    if (!found) throw new Error(`The file has no page "${page}".`);
-    target = found;
-  }
-
+  if (!target) throw new Error(`The file has no page "${page}".`);
   await target.loadAsync();
   const out: ScreenShot[] = [];
 
@@ -102,24 +102,26 @@ async function pageFrames(page: string | null, scale: number): Promise<ScreenSho
     }
   }
 
-  return out;
+  return { page: { name: target.name, id: target.id }, shots: out };
 }
 
-async function node(id: string, scale: number) {
-  const n = await figma.getNodeByIdAsync(id);
+async function nodes(ids: string[], scale: number, selection = false): Promise<ScreenShot[]> {
+  const targets: BaseNode[] = selection ? [...figma.currentPage.selection] : [];
 
-  if (!n || !("exportAsync" in n) || n.type === "PAGE") throw new Error(`No exportable node with id ${id}`);
+  if (selection && !targets.length) throw new Error("Nothing is selected in the open file.");
 
-  return png(n, scale);
-}
-
-async function nodes(ids: string[], scale: number): Promise<ScreenShot[]> {
-  const out: ScreenShot[] = [];
-
-  for (const id of ids) {
+  for (const id of selection ? [] : ids) {
     const n = await figma.getNodeByIdAsync(id);
 
     if (!n || !("exportAsync" in n) || n.type === "PAGE") throw new Error(`No exportable node with id ${id}`);
+    targets.push(n);
+  }
+
+  const out: ScreenShot[] = [];
+
+  for (const n of targets) {
+    if (!("exportAsync" in n) || n.type === "PAGE")
+      throw new Error(`Selected node "${n.name}" (${n.id}) is not exportable.`);
     out.push({ name: n.name, id: n.id, png: await png(n, scale) });
   }
 
@@ -145,6 +147,6 @@ async function sections(ids: string[]): Promise<SectionShot[]> {
 
 const tree = async () => treeOf(await ownedRoots(null));
 
-const api: InspectApi = { status, audit, screens, pageFrames, node, nodes, sections, tree, inventory, layers };
+const api: InspectApi = { status, audit, screens, pageFrames, nodes, sections, tree, inventory, layers };
 
 Object.assign(globalThis, { figwright: api });

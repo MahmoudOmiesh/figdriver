@@ -93,7 +93,13 @@ export type ParityResult = Common &
   InFile & { command: "parity"; design: string; build: BuiltDesign; sections: ParitySection[] };
 
 /** `page` is null when the tab was shot without a node and its plugin API was down, as in a view-only file. */
-export type ShotResult = Common & { command: "shot"; file: FileRef; page: PageRef | null; node: string | null };
+export type ShotResult = Common & {
+  command: "shot";
+  file: FileRef;
+  page: PageRef | null;
+  node: string | null;
+  screens: Screen[];
+};
 
 export type EvalResult = Common & InFile & { command: "eval"; pageSource: "flag" | "current"; result: unknown };
 
@@ -103,6 +109,15 @@ export type InspectResult = Common & InFile & { command: "inspect"; result: Inve
 export type BuildResult = Common & { command: "build"; dir: string };
 
 export type TabInfo = { id: string; title: string; url: string; fileKey: string | null };
+
+export type BrowserResult = Common & {
+  command: "browser";
+  action: "started" | "opened" | "focused" | "running" | "stopped" | "not-running";
+  browser: string | null;
+  url: string | null;
+  fileKey: string | null;
+  tabs: TabInfo[];
+};
 
 export type TabsResult = Common & { command: "tabs"; tabs: TabInfo[]; duplicates: string[] };
 
@@ -115,6 +130,7 @@ export type VersionResult = Common & { command: "version"; version: string };
 export type ErrorResult = { command: string; ok: false; error: string };
 
 export type Result =
+  | BrowserResult
   | DoctorResult
   | TabsResult
   | OpenResult

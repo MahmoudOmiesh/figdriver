@@ -11,6 +11,7 @@ import {
   isFigwrightProfile,
   isMakePreview,
   parseFile,
+  parseNodeId,
   pickCloseTargets,
   pickFile,
 } from "../cli/cdp";
@@ -23,6 +24,13 @@ import { block, icon, page, words } from "./fixture";
 const figwright = (...args: string[]) =>
   spawnSync("bun", [resolve(import.meta.dirname, "../cli/main.ts"), ...args], {
     encoding: "utf8",
+    env: { ...process.env, CDP_PORT: "1" },
+  });
+
+const figwrightInput = (input: string, ...args: string[]) =>
+  spawnSync("bun", [resolve(import.meta.dirname, "../cli/main.ts"), ...args], {
+    encoding: "utf8",
+    input,
     env: { ...process.env, CDP_PORT: "1" },
   });
 
@@ -211,6 +219,29 @@ describe("browser and target security", () => {
     expect(pickCloseTargets(closeable, "AbC123", false).map((t) => t.id)).toEqual(["t1", "t2"]);
     expect(() => pickCloseTargets(closeable, undefined, false)).toThrow("--duplicates");
   });
+
+  test("normalizes colon, dashed, instance, and Figma URL node ids and rejects malformed inputs", () => {
+    expect(parseNodeId("1:23")).toBe("1:23");
+    expect(parseNodeId("  1-23  ")).toBe("1:23");
+    expect(parseNodeId("I1-23;4-56")).toBe("I1:23;4:56");
+    expect(parseNodeId("I1-23;I4-56;7-89")).toBe("I1:23;I4:56;7:89");
+    expect(parseNodeId("https://www.figma.com/design/AbC123/Scratch?node-id=1-23&t=xyz")).toBe("1:23");
+    expect(parseNodeId("https://figma.com/file/AbC123/Old?node-id=1%3A23")).toBe("1:23");
+    expect(parseNodeId("https://www.figma.com/board/AbC123/Jam?node-id=I1-23%3B4-56")).toBe("I1:23;4:56");
+
+    expect(() => parseNodeId("https://www.figma.com/design/AbC123/Scratch")).toThrow("node-id");
+    expect(() => parseNodeId("https://www.figma.com/design/AbC123/Scratch?node-id=")).toThrow("node-id");
+    expect(() => parseNodeId("https://www.figma.com/design/AbC123/Scratch?node-id=bad")).toThrow(/not a valid/);
+    expect(() => parseNodeId("https://evil.example/design/AbC123?node-id=1-23")).toThrow(/not a Figma file URL/);
+    expect(() => parseNodeId("http://www.figma.com/design/AbC123/Scratch?node-id=1-23")).toThrow(
+      /not a Figma file URL/,
+    );
+    expect(() => parseNodeId("https://www.figma.com/files?node-id=1-23")).toThrow(/not a Figma file URL/);
+
+    for (const bad of ["", "   ", "abc", "1-2-3", "1:23:45", "-1:23", "1:23;"]) {
+      expect(() => parseNodeId(bad)).toThrow();
+    }
+  });
 });
 
 describe("CLI contract", () => {
@@ -222,7 +253,13 @@ describe("CLI contract", () => {
     for (const args of [
       ["__proto__", "--json"],
       ["audit", "--force", "--json"],
+      ["audit", "--timeout", "10", "--json"],
+      ["browser", "--force", "--json"],
       ["capture", "tests/.never", "--viewport", "1440", "--json"],
+      ["eval", "-e", "1+1", "--timeout", "0", "--json"],
+      ["eval", "-e", "1+1", "--timeout", "-5", "--json"],
+      ["eval", "-e", "1+1", "--timeout", "abc", "--json"],
+      ["run", "tests/.never", "--timeout", "Infinity", "--json"],
     ]) {
       const { stdout, status } = figwright(...args);
       expect(status).toBe(1);
@@ -232,6 +269,69 @@ describe("CLI contract", () => {
     const dir = join(import.meta.dirname, ".never");
     expect(figwright("build", dir, "extra").status).toBe(1);
     expect(existsSync(dir)).toBe(false);
+  });
+
+  test("supports browser --json and validates eval stdin, node/selection conflicts, and timeout flags", () => {
+    const stopped = figwright("browser", "stop", "--json");
+    expect(stopped.status).toBe(0);
+    expect(JSON.parse(stopped.stdout)).toEqual({
+      command: "browser",
+      ok: true,
+      action: "not-running",
+      browser: null,
+      url: null,
+      fileKey: null,
+      tabs: [],
+      warnings: [],
+      files: [],
+    });
+
+    for (const [args, pattern] of [
+      [["eval", "script.js", "-e", "1+1", "--json"], /not both/],
+      [["eval", "-", "-e", "1+1", "--json"], /not both/],
+      [["eval", "-", "--bundle", "--json"], /--bundle/],
+      [["inspect", "--node", "1:23", "--selection", "--json"], /not both/],
+      [["inspect", "--node", "not-a-node", "--json"], /not a valid/],
+      [["inspect", "--node", "https://www.figma.com/design/AbC123/File", "--json"], /node-id/],
+      [["shot", "out", "--selection", "--node", "1:23", "--json"], /--selection/],
+      [["shot", "out", "1:23", "--selection", "--json"], /--selection/],
+      [["shot", "out", "1:23", "--node", "1:24", "--json"], /not both/],
+      [["shot", "out.png", "bad-id", "--json"], /not a valid/],
+      [["shot", "out", "--node", "bad-id", "--json"], /not a valid/],
+    ] as const) {
+      const { stdout, status } = figwright(...args);
+      expect(status).toBe(1);
+      expect(JSON.parse(stdout)).toMatchObject({ ok: false, error: expect.stringMatching(pattern) });
+    }
+
+    const emptyStdin = figwrightInput("   \n", "eval", "-", "--read-only", "--json");
+    expect(emptyStdin.status).toBe(1);
+    expect(JSON.parse(emptyStdin.stdout)).toMatchObject({
+      command: "eval",
+      ok: false,
+      error: expect.stringMatching(/stdin/),
+    });
+
+    const validStdin = figwrightInput("1 + 1\n", "eval", "-", "--read-only", "--timeout", "120", "--json");
+    expect(validStdin.status).toBe(1);
+    expect(JSON.parse(validStdin.stdout)).toMatchObject({
+      command: "eval",
+      ok: false,
+      error: expect.stringMatching(/No debugging browser on port 1/),
+    });
+
+    for (const args of [
+      ["inspect", "--node", "1-23", "--json"],
+      ["shot", "out", "--selection", "--json"],
+      ["shot", "out.png", "1-23", "--json"],
+    ]) {
+      const { stdout, status } = figwright(...args);
+      expect(status).toBe(1);
+      expect(JSON.parse(stdout)).toMatchObject({
+        ok: false,
+        error: expect.stringMatching(/No debugging browser on port 1/),
+      });
+    }
   });
 
   test("build bundles without executing the spec and keeps stdout clean under --json", () => {

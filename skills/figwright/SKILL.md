@@ -9,7 +9,7 @@ Invoke the CLI with `npx figwright` (or `pnpm exec figwright`, `yarn figwright`,
 
 ## Connect
 
-1. Run `npx figwright browser "<file URL>"`. If Figma shows a login screen, ask the user to sign in once in that window. Keep the window visible; Figma returns HTTP 403 to headless browsers and Chromium throttles hidden tabs.
+1. Run `npx figwright browser "<file URL>"` (supports `--json`; opens or focuses the URL when Chromium is already running). If Figma shows a login screen, ask the user to sign in once in that window. Keep the window visible; Figma returns HTTP 403 to headless browsers and Chromium throttles hidden tabs.
 2. Export `FIGWRIGHT_FILE="<file URL or key>"` for every command. Write commands (`run`, `eval`) require it.
 3. Run `npx figwright doctor --json`. Connection is ready when `ok` is `true` and `warnings` is empty. If `users` lists active collaborators or `writing` is non-null, ask the user before editing.
 
@@ -17,9 +17,9 @@ Invoke the CLI with `npx figwright` (or `pnpm exec figwright`, `yarn figwright`,
 
 1. Read [references/figma-api.md](references/figma-api.md) before writing any `eval` script.
 2. Save a restore point with `npx figwright eval -e 'figma.saveVersionHistoryAsync("Before figwright")'`.
-3. Inspect the target with `npx figwright inspect` or `npx figwright inspect --node <id> --depth 3`.
-4. Run edits with `npx figwright eval <script.ts|js>` (`.ts` files and `--bundle` resolve local imports in-process). Consult [references/recipes.md](references/recipes.md) for tested edit patterns and `--css` token export rules.
-5. Batch-export every modified node and its parent frame (`npx figwright shot out/check --node <id1> --node <id2>` or `npx figwright export out/check --page <name>`) and open every PNG. Done when every PNG shows the intended change and no sibling or parent layout shifted.
+3. Inspect the target with `npx figwright inspect`, `npx figwright inspect --node <id|url> --depth 3`, or `npx figwright inspect --selection` (`--node` accepts `1:23`, `1-23`, or a Figma layer URL with `?node-id=...`; do not combine `--node` and `--selection`).
+4. Run edits with `npx figwright eval <script.ts|js>` or pipe stdin via `npx figwright eval -` (`.ts` files and `--bundle` resolve local imports in-process; `--read-only` skips the write lock and `--file` requirement for non-mutating queries without sandboxing mutations; pass `--timeout <seconds>` for long scripts). `console.log` from `eval` and `run` streams to stderr. Consult [references/recipes.md](references/recipes.md) for tested edit patterns and `--css` token export rules.
+5. Batch-export every modified node and its parent frame (`npx figwright shot out/check --node <id1> --node <id2>`, `npx figwright shot out/check --selection`, or `npx figwright export out/check --page <name|id>`) and open every PNG (`shot --json` includes `screens` mapping each node name and id to its PNG path). Done when every PNG shows the intended change and no sibling or parent layout shifted.
 
 ## Rebuild a web page or Make embed
 

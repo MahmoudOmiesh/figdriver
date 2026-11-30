@@ -15,6 +15,7 @@ import {
   isFigmaFile,
   launch,
   openTab,
+  parseNodeId,
   running,
   stopBrowser,
   targets,
@@ -31,6 +32,7 @@ import {
   screenFiles,
   type AuditReport,
   type AuditResult,
+  type BrowserResult,
   type BuildResult,
   type BuiltDesign,
   type CloseResult,
@@ -47,6 +49,7 @@ import {
   type RunResult,
   type Screen,
   type ShotResult,
+  type TabInfo,
   type TabsResult,
   type VersionResult,
 } from "./result";
@@ -58,6 +61,7 @@ type Flags = {
   viewport?: string;
   scale?: string;
   depth?: string;
+  timeout?: string;
   expression?: string;
   page?: string;
   json?: boolean;
@@ -84,9 +88,10 @@ type Command = {
   run(args: string[], ctx: Context): Promise<Result | void>;
 };
 
-const NUMBERS = new Map<"depth" | "scale" | "viewport", [string, (value: string) => boolean]>([
+const NUMBERS = new Map<"depth" | "scale" | "timeout" | "viewport", [string, (value: string) => boolean]>([
   ["depth", ["a whole number, such as 3", (v) => /^\d+$/.test(v)]],
   ["scale", ["a number above 0, such as 2", (v) => Number(v) > 0 && Number.isFinite(Number(v))]],
+  ["timeout", ["a number above 0, such as 120", (v) => Number(v) > 0 && Number.isFinite(Number(v))]],
   ["viewport", ["WIDTHxHEIGHT, such as 1440x900", (v) => /^[1-9]\d*x[1-9]\d*$/.test(v)]],
 ]);
 
@@ -217,33 +222,97 @@ const START = `(() => {
 
 const FILE = "[--file <url|key>]";
 
+async function pageTabs(): Promise<TabInfo[]> {
+  const list: TabInfo[] = [];
+
+  for (const t of await targets()) {
+    if (t.type !== "page") continue;
+    list.push({ id: t.id, title: t.title, url: t.url, fileKey: fileKeyOf(t.url) ?? null });
+  }
+
+  return list;
+}
+
 const COMMANDS = {
   browser: {
-    args: "[url | stop]",
+    args: "[url | stop] [--json]",
     most: 1,
-    flags: [],
+    flags: ["json"],
     about:
-      "Start the debugging browser (or pass `stop` to close it). Log in to Figma once and open the file to work on.",
-    async run([arg]) {
+      "Start the debugging browser, open or focus a URL if it is already running, or pass `stop` to close it. Log in to Figma once and open the file to work on.",
+    async run([arg], { say }): Promise<BrowserResult> {
       if (arg === "stop") {
         const stopped = await stopBrowser();
-        console.log(stopped ? "Stopped the debugging browser." : "The debugging browser is not running.");
+        say(stopped ? "Stopped the debugging browser." : "The debugging browser is not running.");
 
-        return;
+        return {
+          command: "browser",
+          ok: true,
+          action: stopped ? "stopped" : "not-running",
+          browser: null,
+          url: null,
+          fileKey: null,
+          tabs: [],
+          warnings: [],
+          files: [],
+        };
       }
 
       if (await running()) {
-        console.log("The debugging browser is already running. Its tabs:");
+        if (arg) {
+          const { reused } = await openTab(arg);
+          const tabs = await pageTabs();
+          const fileKey = fileKeyOf(arg) ?? null;
+          say(`${reused ? "Focused existing tab" : "Opened"} ${arg}${fileKey ? ` (${fileKey})` : ""}`);
 
-        for (const t of (await targets()).filter((t) => t.type === "page")) console.log(`  ${t.title}  ${t.url}`);
+          return {
+            command: "browser",
+            ok: true,
+            action: reused ? "focused" : "opened",
+            browser: null,
+            url: arg,
+            fileKey,
+            tabs,
+            warnings: [],
+            files: [],
+          };
+        }
 
-        return;
+        const tabs = await pageTabs();
+        say("The debugging browser is already running. Its tabs:");
+
+        for (const t of tabs) say(`  ${t.title}  ${t.url}`);
+
+        return {
+          command: "browser",
+          ok: true,
+          action: "running",
+          browser: null,
+          url: null,
+          fileKey: null,
+          tabs,
+          warnings: [],
+          files: [],
+        };
       }
 
-      const browser = await launch(arg ?? "https://www.figma.com/files");
-      console.log(
+      const url = arg ?? "https://www.figma.com/files";
+      const browser = await launch(url);
+      say(
         `Started ${browser}. Log in to Figma there if it asks, open the design file, then run: figwright doctor --file <its URL>`,
       );
+
+      return {
+        command: "browser",
+        ok: true,
+        action: "started",
+        browser,
+        url,
+        fileKey: fileKeyOf(url) ?? null,
+        tabs: [],
+        warnings: [],
+        files: [],
+      };
     },
   },
   tabs: {
@@ -252,9 +321,7 @@ const COMMANDS = {
     flags: ["json"],
     about: "List open tabs in the debugging browser with their Figma file keys and duplicate-tab warnings.",
     async run(_, { say }): Promise<TabsResult> {
-      const list = (await targets())
-        .filter((t) => t.type === "page")
-        .map((t) => ({ id: t.id, title: t.title, url: t.url, fileKey: fileKeyOf(t.url) ?? null }));
+      const list = await pageTabs();
 
       const counts = new Map<string, number>();
 
@@ -392,15 +459,16 @@ const COMMANDS = {
     },
   },
   run: {
-    args: "<dir> --file <url|key> [--page name|id] [--force] [--json]",
+    args: "<dir> --file <url|key> [--page name|id] [--force] [--timeout 900] [--json]",
     most: 1,
-    flags: ["file", "page", "force", "json"],
+    flags: ["file", "page", "force", "timeout", "json"],
     about:
       "Build the design in the Figma file named with --file (or FIGWRIGHT_FILE), on the page named or with that id (created if missing) or else the file's current page, audit it, and export its screens to <dir>/out/screens/. " +
       "Replaces the previous output of its spec name only when the build is clean, that output is unedited, and every layer, variable and style outside it that uses its components, variables or styles can move to the new ones. " +
       "Otherwise keeps the build on a draft page, leaves the page as it was, and fails. --force replaces edited or in-use output anyway, but never with a build that has problems.",
     async run([typed], { flags, say }): Promise<RunResult> {
       const dir = folderOf(typed);
+      const timeout = Number(flags.timeout ?? 900);
       const tab = await target(flags, "run", true);
       const { out, files } = await buildDesign(dir);
       const s = await figma(tab);
@@ -409,6 +477,7 @@ const COMMANDS = {
         const pageSource = flags.page === undefined ? "current" : "flag";
         let status!: Awaited<ReturnType<InspectApi["status"]>>;
         const warnings: string[] = [];
+        const stopConsole = await s.console((line) => console.error(line));
 
         const imported = await s
           .write<Imported>(
@@ -437,11 +506,12 @@ const COMMANDS = {
               await s.evaluate(readFileSync(out, "utf8"));
             },
             START,
-            900,
+            timeout,
           )
           .catch((e: Error) => {
             throw e instanceof Problem ? new Problem(explain(e.message)) : e;
-          });
+          })
+          .finally(stopConsole);
 
         const file = fileOf(s, status.file);
 
@@ -556,23 +626,20 @@ const COMMANDS = {
     async run([dir = "out/screens"], { flags, say }): Promise<ExportResult> {
       const scale = Number(flags.scale ?? 1);
 
-      const [file, page, screens] = await withFigma(
-        flags,
-        "export",
-        async (s, file, page) =>
-          [
-            file,
-            page,
-            flags.page !== undefined
-              ? await writeShotDir(await inspect(s, "pageFrames", flags.page, scale), dir, false, say)
-              : await exportScreens(s, dir, null, scale, false, say),
-          ] as const,
-      );
+      const [file, page, screens] = await withFigma(flags, "export", async (s, file, current) => {
+        if (flags.page !== undefined) {
+          const { page: resolved, shots } = await inspect(s, "pageFrames", flags.page, scale);
+
+          return [file, resolved, shots.length ? await writeShotDir(shots, dir, false, say) : []] as const;
+        }
+
+        return [file, current, await exportScreens(s, dir, null, scale, false, say)] as const;
+      });
 
       if (!screens.length)
         throw new Problem(
           flags.page !== undefined
-            ? `Page "${flags.page}" in ${file.name} holds no top-level or section frames to export.`
+            ? `Page "${page.name}" (${page.id}) in ${file.name} holds no top-level or section frames to export.`
             : `${file.name} holds no screens built by figwright. Pass --page <name> to export any page's frames, or build first with \`figwright run <dir> --file ${file.key}\`.`,
         );
 
@@ -606,23 +673,34 @@ const COMMANDS = {
     },
   },
   shot: {
-    args: `<out.png> [node-id] | <out-dir> --node <id>... [--scale 1] ${FILE} [--json]`,
+    args: `<out.png> [node-id] | <out-dir> (--node <id>... | --selection) [--scale 1] ${FILE} [--json]`,
     most: 2,
-    flags: ["node", "scale", "file", "json"],
+    flags: ["node", "selection", "scale", "file", "json"],
     about:
-      "Save one node as a PNG, multiple --node ids into a folder in one connection, or the Figma tab when no node is given.",
+      "Save one node as a PNG, multiple --node ids or the current --selection into a folder in one connection, or the Figma tab when no node is given.",
     async run([out, id], { flags, say }): Promise<ShotResult> {
-      if (!out) throw new Problem("Name the PNG (or output folder with --node) to write.");
+      if (!out) throw new Problem("Name the PNG (or output folder with --node or --selection) to write.");
+
+      if (flags.selection && (id || flags.node?.length))
+        throw new Problem("Pass --selection alone, without a positional node id or --node flags.");
+
+      if (flags.node?.length && id)
+        throw new Problem("Pass either a positional node id or repeatable --node flags, not both.");
+
       const scale = Number(flags.scale ?? 1);
 
-      if (flags.node?.length) {
-        if (id) throw new Problem("Pass either a positional node id or repeatable --node flags, not both.");
+      if (flags.node?.length || flags.selection) {
+        const ids = (flags.node ?? []).map(parseNodeId);
 
         const [file, page, screens] = await withFigma(
           flags,
           "shot",
           async (s, file, page) =>
-            [file, page, await writeShotDir(await inspect(s, "nodes", flags.node!, scale), out, false, say)] as const,
+            [
+              file,
+              page,
+              await writeShotDir(await inspect(s, "nodes", ids, scale, flags.selection === true), out, false, say),
+            ] as const,
         );
 
         return {
@@ -630,24 +708,30 @@ const COMMANDS = {
           ok: true,
           file,
           page,
-          node: flags.node.length === 1 ? flags.node[0] : null,
+          node: !flags.selection && ids.length === 1 ? ids[0] : null,
+          screens,
           warnings: [],
           files: screens.map((x) => x.file),
         };
       }
 
+      const nodeId = id ? parseNodeId(id) : null;
       const tab = await target(flags, "shot", false);
-      const s = id ? await figma(tab) : await connect(tab);
+      const s = nodeId ? await figma(tab) : await connect(tab);
 
       try {
-        if (!id) await s.front();
+        if (!nodeId) await s.front();
 
-        const png = id
-          ? await inspect(s, "node", id, scale)
+        const shot = nodeId ? (await inspect(s, "nodes", [nodeId], scale, false))[0] : undefined;
+
+        if (nodeId && !shot) throw new Problem(`No exportable node with id ${nodeId}`);
+
+        const png = shot
+          ? shot.png
           : (await s.send<{ data: string }>("Page.captureScreenshot", { format: "png" })).data;
 
         // Without a node id the plugin API may be unavailable (for example, a view-only file), so fall back to the tab title.
-        const status = id || (await s.evaluate("typeof figma")) === "object" ? await inspect(s, "status") : null;
+        const status = nodeId || (await s.evaluate("typeof figma")) === "object" ? await inspect(s, "status") : null;
         const file = fileOf(s, status?.file ?? s.target.title.replace(/ – Figma$/, ""));
         write(out, Buffer.from(png, "base64"));
         say(out);
@@ -657,7 +741,8 @@ const COMMANDS = {
           ok: true,
           file,
           page: status?.page ?? null,
-          node: id ?? null,
+          node: nodeId,
+          screens: shot ? [{ name: shot.name, id: shot.id, file: out }] : [],
           warnings: [],
           files: [out],
         };
@@ -667,22 +752,39 @@ const COMMANDS = {
     },
   },
   eval: {
-    args: "<file.js|ts> | -e '<code>' [--bundle] [--read-only] --file <url|key> [--page name|id] [--json]",
+    args: "<file.js|ts | -> | -e '<code>' [--bundle] [--read-only] [--timeout 600] --file <url|key> [--page name|id] [--json]",
     most: 1,
-    flags: ["expression", "bundle", "read-only", "file", "page", "json"],
+    flags: ["expression", "bundle", "read-only", "timeout", "file", "page", "json"],
     about:
-      "Run Plugin API code in the Figma file named with --file (or FIGWRIGHT_FILE). Bundles .ts files or --bundle modules in-process. " +
-      "Use --read-only for queries that do not mutate the file. Prints JSON and awaits promises.",
+      "Run Plugin API code in the Figma file named with --file (or FIGWRIGHT_FILE). Pass a file, - to read stdin, or -e '<code>'. Bundles .ts files or --bundle modules in-process. " +
+      "--read-only skips the write lock and --file requirement for non-mutating queries (it does not sandbox Figma mutations). Prints JSON and awaits promises.",
     async run([path], { flags }): Promise<EvalResult | void> {
+      if (flags.expression !== undefined && path !== undefined)
+        throw new Problem("Pass either a script file (or - for stdin) or -e, not both.");
+
+      if (path === "-" && flags.bundle)
+        throw new Problem("--bundle requires a script file path and cannot be used with - (stdin).");
+
       if (flags.bundle && !path) throw new Problem("--bundle requires a script file path.");
-      const shouldBundle = !!path && (flags.bundle === true || /\.(?:ts|mts|cts|tsx)$/.test(path));
+
+      const shouldBundle = !!path && path !== "-" && (flags.bundle === true || /\.(?:ts|mts|cts|tsx)$/.test(path));
 
       const code =
-        flags.expression ?? (path ? (shouldBundle ? await bundleEval(path) : readFileSync(path, "utf8")) : undefined);
+        flags.expression !== undefined
+          ? flags.expression
+          : path === "-"
+            ? readFileSync(0, "utf8")
+            : path
+              ? shouldBundle
+                ? await bundleEval(path)
+                : readFileSync(path, "utf8")
+              : undefined;
 
-      if (!code) throw new Problem("Pass a script file, or code with -e.");
+      if (!code?.trim()) throw new Problem("Pass a script file, - to read stdin, or code with -e.");
       const readOnly = flags["read-only"] === true;
+      const timeout = Number(flags.timeout ?? 600);
       const s = await figma(await target(flags, "eval", !readOnly));
+      let stopConsole: (() => void) | undefined;
 
       try {
         const pageSource = flags.page === undefined ? "current" : "flag";
@@ -697,9 +799,11 @@ const COMMANDS = {
             );
         };
 
+        stopConsole = await s.console((line) => console.error(line));
+
         const result = readOnly
-          ? (await prepare(), await s.evaluate(code, 600))
-          : await s.write("eval", prepare, code, 600);
+          ? (await prepare(), await s.evaluate(code, timeout))
+          : await s.write("eval", prepare, code, timeout);
 
         const file = fileOf(s, status.file);
 
@@ -707,6 +811,7 @@ const COMMANDS = {
 
         return { command: "eval", ok: true, file, page: status.page, pageSource, result, warnings: [], files: [] };
       } finally {
+        stopConsole?.();
         s.close();
       }
     },
@@ -720,7 +825,7 @@ const COMMANDS = {
       "--node (repeatable) or --selection prints those layers as a tree instead, --depth levels deep. --css writes the color and number variables to a file as CSS custom properties.",
     async run(_, { flags, say }): Promise<InspectResult | void> {
       if (flags.css) {
-        if (flags.node || flags.selection)
+        if (flags.node?.length || flags.selection)
           throw new Problem("--css reads the whole file. Leave out --node and --selection.");
         const css = flags.css;
 
@@ -739,6 +844,10 @@ const COMMANDS = {
         return { command: "inspect", ok: true, file, page, result, warnings, files: [css] };
       }
 
+      if (flags.node?.length && flags.selection) throw new Problem("Pass either --node or --selection, not both.");
+
+      const nodeIds = flags.node?.map(parseNodeId) ?? [];
+
       const [file, page, result] = await withFigma(
         flags,
         "inspect",
@@ -746,8 +855,8 @@ const COMMANDS = {
           [
             file,
             page,
-            flags.node || flags.selection
-              ? await inspect(s, "layers", flags.node ?? [], !!flags.selection, Number(flags.depth ?? 3))
+            nodeIds.length || flags.selection
+              ? await inspect(s, "layers", nodeIds, !!flags.selection, Number(flags.depth ?? 3))
               : await inspect(s, "inventory"),
           ] as const,
       );
@@ -810,6 +919,7 @@ function parse() {
         viewport: { type: "string" },
         scale: { type: "string" },
         depth: { type: "string" },
+        timeout: { type: "string" },
         expression: { type: "string", short: "e" },
         page: { type: "string" },
         json: { type: "boolean" },

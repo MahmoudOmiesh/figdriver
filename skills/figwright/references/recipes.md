@@ -1,6 +1,6 @@
 # Edit recipes
 
-Replace ids at the top of each script with ids from `npx figwright inspect`, then run `npx figwright eval <file.js>`.
+Replace ids at the top of each script with ids from `npx figwright inspect`, then run `npx figwright eval <file.js>` or pipe via stdin (`npx figwright eval - <<'EOF'`). `console.log` inside `eval` streams to stderr (`[figma] ...`), keeping stdout JSON clean; pass `--timeout <seconds>` for long runs. `--node` and `shot` accept `1:23`, `1-23`, or Figma `?node-id=` links, and `npx figwright shot out/ --selection` exports selected layers.
 
 ## Record top-level bounds before editing
 
