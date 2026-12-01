@@ -281,6 +281,17 @@ export async function bundleEval(entry: string) {
   return `(() => { ${code}\n const mod = __figwrightEval; const out = mod && "default" in mod ? mod.default : mod; return typeof out === "function" ? out() : out; })()`;
 }
 
+function stripComments(svg: string) {
+  let out = svg;
+
+  for (let prev = ""; out !== prev;) {
+    prev = out;
+    out = out.replace(/<!--[\s\S]*?-->/g, "");
+  }
+
+  return out;
+}
+
 export function writeAssets(root: string, out = `${root}/assets.gen.ts`, images = `${root}/assets/img`) {
   const read = (dir: string, ext: RegExp, encode: (file: string) => string) =>
     existsSync(dir)
@@ -295,10 +306,7 @@ export function writeAssets(root: string, out = `${root}/assets.gen.ts`, images 
   const encoded = read(images, /\.(png|jpe?g)$/, (f) => readFileSync(f).toString("base64"));
 
   const icons = read(`${root}/assets/icons`, /\.svg$/, (f) =>
-    readFileSync(f, "utf8")
-      .replace(/<!--[\s\S]*?-->/g, "")
-      .replace(/\s+/g, " ")
-      .trim(),
+    stripComments(readFileSync(f, "utf8")).replace(/\s+/g, " ").trim(),
   );
 
   writeFileSync(
