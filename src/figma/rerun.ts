@@ -1,7 +1,7 @@
 import type { Audit, HookKey, Imported, ImportSummary } from "../core/protocol";
 import { blockers, cleanup, decide, drafted, transact, why, type Outcome, type Step } from "../core/rerun";
 import { migrate, partsOf, usesOf } from "./migrate";
-import { ownedBy, ownedItems, outputOf, read, write } from "./owned";
+import { hasAncestor, ownedBy, ownedItems, outputOf, read, write } from "./owned";
 import { auditOf, fingerprintOf } from "./review";
 
 export type Hook = (key: HookKey, summary?: ImportSummary) => void | Promise<void>;
@@ -204,11 +204,7 @@ export async function run(name: string, { force, page, hook = () => {} }: Option
     const homeFlows = home?.flowStartingPoints ?? [];
     const parts = ["component", "variable", "style"];
 
-    const inPrevious = (n: BaseNode) => {
-      for (let p: BaseNode | null = n; p; p = p.parent) if (ids.has(p.id)) return true;
-
-      return false;
-    };
+    const inPrevious = (n: BaseNode) => hasAncestor(n, (p) => ids.has(p.id));
 
     const steps: (Step | false | undefined)[] = [
       previous.length > 0 && {

@@ -21,6 +21,7 @@ describe("parseColor", () => {
     ["oklch(0.9 0.4 150)", [0, 255, 0]],
     ["oklab(0.5 0.1 -0.1)", [129, 69, 154]],
     ["hsl(200 50% 50%)", [64, 149, 191]],
+    ["hsl(200grad 50% 50%)", [64, 191, 191]],
     ["hsl(10, 80%, 30%)", [138, 36, 14]],
   ])("reads %s as Chromium paints it", (css, bytes) => {
     const c = parseColor(css)!;
@@ -97,6 +98,7 @@ describe("gradientOf", () => {
     expect(gradientOf("linear-gradient(90deg, lab(50 20 -30), rgb(0, 0, 255))", 200, 100)).toBeUndefined();
     expect(gradientOf("radial-gradient(red, blue)", 200, 100)).toBeUndefined();
     expect(gradientOf('url("a.png")', 200, 100)).toBeUndefined();
+    expect(gradientOf("linear-gradient(90deg, rgb(255, 0, 0), rgb(0, 0, 255))", 0, 0)).toBeUndefined();
   });
 });
 
@@ -112,6 +114,8 @@ describe("shadowOf", () => {
       radius: 12,
     });
     expect(shadowOf("none")).toBeUndefined();
+    expect(shadowOf("#1234 0px 4px 12px 0px")).toBeUndefined();
+    expect(shadowOf("#12345 0px 4px 12px 0px")).toBeUndefined();
     expect(shadowOf("rgba(0, 0, 0, 0.1) 0px 1px 2px 0px, rgba(0, 0, 0, 0.2) 0px 4px 8px 0px")).toBeUndefined();
     expect(shadowOf("rgba(0, 0, 0, 0.1) 0px 1px 2px 0px inset")).toBeUndefined();
   });

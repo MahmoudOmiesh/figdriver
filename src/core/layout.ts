@@ -1,4 +1,4 @@
-import type { Box, El, FrameEl, Pseudo, Style } from "./snapshot";
+import { BLOCK_LEVEL, round, type Box, type El, type FrameEl, type Pseudo, type Style } from "./snapshot";
 
 export type Sizing = "FIXED" | "HUG" | "FILL";
 
@@ -45,9 +45,7 @@ const TOL = 1.5;
 /** Gaps within this of the tightest gap are one gap. Wider gaps split the stack. Sub-pixel layout makes an exact 3px read as 3.01. */
 const GAP_SPREAD = 3.5;
 const near = (a: number, b: number, tol = TOL) => Math.abs(a - b) <= tol;
-const round = (v: number) => Math.round(v * 100) / 100;
 const px = (v: string) => (v.endsWith("px") ? parseFloat(v) : undefined);
-const BLOCK_LEVEL = /^(block|flex|grid|table|list-item|flow-root)$/;
 
 export const isAbsolute = (el: El) => el.style.position === "absolute" || el.style.position === "fixed";
 const flowOf = (el: FrameEl) => el.children.filter((c) => !isAbsolute(c));
@@ -185,24 +183,29 @@ function trackSpans(sizes: number[], gap: number, from: number) {
   });
 }
 
-function cellOf(c: El, grid: FrameEl) {
-  const cb = contentBox(grid);
-  const cols = trackSpans(tracksOf(grid.style.gridCols), grid.style.gap[1], cb[0]);
-  const rows = trackSpans(tracksOf(grid.style.gridRows), grid.style.gap[0], cb[1]);
+type GridInfo = {
+  cols: [number, number][];
+  rows: [number, number][];
+  cells: Map<El, { box: Box; cell: Cell }>;
+  collisions: Set<El>;
+};
 
-  const index = (spans: [number, number][], at: number) => {
-    const i = spans.findIndex(([, e]) => at < e);
+const gridCache = new WeakMap<FrameEl, GridInfo>();
 
-    return i < 0 ? spans.length - 1 : i;
-  };
+function spanIndex(spans: [number, number][], at: number) {
+  const i = spans.findIndex(([, e]) => at < e);
 
+  return i < 0 ? spans.length - 1 : i;
+}
+
+function measureCell(c: El, cols: [number, number][], rows: [number, number][]) {
   const [x, y, w, h] = c.box;
 
-  const col = index(cols, x + 1),
-    colEnd = Math.max(col, index(cols, x + w - 1));
+  const col = spanIndex(cols, x + 1),
+    colEnd = Math.max(col, spanIndex(cols, x + w - 1));
 
-  const row = index(rows, y + 1),
-    rowEnd = Math.max(row, index(rows, y + h - 1));
+  const row = spanIndex(rows, y + 1),
+    rowEnd = Math.max(row, spanIndex(rows, y + h - 1));
 
   const box: Box = [cols[col][0], rows[row][0], cols[colEnd][1] - cols[col][0], rows[rowEnd][1] - rows[row][0]];
 
@@ -219,11 +222,74 @@ function cellOf(c: El, grid: FrameEl) {
   };
 }
 
+function gridInfoOf(grid: FrameEl): GridInfo {
+  const cached = gridCache.get(grid);
+
+  if (cached) return cached;
+  const cb = contentBox(grid);
+  const cols = trackSpans(tracksOf(grid.style.gridCols), grid.style.gap[1], cb[0]);
+  const rows = trackSpans(tracksOf(grid.style.gridRows), grid.style.gap[0], cb[1]);
+  const cells = new Map<El, { box: Box; cell: Cell }>();
+  const collisions = new Set<El>();
+  const occupied = new Set<string>();
+
+  if (cols.length && rows.length) {
+    for (const child of flowOf(grid)) {
+      const measured = measureCell(child, cols, rows);
+      cells.set(child, measured);
+      const { row, col, rowSpan, colSpan } = measured.cell;
+      let clash = false;
+
+      for (let r = row; r < row + rowSpan && !clash; r++) {
+        for (let k = col; k < col + colSpan; k++) {
+          if (occupied.has(`${r},${k}`)) {
+            clash = true;
+            break;
+          }
+        }
+      }
+
+      if (clash) {
+        collisions.add(child);
+        continue;
+      }
+
+      for (let r = row; r < row + rowSpan; r++) {
+        for (let k = col; k < col + colSpan; k++) occupied.add(`${r},${k}`);
+      }
+    }
+  }
+
+  const info: GridInfo = { cols, rows, cells, collisions };
+  gridCache.set(grid, info);
+
+  return info;
+}
+
+function cellOf(c: El, grid: FrameEl) {
+  const info = gridInfoOf(grid);
+
+  return info.cells.get(c) ?? measureCell(c, info.cols, info.rows);
+}
+
+/**
+ * Flow children of a CSS Grid whose cell span overlaps an earlier child.
+ * Figma's Grid auto layout refuses two children in the same cell, so colliding items fall back to absolute positioning.
+ */
+export function gridCellCollisions(grid: FrameEl): Set<El> {
+  return directionOf(grid) === "GRID" ? gridInfoOf(grid).collisions : new Set();
+}
+
 function wantsFill(c: El, parent: FrameEl, a: Axis): boolean {
   if (isAbsolute(c)) return false;
   const dir = directionOf(parent);
 
-  if (dir === "GRID") return near(size(c.box, a), size(cellOf(c, parent).box, a));
+  if (dir === "GRID") {
+    if (gridCellCollisions(parent).has(c)) return false;
+
+    return near(size(c.box, a), size(cellOf(c, parent).box, a));
+  }
+
   const primary = (dir === "HORIZONTAL") === (a === "x");
   const flex = parent.style.display.endsWith("flex");
 
@@ -339,7 +405,10 @@ export function layoutOf(el: El, parent?: Parent): Layout {
   const w = sizing("x"),
     h = sizing("y");
 
-  if (parent && isAbsolute(el)) {
+  const gridClash =
+    !!parent && !isAbsolute(el) && parent.container.mode === "GRID" && gridCellCollisions(parent.el).has(el);
+
+  if (parent && (isAbsolute(el) || gridClash)) {
     const [px0, py0, pw, ph] = parent.el.box;
     const [x, y, cw, ch] = el.box;
 
@@ -380,10 +449,10 @@ export function layoutOf(el: El, parent?: Parent): Layout {
   };
 }
 
-/** CSS paint order: positioned boxes above static ones, then by z-index, DOM order breaking ties. */
-export function paintOrder(el: El) {
-  const positioned = el.style.position !== "static";
+/** CSS paint order: positioned boxes (and flex/grid items with explicit z-index) above static ones, DOM order breaking ties. */
+export function paintOrder(el: El, flexOrGrid = false) {
   const z = parseInt(el.style.zIndex);
+  const positioned = el.style.position !== "static" || (flexOrGrid && !Number.isNaN(z));
 
   return !positioned ? -0.5 : Number.isNaN(z) ? 0 : z;
 }

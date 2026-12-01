@@ -1,9 +1,9 @@
 import { hexOf } from "../core/css";
 import type { Collection, EffectSummary, Inventory, Layer, PaintSummary, Value } from "../core/protocol";
+import { round } from "../core/snapshot";
 
 export type { Collection, Value };
 
-const round = (v: number) => Math.round(v * 100) / 100;
 const some = <T>(list: T[]) => (list.length ? list : undefined);
 
 const colorOf = (c: RGB | RGBA, opacity = 1) => {

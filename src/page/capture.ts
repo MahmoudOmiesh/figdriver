@@ -1,13 +1,25 @@
-import { splitTop } from "../core/css";
 import { assetSlug } from "../core/naming";
-import type { Asset, Box, Capture, El, Pseudo, Run, Style, Vars } from "../core/snapshot";
+import {
+  BLOCK_LEVEL,
+  round,
+  selectorOf,
+  truncateList,
+  withoutImages,
+  type Asset,
+  type Box,
+  type Capture,
+  type El,
+  type Pseudo,
+  type Run,
+  type Style,
+  type Vars,
+} from "../core/snapshot";
 
 const px = (v: string) => parseFloat(v) || 0;
-const round = (v: number) => Math.round(v * 100) / 100;
 const boxOf = (r: DOMRect): Box => [round(r.x + scrollX), round(r.y + scrollY), round(r.width), round(r.height)];
 const transparent = (c: string) => c === "transparent" || /rgba\(.*,\s*0\)$/.test(c);
-const BLOCK = /^(block|flex|grid|table|list-item|flow-root)$/;
 const PHRASING = /^(EM|STRONG|SPAN|B|I|SMALL|MARK|SUB|SUP|CODE|U|S)$/;
+const BG_URL = /url\("?([^")]+)"?\)/g;
 
 /** Color and style of the first side that draws, since a one-sided border leaves the others at currentColor. */
 function borderPaint(cs: CSSStyleDeclaration) {
@@ -68,6 +80,23 @@ const paints = (s: Style) =>
   s.shadow !== "none" ||
   s.backdrop !== "none";
 
+const inlineStyle = (parent: Style): Style => ({
+  ...parent,
+  display: "inline",
+  position: "static",
+  flexGrow: "0",
+  maxWidth: "none",
+  pad: [0, 0, 0, 0],
+  margin: [0, 0, 0, 0],
+  bg: "rgba(0, 0, 0, 0)",
+  bgImage: "none",
+  border: [0, 0, 0, 0],
+  shadow: "none",
+  backdrop: "none",
+  transform: "none",
+  opacity: 1,
+});
+
 function runOf(text: string, cs: CSSStyleDeclaration): Run {
   const size = px(cs.fontSize);
 
@@ -84,9 +113,19 @@ function runOf(text: string, cs: CSSStyleDeclaration): Run {
   };
 }
 
-function pseudoOf(e: Element, which: Pseudo["which"], box: Box, host: Style): Pseudo | undefined {
-  const cs = getComputedStyle(e, `::${which}`);
+function hasPseudoText(cs: CSSStyleDeclaration) {
+  if (cs.display === "none") return false;
+  const raw = cs.content.trim();
 
+  if (raw.length < 2) return false;
+  const quote = raw[0];
+
+  if ((quote !== '"' && quote !== "'") || raw[raw.length - 1] !== quote) return false;
+
+  return raw.slice(1, -1).replace(/\\(.)/g, "$1").trim().length > 0;
+}
+
+function pseudoOf(cs: CSSStyleDeclaration, which: Pseudo["which"], box: Box, host: Style): Pseudo | undefined {
   if (cs.content === "none" || cs.content === "normal" || cs.display === "none") return;
   const m = cs.transform.match(/^matrix\(([^,]+), [^,]+, [^,]+, ([^,]+),/);
 
@@ -109,21 +148,182 @@ function pseudoOf(e: Element, which: Pseudo["which"], box: Box, host: Style): Ps
   return { which, flow, style, box: [round(at[0]), round(at[1]), w, h] };
 }
 
-async function capture(): Promise<Capture> {
+const isVisible = (e: Element, cs: CSSStyleDeclaration) =>
+  cs.display !== "none" &&
+  cs.visibility !== "hidden" &&
+  px(cs.opacity) > 0 &&
+  (e.getClientRects().length > 0 || cs.position === "absolute" || cs.position === "fixed");
+
+/**
+ * Text that paints nothing itself: plain text, <br>, and unpainted inline or phrasing elements around them.
+ * A flex or grid container only qualifies with bare text, because its element children are layout items.
+ */
+function isTextLeaf(e: Element): boolean {
+  const layout = /flex|grid/.test(getComputedStyle(e).display);
+
+  return [...e.childNodes].every((c) => {
+    if (c.nodeType === Node.TEXT_NODE) return true;
+
+    if (!(c instanceof HTMLElement) || c instanceof HTMLImageElement) return false;
+
+    if (c.tagName === "BR") return true;
+    const cs = getComputedStyle(c);
+
+    if (!isVisible(c, cs)) return true;
+
+    if (layout || !(cs.display === "inline" || PHRASING.test(c.tagName))) return false;
+
+    return !paints(styleOf(cs, 0, 0)) && cs.paddingLeft === "0px" && cs.paddingTop === "0px" && isTextLeaf(c);
+  });
+}
+
+function runsOf(e: Element): Run[] {
+  const out: Run[] = [];
+
+  const push = (r: Run) => {
+    const prev = out[out.length - 1];
+    let text = r.text;
+
+    if (!prev || /\s$/.test(prev.text)) text = text.replace(/^ +/, "");
+
+    if (text === "\n" && prev) prev.text = prev.text.replace(/ +$/, "");
+
+    if (text) out.push({ ...r, text });
+  };
+
+  const walk = (n: Node) => {
+    if (n.nodeType === Node.TEXT_NODE) {
+      const text = (n.textContent ?? "").replace(/\s+/g, " ");
+
+      if (text) push(runOf(text, getComputedStyle(n.parentElement!)));
+    } else if (n instanceof HTMLElement) {
+      const cs = getComputedStyle(n);
+
+      if (n.tagName !== "BR" && !isVisible(n, cs)) return;
+      const block = n.tagName === "BR" || BLOCK_LEVEL.test(cs.display);
+
+      if (block && out.length) push({ ...out[out.length - 1], text: "\n" });
+
+      if (n.tagName !== "BR") n.childNodes.forEach(walk);
+    }
+  };
+
+  e.childNodes.forEach(walk);
+
+  if (!out.length) return [];
+  const last = out[out.length - 1];
+  last.text = last.text.replace(/\s+$/, "");
+
+  return out.filter((r) => r.text);
+}
+
+function textChild(t: Text, parent: Style, cs: CSSStyleDeclaration): El {
+  const range = document.createRange();
+  range.selectNodeContents(t);
+  const box = boxOf(range.getBoundingClientRect());
+
+  return {
+    kind: "text",
+    tag: "#text",
+    cls: [],
+    box,
+    content: box,
+    style: inlineStyle(parent),
+    runs: [runOf((t.textContent ?? "").trim().replace(/\s+/g, " "), cs)],
+  };
+}
+
+function measureFieldText(
+  e: HTMLInputElement | HTMLTextAreaElement,
+  box: Box,
+  style: Style,
+  cs: CSSStyleDeclaration,
+): El[] {
+  const shown = e.value ? (e.type === "password" ? "•".repeat(e.value.length) : e.value) : e.placeholder;
+
+  if (!shown) return [];
+  const runCs = e.value ? cs : getComputedStyle(e, "::placeholder");
+  const run = runOf(shown, runCs);
+  const left = px(cs.paddingLeft) + px(cs.borderLeftWidth);
+  const right = px(cs.paddingRight) + px(cs.borderRightWidth);
+  const width = box[2] - left - right;
+
+  let content: Box = [
+    round(box[0] + left),
+    round(box[1] + (box[3] - run.lineHeight) / 2),
+    round(width),
+    run.lineHeight,
+  ];
+
+  if (e instanceof HTMLTextAreaElement) {
+    // A textarea wraps from its top padding, so measure the wrapped height in a hidden copy at the same width and font.
+    const mirror = document.createElement("div");
+    Object.assign(mirror.style, {
+      position: "absolute",
+      visibility: "hidden",
+      whiteSpace: "pre-wrap",
+      width: `${width}px`,
+      font: runCs.font,
+      lineHeight: runCs.lineHeight,
+      letterSpacing: runCs.letterSpacing,
+    });
+    mirror.textContent = shown;
+    document.body.append(mirror);
+    const height = mirror.getBoundingClientRect().height;
+    mirror.remove();
+    content = [
+      round(box[0] + left),
+      round(box[1] + px(cs.paddingTop) + px(cs.borderTopWidth)),
+      round(width),
+      round(height),
+    ];
+  }
+
+  return [{ kind: "text", tag: "#text", cls: [], box: content, content, style: inlineStyle(style), runs: [run] }];
+}
+
+function serializeSvg(e: SVGSVGElement, box: Box, cs: CSSStyleDeclaration) {
+  // SAFETY: a node's clone is an element of the node's own class.
+  const clone = e.cloneNode(true) as SVGSVGElement;
+  clone.setAttribute("width", String(box[2]));
+  clone.setAttribute("height", String(box[3]));
+  const sources = e.querySelectorAll("*");
+  clone.querySelectorAll("*").forEach((c, i) => {
+    const ccs = getComputedStyle(sources[i]);
+
+    for (const a of ["stroke", "fill"] as const) {
+      if (c.getAttribute(a) === "currentColor" || c.getAttribute(a) == null) c.setAttribute(a, ccs[a]);
+    }
+  });
+
+  return clone.outerHTML.replace(/currentColor/g, cs.color);
+}
+
+async function waitForPageMedia() {
   for (const img of document.images) img.loading = "eager";
   await Promise.all(
     [...document.images].map((i) =>
       i.complete && i.naturalWidth
         ? null
-        : new Promise((r) => {
-            i.onload = i.onerror = r;
-            setTimeout(r, 8000);
+        : new Promise<void>((resolve) => {
+            const done = () => {
+              clearTimeout(timer);
+              i.removeEventListener("load", done);
+              i.removeEventListener("error", done);
+              resolve();
+            };
+
+            const timer = setTimeout(done, 8000);
+            i.addEventListener("load", done, { once: true });
+            i.addEventListener("error", done, { once: true });
           }),
     ),
   );
   await document.fonts.ready;
   scrollTo(0, 0);
+}
 
+function collectRootTokens() {
   const tokens: Record<string, string> = {};
 
   for (const sheet of document.styleSheets) {
@@ -143,236 +343,13 @@ async function capture(): Promise<Capture> {
     }
   }
 
-  const assetUrls = new Map<string, string>();
-  const urlToAsset = new Map<string, string>();
-  const takenAssetNames = new Set<string>();
+  return tokens;
+}
 
-  const assetName = (url: string) => {
-    const known = urlToAsset.get(url);
+const collectBgImages = (bgImage: string, assetName: (url: string) => string) =>
+  [...bgImage.matchAll(BG_URL)].map((m) => assetName(m[1]));
 
-    if (known !== undefined) return known;
-    const name = assetSlug(url, takenAssetNames);
-    takenAssetNames.add(name);
-    assetUrls.set(name, url);
-    urlToAsset.set(url, name);
-
-    return name;
-  };
-
-  const visible = (e: Element, cs: CSSStyleDeclaration) =>
-    cs.display !== "none" &&
-    cs.visibility !== "hidden" &&
-    px(cs.opacity) > 0 &&
-    (e.getClientRects().length > 0 || cs.position === "absolute" || cs.position === "fixed");
-
-  /**
-   * Text that paints nothing itself: plain text, <br>, and unpainted inline or phrasing elements around them.
-   * A flex or grid container only qualifies with bare text, because its element children are layout items.
-   */
-  const isTextLeaf = (e: Element): boolean => {
-    const layout = /flex|grid/.test(getComputedStyle(e).display);
-
-    return [...e.childNodes].every((c) => {
-      if (c.nodeType === Node.TEXT_NODE) return true;
-
-      if (!(c instanceof HTMLElement) || c instanceof HTMLImageElement) return false;
-
-      if (c.tagName === "BR") return true;
-      const cs = getComputedStyle(c);
-
-      if (layout || !(cs.display === "inline" || PHRASING.test(c.tagName))) return false;
-
-      return !paints(styleOf(cs, 0, 0)) && cs.paddingLeft === "0px" && cs.paddingTop === "0px" && isTextLeaf(c);
-    });
-  };
-
-  const runsOf = (e: Element): Run[] => {
-    const out: Run[] = [];
-
-    const push = (r: Run) => {
-      const prev = out[out.length - 1];
-      let text = r.text;
-
-      if (!prev || /\s$/.test(prev.text)) text = text.replace(/^ +/, "");
-
-      if (text === "\n" && prev) prev.text = prev.text.replace(/ +$/, "");
-
-      if (text) out.push({ ...r, text });
-    };
-
-    const walk = (n: Node) => {
-      if (n.nodeType === Node.TEXT_NODE) {
-        const text = (n.textContent ?? "").replace(/\s+/g, " ");
-
-        if (text) push(runOf(text, getComputedStyle(n.parentElement!)));
-      } else if (n instanceof HTMLElement) {
-        const block = n.tagName === "BR" || BLOCK.test(getComputedStyle(n).display);
-
-        if (block && out.length) push({ ...out[out.length - 1], text: "\n" });
-
-        if (n.tagName !== "BR") n.childNodes.forEach(walk);
-      }
-    };
-
-    e.childNodes.forEach(walk);
-    const last = out[out.length - 1];
-    last.text = last.text.replace(/\s+$/, "");
-
-    return out.filter((r) => r.text);
-  };
-
-  const inlineStyle = (parent: Style): Style => ({
-    ...parent,
-    display: "inline",
-    position: "static",
-    flexGrow: "0",
-    maxWidth: "none",
-    pad: [0, 0, 0, 0],
-    margin: [0, 0, 0, 0],
-    bg: "rgba(0, 0, 0, 0)",
-    bgImage: "none",
-    border: [0, 0, 0, 0],
-    shadow: "none",
-    backdrop: "none",
-    transform: "none",
-    opacity: 1,
-  });
-
-  const textChild = (t: Text, parent: Style, cs: CSSStyleDeclaration): El => {
-    const range = document.createRange();
-    range.selectNodeContents(t);
-    const box = boxOf(range.getBoundingClientRect());
-
-    return {
-      kind: "text",
-      tag: "#text",
-      cls: [],
-      box,
-      content: box,
-      style: inlineStyle(parent),
-      runs: [runOf((t.textContent ?? "").trim().replace(/\s+/g, " "), cs)],
-    };
-  };
-
-  const fieldText = (
-    e: HTMLInputElement | HTMLTextAreaElement,
-    box: Box,
-    style: Style,
-    cs: CSSStyleDeclaration,
-  ): El[] => {
-    const shown = e.value ? (e.type === "password" ? "•".repeat(e.value.length) : e.value) : e.placeholder;
-
-    if (!shown) return [];
-    const runCs = e.value ? cs : getComputedStyle(e, "::placeholder");
-    const run = runOf(shown, runCs);
-    const left = px(cs.paddingLeft) + px(cs.borderLeftWidth);
-    const right = px(cs.paddingRight) + px(cs.borderRightWidth);
-    const width = box[2] - left - right;
-
-    let content: Box = [
-      round(box[0] + left),
-      round(box[1] + (box[3] - run.lineHeight) / 2),
-      round(width),
-      run.lineHeight,
-    ];
-
-    if (e instanceof HTMLTextAreaElement) {
-      // A textarea wraps from its top padding, so measure the wrapped height in a hidden copy at the same width and font.
-      const mirror = document.createElement("div");
-      Object.assign(mirror.style, {
-        position: "absolute",
-        visibility: "hidden",
-        whiteSpace: "pre-wrap",
-        width: `${width}px`,
-        font: runCs.font,
-        lineHeight: runCs.lineHeight,
-        letterSpacing: runCs.letterSpacing,
-      });
-      mirror.textContent = shown;
-      document.body.append(mirror);
-      const height = mirror.getBoundingClientRect().height;
-      mirror.remove();
-      content = [
-        round(box[0] + left),
-        round(box[1] + px(cs.paddingTop) + px(cs.borderTopWidth)),
-        round(width),
-        round(height),
-      ];
-    }
-
-    return [{ kind: "text", tag: "#text", cls: [], box: content, content, style: inlineStyle(style), runs: [run] }];
-  };
-
-  const el = (e: Element): El | undefined => {
-    const cs = getComputedStyle(e);
-
-    if (!visible(e, cs)) return;
-    const box = boxOf(e.getBoundingClientRect());
-    const style = styleOf(cs, box[2], box[3]);
-
-    const base = {
-      tag: e.tagName.toLowerCase(),
-      cls: [...e.classList],
-      box,
-      style,
-      label: e.getAttribute("aria-label") ?? e.getAttribute("alt") ?? undefined,
-    };
-
-    if (e instanceof HTMLImageElement) return { ...base, kind: "image", image: assetName(e.currentSrc) };
-
-    if (e instanceof SVGSVGElement) {
-      // SAFETY: a node's clone is an element of the node's own class.
-      const clone = e.cloneNode(true) as SVGSVGElement;
-      clone.setAttribute("width", String(box[2]));
-      clone.setAttribute("height", String(box[3]));
-      const sources = e.querySelectorAll("*");
-      clone.querySelectorAll("*").forEach((c, i) => {
-        const ccs = getComputedStyle(sources[i]);
-
-        for (const a of ["stroke", "fill"] as const) {
-          if (c.getAttribute(a) === "currentColor" || c.getAttribute(a) == null) c.setAttribute(a, ccs[a]);
-        }
-      });
-
-      return { ...base, kind: "svg", svg: clone.outerHTML.replace(/currentColor/g, cs.color) };
-    }
-
-    if (e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement) {
-      return { ...base, kind: "frame", children: fieldText(e, box, style, cs), pseudos: [], bgImages: [] };
-    }
-
-    const pseudos = (["before", "after"] as const).flatMap((w) => pseudoOf(e, w, box, style) ?? []);
-
-    if (
-      !paints(style) &&
-      !pseudos.length &&
-      style.pad.every((p) => p === 0) &&
-      e.textContent?.trim() &&
-      isTextLeaf(e)
-    ) {
-      const range = document.createRange();
-      range.selectNodeContents(e);
-
-      return { ...base, kind: "text", runs: runsOf(e), content: boxOf(range.getBoundingClientRect()) };
-    }
-
-    const children: El[] = [];
-
-    for (const c of e.childNodes) {
-      if (c instanceof Element) {
-        const k = el(c);
-
-        if (k) children.push(k);
-      } else if (c instanceof Text && c.textContent?.trim()) children.push(textChild(c, style, cs));
-    }
-
-    const bgImages = [...style.bgImage.matchAll(/url\("?([^")]+)"?\)/g)].map((m) => assetName(m[1]));
-
-    return { ...base, kind: "frame", children, pseudos, bgImages };
-  };
-
-  const root = el(document.body)!;
-  recordVars(root, Object.keys(tokens), () => el(document.body)!);
+async function fetchAssets(assetUrls: Map<string, string>) {
   const assets: Record<string, Asset> = {};
   const bytes: Record<string, string> = {};
   const skipped: { url: string; reason: string }[] = [];
@@ -391,6 +368,123 @@ async function capture(): Promise<Capture> {
     }
   }
 
+  return { assets, bytes, skipped };
+}
+
+async function capture(): Promise<Capture> {
+  await waitForPageMedia();
+  const tokens = collectRootTokens();
+  const assetUrls = new Map<string, string>();
+  const urlToAsset = new Map<string, string>();
+  const takenAssetNames = new Set<string>();
+
+  const assetName = (url: string) => {
+    const known = urlToAsset.get(url);
+
+    if (known !== undefined) return known;
+    const name = assetSlug(url, takenAssetNames);
+    takenAssetNames.add(name);
+    assetUrls.set(name, url);
+    urlToAsset.set(url, name);
+
+    return name;
+  };
+
+  const pseudoTextHosts = new Set<string>();
+  let recordNotes = true;
+
+  const captureElement = (e: Element): El | undefined => {
+    if (e.tagName === "BR") return;
+    const cs = getComputedStyle(e);
+
+    if (!isVisible(e, cs)) return;
+    const box = boxOf(e.getBoundingClientRect());
+    const style = styleOf(cs, box[2], box[3]);
+
+    const base = {
+      tag: e.tagName.toLowerCase(),
+      cls: [...e.classList],
+      box,
+      style,
+      label: e.getAttribute("aria-label") ?? e.getAttribute("alt") ?? undefined,
+    };
+
+    if (e instanceof HTMLImageElement) return { ...base, kind: "image", image: assetName(e.currentSrc) };
+
+    if (e instanceof SVGSVGElement) return { ...base, kind: "svg", svg: serializeSvg(e, box, cs) };
+
+    if (e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement) {
+      return { ...base, kind: "frame", children: measureFieldText(e, box, style, cs), pseudos: [], bgImages: [] };
+    }
+
+    const pseudoStyles = (["before", "after"] as const).map((w) => [w, getComputedStyle(e, `::${w}`)] as const);
+
+    if (recordNotes) {
+      for (const [w, pcs] of pseudoStyles) {
+        if (hasPseudoText(pcs)) pseudoTextHosts.add(`${selectorOf(base)}::${w}`);
+      }
+    }
+
+    const pseudos = pseudoStyles.flatMap(([w, pcs]) => pseudoOf(pcs, w, box, style) ?? []);
+
+    if (e.textContent?.trim() && isTextLeaf(e)) {
+      const bare = !paints(style) && !pseudos.length && style.pad.every((p) => p === 0);
+
+      const hasMixedInlineText = [...e.childNodes].some(
+        (c) =>
+          (c.nodeType === Node.TEXT_NODE && c.textContent?.trim()) || (c instanceof HTMLElement && c.tagName === "BR"),
+      );
+
+      if (bare || hasMixedInlineText) {
+        const runs = runsOf(e);
+
+        if (runs.length) {
+          const range = document.createRange();
+          range.selectNodeContents(e);
+          const content = boxOf(range.getBoundingClientRect());
+
+          if (bare) return { ...base, kind: "text", runs, content };
+
+          // Keep text + <br>/phrasing as one text child inside painted or padded containers so grids and flex boxes never collide on split text nodes.
+          const text: El = {
+            kind: "text",
+            tag: "#text",
+            cls: [],
+            box: content,
+            content,
+            style: inlineStyle(style),
+            runs,
+          };
+
+          return {
+            ...base,
+            kind: "frame",
+            children: [text],
+            pseudos,
+            bgImages: collectBgImages(style.bgImage, assetName),
+          };
+        }
+      }
+    }
+
+    const children: El[] = [];
+
+    for (const c of e.childNodes) {
+      if (c instanceof Element) {
+        const k = captureElement(c);
+
+        if (k) children.push(k);
+      } else if (c instanceof Text && c.textContent?.trim()) children.push(textChild(c, style, cs));
+    }
+
+    return { ...base, kind: "frame", children, pseudos, bgImages: collectBgImages(style.bgImage, assetName) };
+  };
+
+  const root = captureElement(document.body)!;
+  recordNotes = false;
+  recordVars(root, Object.keys(tokens), () => captureElement(document.body)!);
+  const { assets, bytes, skipped } = await fetchAssets(assetUrls);
+
   const snapshot = {
     url: location.href,
     viewport: [innerWidth, document.documentElement.scrollHeight] satisfies [number, number],
@@ -399,7 +493,13 @@ async function capture(): Promise<Capture> {
     assets,
   };
 
-  return { snapshot, bytes, skipped };
+  const notes = pseudoTextHosts.size
+    ? [
+        `Pseudo-element text content is dropped (put the text in a real element instead): ${truncateList([...pseudoTextHosts], 8)}`,
+      ]
+    : [];
+
+  return { snapshot, bytes, skipped, notes };
 }
 
 function recordVars(root: El, names: string[], walk: () => El) {
@@ -521,46 +621,6 @@ async function imageOf(url: string) {
   } finally {
     if (blob) URL.revokeObjectURL(local);
   }
-}
-
-function withoutImages(e: El, missing: (name: string) => boolean): El {
-  if (e.kind === "image") {
-    if (!missing(e.image)) return e;
-
-    return {
-      tag: e.tag,
-      cls: e.cls,
-      box: e.box,
-      style: e.style,
-      label: e.label,
-      vars: e.vars,
-      kind: "frame",
-      children: [],
-      pseudos: [],
-      bgImages: [],
-    };
-  }
-
-  if (e.kind !== "frame") return e;
-  const children = e.children.map((c) => withoutImages(c, missing));
-
-  if (!e.bgImages.some(missing)) return { ...e, children };
-  let url = 0;
-  const keep = splitTop(e.style.bgImage).map((layer) => !layer.startsWith("url(") || !missing(e.bgImages[url++]));
-
-  const pick = (list: string, fallback: string) =>
-    splitTop(list)
-      .filter((_, i) => keep[i] ?? true)
-      .join(", ") || fallback;
-
-  const style = {
-    ...e.style,
-    bgImage: pick(e.style.bgImage, "none"),
-    bgSize: pick(e.style.bgSize, "auto"),
-    bgPos: pick(e.style.bgPos, "0% 0%"),
-  };
-
-  return { ...e, children, style, bgImages: e.bgImages.filter((n) => !missing(n)) };
 }
 
 Object.assign(globalThis, { designCapture: capture() });

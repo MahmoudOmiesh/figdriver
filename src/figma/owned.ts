@@ -20,12 +20,25 @@ export function own<N extends Holder>(n: N, owner: string): N {
   return n;
 }
 
-export async function ownedItems(owner: string, page?: PageNode) {
-  const styles = [
+export async function localStyles() {
+  return [
     ...(await figma.getLocalTextStylesAsync()),
-    ...(await figma.getLocalEffectStylesAsync()),
     ...(await figma.getLocalPaintStylesAsync()),
+    ...(await figma.getLocalEffectStylesAsync()),
   ];
+}
+
+export function hasAncestor(n: BaseNode, test: (node: BaseNode) => boolean, includeSelf = true) {
+  for (let p: BaseNode | null = includeSelf ? n : n.parent; p; p = p.parent) if (test(p)) return true;
+
+  return false;
+}
+
+export const componentFullName = (c: ComponentNode) =>
+  c.parent?.type === "COMPONENT_SET" ? `${c.parent.name}/${c.name}` : c.name;
+
+export async function ownedItems(owner: string, page?: PageNode) {
+  const styles = await localStyles();
 
   return [
     ...(page?.children.filter(outputOf(owner)) ?? []),

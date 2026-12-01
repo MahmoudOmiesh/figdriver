@@ -1,4 +1,4 @@
-import { read, type ownedItems } from "./owned";
+import { componentFullName, hasAncestor, localStyles, read, type ownedItems } from "./owned";
 import type { Use } from "../core/rerun";
 
 type Items = Awaited<ReturnType<typeof ownedItems>>;
@@ -11,8 +11,7 @@ type Place = { node?: SceneNode; where: string };
 
 type Move = Use & Place & { apply(to: Part): void | Promise<void> };
 
-const componentKey = (c: ComponentNode) =>
-  `component:${c.parent?.type === "COMPONENT_SET" ? `${c.parent.name}/` : ""}${c.name}`;
+const componentKey = (c: ComponentNode) => `component:${componentFullName(c)}`;
 
 export async function partsOf(items: Items) {
   const parts: [string, Part][] = [];
@@ -123,11 +122,7 @@ export async function usesOf(old: Items, skip: PageNode[]) {
   const keyOf = new Map(parts.map(([key, part]) => [part.id, key]));
   const excluded = new Set([...old, ...skip].map((x) => x.id));
 
-  const outside = (n: BaseNode) => {
-    for (let p: BaseNode | null = n; p; p = p.parent) if (excluded.has(p.id)) return false;
-
-    return true;
-  };
+  const outside = (n: BaseNode) => !hasAncestor(n, (p) => excluded.has(p.id));
 
   const where = (n: BaseNode) => {
     const names: string[] = [];
@@ -148,11 +143,7 @@ export async function usesOf(old: Items, skip: PageNode[]) {
 
   const oldIds = new Set(old.map((x) => x.id));
 
-  const inOld = (n: BaseNode) => {
-    for (let p: BaseNode | null = n; p; p = p.parent) if (oldIds.has(p.id)) return true;
-
-    return false;
-  };
+  const inOld = (n: BaseNode) => hasAncestor(n, (p) => oldIds.has(p.id));
 
   const link = async (place: Place, id: string, apply: Move["apply"]) => {
     if (keyOf.has(id)) return add(place, id, apply);
@@ -237,12 +228,7 @@ export async function usesOf(old: Items, skip: PageNode[]) {
 
   const collection = new Map((await figma.variables.getLocalVariableCollectionsAsync()).map((c) => [c.id, c.name]));
 
-  const styles: Style[] = [
-    ...(await figma.getLocalTextStylesAsync()),
-    ...(await figma.getLocalPaintStylesAsync()),
-    ...(await figma.getLocalEffectStylesAsync()),
-    ...(await figma.getLocalGridStylesAsync()),
-  ];
+  const styles: Style[] = [...(await localStyles()), ...(await figma.getLocalGridStylesAsync())];
 
   const holders: [Variable | Style, string, object][] = [
     ...(await figma.variables.getLocalVariablesAsync()).flatMap((v): [Variable, string, object][] =>
