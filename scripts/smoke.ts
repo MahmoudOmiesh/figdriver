@@ -7,6 +7,10 @@ import { join, resolve } from "node:path";
 const repo = resolve(import.meta.dirname, "..");
 const root = mkdtempSync(join(tmpdir(), "figwright-smoke-"));
 
+type ExecError = Error & { stdout?: string; stderr?: string };
+
+const execOutput = (e: ExecError) => ({ stdout: e.stdout ?? "", stderr: e.stderr ?? "", message: e.message });
+
 const sh = (cmd: string, cwd: string) =>
   execSync(cmd, {
     cwd,
@@ -144,8 +148,8 @@ function runImportGuide(app: string, run: string) {
         env: { ...process.env, ...env },
       });
     } catch (e) {
-      // SAFETY: execSync, given an encoding, throws an error that carries the command's output as text.
-      const { stderr } = e as { stderr: string };
+      if (!(e instanceof Error)) throw e;
+      const { stderr } = execOutput(e);
 
       if (!/No debugging browser on port 1|Run it first|Could not start headless/.test(stderr))
         throw new Error(`"${line}" failed:\n${stderr}`);
@@ -249,11 +253,27 @@ try {
         runImportGuide(app, run);
         writeFileSync(join(app, "tsconfig.json"), JSON.stringify(consumerTsconfig));
         writeFileSync(
+          join(app, "tsconfig.nodenext.json"),
+          JSON.stringify({
+            compilerOptions: {
+              ...consumerTsconfig.compilerOptions,
+              module: "NodeNext",
+              moduleResolution: "NodeNext",
+            },
+            include: ["check-result.ts", "check-nodenext.ts"],
+          }),
+        );
+        writeFileSync(
           join(app, "check-result.ts"),
           `import type { RunResult } from "figwright/result";\nexport type Check = RunResult["outcome"];\n`,
         );
+        writeFileSync(
+          join(app, "check-nodenext.ts"),
+          `import type { ImportSpec } from "figwright";\nexport type Name = ImportSpec["name"];\n`,
+        );
         sh("npm install typescript", app);
         sh("npx tsc --noEmit", app);
+        sh("npx tsc --noEmit -p tsconfig.nodenext.json", app);
 
         try {
           const captured: { ok: boolean; tokens: number; reference: string | null } = JSON.parse(
@@ -263,19 +283,19 @@ try {
           if (!captured.ok || captured.tokens < 1 || !captured.reference || !existsSync(join(app, captured.reference)))
             throw new Error(`headless capture returned unexpected result: ${JSON.stringify(captured)}`);
         } catch (e) {
-          // SAFETY: execSync, given an encoding, throws an error that carries stderr text.
-          const err = e as { stderr?: string; message: string };
-          const msg = err.stderr ?? err.message;
+          if (!(e instanceof Error)) throw e;
+          const { stderr, message } = execOutput(e);
 
-          if (!msg.includes("No Chromium-based browser found")) throw e;
+          if (!(stderr || message).includes("No Chromium-based browser found")) throw e;
         }
 
         const imported = (() => {
           try {
             return sh(`node --input-type=module -e "await import('figwright')"`, app);
           } catch (e) {
-            // SAFETY: execSync, given an encoding, throws an error that carries the command's output as text.
-            return (e as { stderr: string }).stderr;
+            if (!(e instanceof Error)) throw e;
+
+            return execOutput(e).stderr;
           }
         })();
 
@@ -285,9 +305,8 @@ try {
 
       console.log(`✓ ${how} (${pm} ${version}): built spec in ${((Date.now() - started) / 1000).toFixed(1)}s`);
     } catch (e) {
-      // SAFETY: what throws here is an Error, and execSync's, given an encoding, also carries the command's output as text.
-      const { stdout, stderr, message } = e as { stdout?: string; stderr?: string; message: string };
-      console.log(`✗ ${how} (${pm} ${version}): ${message}\n${stdout ?? ""}${stderr ?? ""}`);
+      const out = e instanceof Error ? execOutput(e) : { stdout: "", stderr: "", message: String(e) };
+      console.log(`✗ ${how} (${pm} ${version}): ${out.message}\n${out.stdout}${out.stderr}`);
       failed++;
     }
   }

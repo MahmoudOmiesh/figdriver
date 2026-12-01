@@ -1,6 +1,6 @@
-import { ownerOf } from "../src/figma/owned";
+import { localStyles, ownerOf } from "../src/figma/owned";
 
-async function wipe() {
+export default async function wipe() {
   const foreign: string[] = [];
 
   for (const page of figma.root.children) {
@@ -9,12 +9,7 @@ async function wipe() {
   }
 
   const collections = await figma.variables.getLocalVariableCollectionsAsync();
-
-  const styles = [
-    ...(await figma.getLocalTextStylesAsync()),
-    ...(await figma.getLocalPaintStylesAsync()),
-    ...(await figma.getLocalEffectStylesAsync()),
-  ];
+  const styles = await localStyles();
 
   foreign.push(...[...collections, ...styles].flatMap((x) => (ownerOf(x) ? [] : [`"${x.name}"`])));
 
@@ -31,5 +26,3 @@ async function wipe() {
 
   return "emptied";
 }
-
-Object.assign(globalThis, { figwrightWipe: wipe() });

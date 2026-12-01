@@ -229,24 +229,19 @@ async function stamp() {
     entry,
     `import { outputOf, write } from ${JSON.stringify(resolve("src/figma/owned.ts"))};
 import { fingerprintOf } from ${JSON.stringify(resolve("src/figma/review.ts"))};
-const roots = figma.currentPage.children.filter(outputOf("Fixture"));
-globalThis.figwrightStamped = fingerprintOf(roots, "Fixture").then((f) => roots.forEach((r) => write(r, "fingerprint", f)));`,
+export default async function () {
+  const roots = figma.currentPage.children.filter(outputOf("Fixture"));
+  const f = await fingerprintOf(roots, "Fixture");
+  roots.forEach((r) => write(r, "fingerprint", f));
+};`,
   );
-  const bundle = await Bun.build({ entrypoints: [entry], format: "iife", target: "browser" });
-  await Bun.write(join(temp, "stamp.js"), bundle.outputs[0]);
+  const r = await figwright("eval", entry, "--page", HOME);
 
-  for (const r of [
-    await figwright("eval", join(temp, "stamp.js"), "--page", HOME),
-    await figwright("eval", "-e", "figwrightStamped"),
-  ])
-    if (!r.ok) throw new Error(r.error);
+  if (!r.ok) throw new Error(r.error);
 }
 
 async function wipe() {
-  const bundle = await Bun.build({ entrypoints: ["scripts/scratch.ts"], format: "iife", target: "browser" });
-  await Bun.write("dist/scratch.js", bundle.outputs[0]);
-  await figwright("eval", "dist/scratch.js");
-  const r = await figwright("eval", "-e", "figwrightWipe");
+  const r = await figwright("eval", "scripts/scratch.ts");
 
   if (!r.ok) throw new Error(r.error);
 }
