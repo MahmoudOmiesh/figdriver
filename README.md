@@ -3,7 +3,7 @@
 [![npm version](https://img.shields.io/npm/v/figwright)](https://www.npmjs.com/package/figwright)
 [![CI](https://github.com/MahmoudOmiesh/figwright/actions/workflows/check.yml/badge.svg)](https://github.com/MahmoudOmiesh/figwright/actions/workflows/check.yml)
 [![node](https://img.shields.io/node/v/figwright)](https://nodejs.org)
-[![license](https://img.shields.io/npm/l/figwright)](LICENSE)
+[![license](https://img.shields.io/npm/l/figwright)](https://github.com/MahmoudOmiesh/figwright/blob/main/LICENSE)
 
 Playwright for Figma. Drive a Figma or FigJam file from the terminal or a coding agent. Read layers, run Plugin API scripts, take screenshots, export CSS variables, and rebuild web pages in Figma as design systems.
 
@@ -26,11 +26,11 @@ Start with `npx figwright browser "<file URL>"`, set `FIGWRIGHT_FILE="<file URL>
 Export every changed node or screen with `shot` or `export` and inspect the PNGs before finishing.
 ```
 
-Commands that list `--json` in `--help` print one JSON object on stdout, typed in [cli/result.ts](cli/result.ts). Exit status 0 means `"ok": true`.
+Commands listing `--json` in `--help` print one JSON object on stdout, typed in [cli/result.ts](https://github.com/MahmoudOmiesh/figwright/blob/main/cli/result.ts). Exit status 0 means `"ok": true`.
 
 ## Quick start
 
-You need Node.js 22.1 or later, a Chromium-based browser, and edit access to a Figma file.
+Requires Node.js 22.1+, a Chromium-based browser, and edit access to a Figma file.
 
 ```bash
 npx figwright browser "<file URL>"
@@ -42,6 +42,7 @@ Log in once in the browser window that opens. After that, inspect, edit, and scr
 
 ```bash
 npx figwright inspect
+npx figwright inspect --page "Cover" --depth 2
 npx figwright inspect --node 1:23 --depth 3
 npx figwright inspect --css tokens.css
 npx figwright eval --read-only -e 'figma.currentPage.selection.map((n) => n.name)'
@@ -51,9 +52,7 @@ npx figwright shot out/ --node 1:23 --node 1:24
 npx figwright shot out/ --selection
 ```
 
-`--node` and `shot` accept colon IDs (`1:23`), dashed IDs (`1-23`), or Figma layer links (`?node-id=...`). Pass `eval -` to read code from stdin, and `--timeout <seconds>` on `eval` or `run` for long jobs; `console.log` from Figma scripts streams to stderr so `--json` stdout stays clean.
-
-Install locally with `npm install -D figwright` to get TypeScript types for design specs.
+Run `npx figwright --help` for node-id formats, `eval` scoping and `.ts` bundling, `--wait`/`--timeout`, console log streaming, and environment variables. Install locally with `npm install -D figwright` to get TypeScript types for design specs.
 
 ## Rebuild a web page in Figma
 
@@ -67,7 +66,7 @@ npx figwright parity ./landing
 
 `capture` launches an ephemeral headless Chromium when `figwright browser` is not running. Running `capture` with no URL or file reads a Figma Make embed from the open file.
 
-A rerun replaces earlier output only when nobody edited it and every external reference migrates cleanly. Otherwise, the build stays on a draft page.
+A rerun replaces earlier output only when the new build is clean, prior output is on the same page and unedited, and every external reference migrates cleanly. Otherwise, the build stays on a draft page.
 
 ## Commands
 
@@ -86,4 +85,4 @@ Pull requests must pass `bun run check`. See [CONTRIBUTING.md](https://github.co
 
 ## License
 
-[MIT](LICENSE)
+[MIT](https://github.com/MahmoudOmiesh/figwright/blob/main/LICENSE)

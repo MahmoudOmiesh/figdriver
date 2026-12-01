@@ -1,0 +1,171 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import type { InspectApi } from "../src/core/protocol";
+import { figmaTarget, targets } from "./browser";
+import { bundle, SRC } from "./bundle";
+import { figma, type Session } from "./cdp";
+import { swapIn, write } from "./fs";
+import type { AuditReport, BuiltDesign, FileRef, PageRef, Screen, TabInfo } from "./result";
+import { Problem, screenFiles } from "./shared";
+import { fileKeyOf } from "./target";
+
+export type CommonFlags = {
+  file?: string;
+  wait?: boolean;
+};
+
+let inspectBundle: Promise<string> | undefined;
+const injected = new WeakSet<Session>();
+
+async function ensureInspect(s: Session) {
+  const code = await (inspectBundle ??= bundle(`${SRC}/figma/inspect.ts`).catch((e) => {
+    inspectBundle = undefined;
+    throw e;
+  }));
+
+  await s.evaluate(code);
+  injected.add(s);
+}
+
+export async function inspect<K extends keyof InspectApi>(s: Session, name: K, ...args: Parameters<InspectApi[K]>) {
+  const call = `figwright.${name}(${args.map((a) => JSON.stringify(a)).join(", ")})`;
+
+  if (!injected.has(s)) {
+    await ensureInspect(s);
+
+    return s.evaluate<Awaited<ReturnType<InspectApi[K]>>>(call, 300);
+  }
+
+  try {
+    return await s.evaluate<Awaited<ReturnType<InspectApi[K]>>>(call, 300);
+  } catch (e) {
+    if (!(e instanceof Problem) || !/figwright is not defined/.test(e.message)) throw e;
+    await ensureInspect(s);
+
+    return s.evaluate<Awaited<ReturnType<InspectApi[K]>>>(call, 300);
+  }
+}
+
+export const fileOf = (s: Session, name: string): FileRef => ({
+  name,
+  key: fileKeyOf(s.target.url) ?? "",
+  url: s.target.url,
+});
+
+export const target = (flags: CommonFlags, command: string, writes: boolean) =>
+  figmaTarget(flags.file ?? process.env.FIGWRIGHT_FILE, command, writes);
+
+export const waitLog = (line: string) => console.error(line);
+
+export async function withFigma<T>(
+  flags: CommonFlags,
+  command: string,
+  use: (s: Session, file: FileRef, page: PageRef) => Promise<T>,
+) {
+  const wait = flags.wait === true;
+  const s = await figma(await target(flags, command, false), wait, 600, waitLog);
+
+  try {
+    if (wait) await s.waitIdle(600, waitLog);
+    const status = await inspect(s, "status");
+
+    return await use(s, fileOf(s, status.file), status.page);
+  } finally {
+    s.close();
+  }
+}
+
+export function folderOf(dir: string | undefined) {
+  if (!dir) throw new Problem("Name the design's folder, such as ./landing");
+
+  return dir;
+}
+
+export function builtDesign(dir: string): BuiltDesign {
+  const manifest = `${dir}/out/design.json`;
+
+  if (!existsSync(manifest))
+    throw new Problem(
+      `No ${manifest}, which names the design. Run it first: figwright run ${dir} --file <Figma URL or key>`,
+    );
+
+  return JSON.parse(readFileSync(manifest, "utf8"));
+}
+
+export async function pageTabs(): Promise<TabInfo[]> {
+  const list: TabInfo[] = [];
+
+  for (const t of await targets()) {
+    if (t.type !== "page") continue;
+    list.push({ id: t.id, title: t.title, url: t.url, fileKey: fileKeyOf(t.url) ?? null });
+  }
+
+  return list;
+}
+
+export function reportAudit(a: AuditReport, say: (line: string) => void) {
+  if (!a.found) return say("audit: found nothing built by figwright");
+  say(`audit: ${a.frames} frames, ${a.texts} texts, ${a.instances} instances, built by ${a.owners.join(", ")}`);
+
+  for (const [name, paths] of Object.entries(a.problems).filter(([, paths]) => paths.length)) {
+    say(`  ✗ ${name} (${paths.length})`);
+
+    for (const p of paths.slice(0, 10)) say(`      ${p}`);
+
+    if (paths.length > 10) say(`      and ${paths.length - 10} more`);
+  }
+
+  if (a.clean)
+    say(
+      "  ✓ every frame has auto layout, every text a text style, every instance its main, and no token color is painted raw",
+    );
+  const { offToken, offTokenColors, translucentTokenColors } = a.rawPaints;
+
+  if (offToken)
+    say(
+      `  · ${offToken} paints use ${offTokenColors.length} colors the theme never named: ${offTokenColors.slice(0, 12).join(" ")}`,
+    );
+
+  if (translucentTokenColors) say(`  · ${translucentTokenColors} translucent token colors stay raw, by design`);
+}
+
+export async function writeShotDir(
+  shots: { name: string; id: string; png: string }[],
+  dir: string,
+  replace: boolean,
+  say: (line: string) => void,
+): Promise<Screen[]> {
+  const files = screenFiles(dir, shots);
+  mkdirSync(dirname(resolve(dir)), { recursive: true });
+  const stage = mkdtempSync(join(dirname(resolve(dir)), ".screens-"));
+  const out = join(stage, "out");
+  mkdirSync(out, { recursive: true });
+
+  try {
+    shots.forEach(({ png }, i) => write(join(out, basename(files[i])), Buffer.from(png, "base64")));
+    swapIn(replace ? [[out, dir]] : files.map((f) => [join(out, basename(f)), f]));
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
+  }
+
+  for (const f of files) say(`  ${f}`);
+
+  return shots.map(({ name, id }, i) => ({ name, id, file: files[i] }));
+}
+
+export async function exportScreens(
+  s: Session,
+  dir: string,
+  design: string | null,
+  scale: number,
+  replace: boolean,
+  say: (line: string) => void,
+): Promise<Screen[]> {
+  return writeShotDir(await inspect(s, "screens", design, scale), dir, replace, say);
+}
+
+// Figma's own error for negative padding does not point back to negative margins in the source CSS.
+export const explain = (message: string) =>
+  /padding\w* .*expected number to be >= ?0/i.test(message)
+    ? `${message}\nA negative margin in the source page became negative padding. Replace it with padding or absolute positioning, then capture again.`
+    : message;

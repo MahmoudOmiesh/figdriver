@@ -6,7 +6,7 @@ import { connect } from "../cli/cdp";
 const FILE = "https://www.figma.com/design/AbC123/Scratch";
 
 /** A tab: its page's globals live in a vm context, which a navigation swaps for a fresh one. Its timers never fire. */
-const tab = { page: page(FILE), lastLeaseMs: 0, discardCalls: 0, failDiscard: false };
+const tab = { page: page(FILE), lastLeaseMs: 0, discardCalls: 0, failDiscard: false, delayNextEvalMs: 0 };
 
 function page(href: string): Context {
   return createContext({
@@ -70,6 +70,13 @@ const server = Bun.serve({
       }
 
       if (method !== "Runtime.evaluate" && method !== "Runtime.callFunctionOn") return;
+
+      if (method === "Runtime.evaluate" && tab.delayNextEvalMs > 0) {
+        const delay = tab.delayNextEvalMs;
+        tab.delayNextEvalMs = 0;
+        await Bun.sleep(delay);
+      }
+
       let value: unknown;
 
       try {
@@ -159,6 +166,61 @@ describe("a write", () => {
 
     await s.write("eval", async () => {}, "1 + 1", 1200);
     expect(tab.lastLeaseMs).toBe(1_200_000);
+    s.close();
+  });
+
+  test("fails immediately with a --wait hint when locked, and queues cleanly when wait is enabled", async () => {
+    tab.page = page(FILE);
+    runInContext(
+      `globalThis.figwrightWrite = { id: "other", command: "run", started: Date.now(), lease: 0 }`,
+      tab.page,
+    );
+    const s = await session();
+
+    await expect(s.write("eval", async () => {}, "1 + 1", 5, false)).rejects.toThrow(/--wait/);
+
+    const notices: string[] = [];
+    setTimeout(() => runInContext("delete globalThis.figwrightWrite", tab.page), 120);
+
+    const value = await s.write(
+      "eval",
+      async () => {},
+      "2 + 3",
+      5,
+      true,
+      (line) => notices.push(line),
+    );
+
+    expect(value).toBe(5);
+    expect(notices.some((n) => n.includes("Waiting for figwright run"))).toBe(true);
+    expect(held()).toBeNull();
+
+    runInContext(
+      `globalThis.figwrightWrite = { id: "other2", command: "eval", started: Date.now(), lease: 0 }`,
+      tab.page,
+    );
+    const idleNotices: string[] = [];
+    setTimeout(() => runInContext("delete globalThis.figwrightWrite", tab.page), 120);
+    await s.waitIdle(5, (line) => idleNotices.push(line));
+    expect(idleNotices.some((n) => n.includes("Waiting for figwright eval"))).toBe(true);
+    s.close();
+  });
+
+  test("recovers its own write lock after a delayed acquire reply without stranding it", async () => {
+    tab.page = page(FILE);
+    // Delay the first acquire reply past the 0.1s poll slice while still executing in the tab.
+    tab.delayNextEvalMs = 160;
+    const s = await session();
+
+    // Give up cleanly if the total deadline expires before the delayed reply, and ensure no lock stays stranded.
+    await expect(s.write("eval", async () => {}, "7 + 8", 0.1, true)).rejects.toThrow(/did not respond/);
+    await Bun.sleep(100);
+    // A late-arriving lock is recognized or cleaned up on subsequent writes / after give-up.
+    tab.page = page(FILE);
+    tab.delayNextEvalMs = 150;
+    const result = await s.write("eval", async () => {}, "7 + 8", 0.3, true);
+    expect(result).toBe(15);
+    expect(held()).toBeNull();
     s.close();
   });
 });

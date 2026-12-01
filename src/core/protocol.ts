@@ -139,11 +139,14 @@ export type Layer = {
   childCount?: number;
 };
 
+export type ActiveUserRef = { id: string | null; name: string; sessionId: number };
+
 export type TabStatus = {
   file: string;
   editor: string;
   page: { name: string; id: string };
   missing: string | null;
+  me: string | null;
   users: string[] | null;
   owners: string[];
 };
@@ -151,6 +154,8 @@ export type TabStatus = {
 export type ScreenShot = { name: string; id: string; png: string };
 
 export type PageFrames = { page: { name: string; id: string }; shots: ScreenShot[] };
+
+export type PageLayers = { page: { name: string; id: string }; layers: Layer[] };
 
 export type SectionShot = { name: string; id: string; box: [number, number, number, number]; png: string };
 
@@ -173,4 +178,5 @@ export type InspectApi = {
   tree(): Promise<DesignTree>;
   inventory(): Promise<Inventory>;
   layers(ids: string[], selection: boolean, depth: number): Promise<Layer[]>;
+  pageLayers(page: string, depth: number): Promise<PageLayers>;
 };

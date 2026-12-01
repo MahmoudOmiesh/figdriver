@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } fr
 import { createRequire } from "node:module";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isFile, write } from "./fs";
-import { Problem } from "./result";
+import { Problem } from "./shared";
 
 export const SRC = resolve(import.meta.dirname, "../src");
 
@@ -16,7 +16,7 @@ type Manifest = {
   main?: string;
 };
 
-const EXTENSIONS = [".tsx", ".ts", ".jsx", ".js", ".css", ".json"];
+const EXTENSIONS = [".tsx", ".ts", ".mts", ".cts", ".jsx", ".js", ".mjs", ".cjs", ".css", ".json"];
 const BUNDLE_SECONDS = 60;
 const require = createRequire(import.meta.url);
 
@@ -33,7 +33,15 @@ const LOADERS = new Map(
   } as const),
 );
 
-const manifest = (root: string): Manifest => JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+function readManifest(root: string, cache?: Map<string, Manifest>): Manifest {
+  const cached = cache?.get(root);
+
+  if (cached) return cached;
+  const parsed: Manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  cache?.set(root, parsed);
+
+  return parsed;
+}
 
 const probe = (base: string) =>
   [
@@ -51,8 +59,12 @@ function packageOf(dir: string) {
   }
 }
 
-function browserAlias(root: string | undefined, keys: string[]): string | false | undefined {
-  const map = root && manifest(root).browser;
+function browserAlias(
+  root: string | undefined,
+  keys: string[],
+  cache?: Map<string, Manifest>,
+): string | false | undefined {
+  const map = root && readManifest(root, cache).browser;
 
   if (!(map instanceof Object)) return undefined;
   const key = keys.find((k) => Object.hasOwn(map, k));
@@ -98,7 +110,12 @@ function exported(exports: Target, subpath: string, conditions: string[]) {
   }
 }
 
-export function packagePath(specifier: string, from: string, kind: "import" | "require") {
+export function packagePath(
+  specifier: string,
+  from: string,
+  kind: "import" | "require",
+  cache?: Map<string, Manifest>,
+) {
   const [, name, sub = ""] = specifier.match(/^((?:@[^/]+\/)?[^/]+)(\/.*)?$/) ?? [];
 
   if (!name) return undefined;
@@ -107,7 +124,7 @@ export function packagePath(specifier: string, from: string, kind: "import" | "r
     const root = join(dir, "node_modules", name);
 
     if (isFile(join(root, "package.json"))) {
-      const pkg = manifest(root);
+      const pkg = readManifest(root, cache);
 
       if (pkg.exports !== undefined) {
         const target = exported(pkg.exports, `.${sub}`, ["browser", "module", kind, "default"]);
@@ -129,18 +146,19 @@ export function resolveImport(
   from: string,
   kind: "import" | "require",
   bare: boolean,
+  cache?: Map<string, Manifest>,
 ): string | false | undefined {
   if (bare) {
     const root = packageOf(from);
-    const alias = browserAlias(root, [specifier]);
+    const alias = browserAlias(root, [specifier], cache);
 
     if (alias === false) return false;
 
     if (alias && alias !== specifier)
-      return alias.startsWith(".") ? probe(join(root!, alias)) : resolveImport(alias, from, kind, true);
+      return alias.startsWith(".") ? probe(join(root!, alias)) : resolveImport(alias, from, kind, true, cache);
   }
 
-  const base = bare ? packagePath(specifier, from, kind) : resolve(from, specifier);
+  const base = bare ? packagePath(specifier, from, kind, cache) : resolve(from, specifier);
   const found = base && probe(base);
 
   if (!found) return undefined;
@@ -151,7 +169,7 @@ export function resolveImport(
   if (!root) return file;
   const own = `./${relative(root, file).split(sep).join("/")}`;
   const plain = own.replace(/\.[^./]+$/, "");
-  const alias = browserAlias(root, [own, own.slice(2), plain, plain.slice(2)]);
+  const alias = browserAlias(root, [own, own.slice(2), plain, plain.slice(2)], cache);
 
   return alias === undefined || alias === own ? file : alias && probe(join(root, alias));
 }
@@ -166,36 +184,41 @@ export const toEsbuildPath = (path: string) => {
 export const fromEsbuildPath = (path: string) => (/^\/[A-Za-z]:(?:\/|$)/.test(path) ? path.slice(1) : path);
 
 // esbuild's browser build has no file system, so this plugin resolves files on disk and maps "figwright" to the bundled engine.
-const files: Plugin = {
-  name: "files",
-  setup(b) {
-    b.onResolve({ filter: /^figwright$/ }, () => ({ path: toEsbuildPath(join(SRC, "figma/import.ts")) }));
-    b.onResolve({ filter: /.*/ }, ({ path, resolveDir, kind }) => {
-      const bare = kind !== "entry-point" && !path.startsWith(".") && !isAbsolute(path);
+function filesPlugin(): Plugin {
+  const manifests = new Map<string, Manifest>();
 
-      const found = resolveImport(
-        path,
-        fromEsbuildPath(resolveDir),
-        kind === "require-call" ? "require" : "import",
-        bare,
-      );
+  return {
+    name: "files",
+    setup(b) {
+      b.onResolve({ filter: /^figwright$/ }, () => ({ path: toEsbuildPath(join(SRC, "figma/import.ts")) }));
+      b.onResolve({ filter: /.*/ }, ({ path, resolveDir, kind }) => {
+        const bare = kind !== "entry-point" && !path.startsWith(".") && !isAbsolute(path);
 
-      if (found === false) return { path, namespace: "empty" };
+        const found = resolveImport(
+          path,
+          fromEsbuildPath(resolveDir),
+          kind === "require-call" ? "require" : "import",
+          bare,
+          manifests,
+        );
 
-      return found ? { path: toEsbuildPath(found) } : { errors: [{ text: `Could not resolve "${path}"` }] };
-    });
-    b.onLoad({ filter: /.*/, namespace: "empty" }, () => ({ contents: "" }));
-    b.onLoad({ filter: /.*/, namespace: "file" }, ({ path }) => {
-      const file = fromEsbuildPath(path);
+        if (found === false) return { path, namespace: "empty" };
 
-      return {
-        contents: readFileSync(file),
-        loader: LOADERS.get(extname(file)) ?? "js",
-        resolveDir: toEsbuildPath(dirname(file)),
-      };
-    });
-  },
-};
+        return found ? { path: toEsbuildPath(found) } : { errors: [{ text: `Could not resolve "${path}"` }] };
+      });
+      b.onLoad({ filter: /.*/, namespace: "empty" }, () => ({ contents: "" }));
+      b.onLoad({ filter: /.*/, namespace: "file" }, ({ path }) => {
+        const file = fromEsbuildPath(path);
+
+        return {
+          contents: readFileSync(file),
+          loader: LOADERS.get(extname(file)) ?? "js",
+          resolveDir: toEsbuildPath(dirname(file)),
+        };
+      });
+    },
+  };
+}
 
 declare global {
   // @types/node 22 omits the WebAssembly global while esbuild-wasm declares only its Module type.
@@ -241,7 +264,7 @@ export async function bundle(entry: string, define: Record<string, string> = {},
       globalName,
       platform: "browser",
       define,
-      plugins: [files],
+      plugins: [filesPlugin()],
       tsconfigRaw: {},
       logLevel: "silent",
     });
@@ -258,6 +281,17 @@ export async function bundleEval(entry: string) {
   return `(() => { ${code}\n const mod = __figwrightEval; const out = mod && "default" in mod ? mod.default : mod; return typeof out === "function" ? out() : out; })()`;
 }
 
+function stripComments(svg: string) {
+  let out = svg;
+
+  for (let prev = ""; out !== prev;) {
+    prev = out;
+    out = out.replace(/<!--[\s\S]*?-->/g, "");
+  }
+
+  return out;
+}
+
 export function writeAssets(root: string, out = `${root}/assets.gen.ts`, images = `${root}/assets/img`) {
   const read = (dir: string, ext: RegExp, encode: (file: string) => string) =>
     existsSync(dir)
@@ -272,10 +306,7 @@ export function writeAssets(root: string, out = `${root}/assets.gen.ts`, images 
   const encoded = read(images, /\.(png|jpe?g)$/, (f) => readFileSync(f).toString("base64"));
 
   const icons = read(`${root}/assets/icons`, /\.svg$/, (f) =>
-    readFileSync(f, "utf8")
-      .replace(/<!--.*?-->/s, "")
-      .replace(/\s+/g, " ")
-      .trim(),
+    stripComments(readFileSync(f, "utf8")).replace(/\s+/g, " ").trim(),
   );
 
   writeFileSync(
@@ -301,7 +332,7 @@ export async function buildDesign(dir: string) {
 
   if (!existsSync(entry))
     throw new Problem(
-      `No ${entry}. A design needs one: see the import guide in skills/figwright/references/import.md.`,
+      `No ${entry}. A design needs an index.ts entry (run \`figwright --help\` or see https://github.com/MahmoudOmiesh/figwright/blob/main/skills/figwright/references/import.md).`,
     );
   writeAssets(dir);
   const out = `${dir}/out/${basename(resolve(dir))}.js`;

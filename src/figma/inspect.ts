@@ -1,4 +1,14 @@
-import type { InspectApi, OwnedAudit, PageFrames, ScreenShot, SectionShot, TabStatus } from "../core/protocol";
+import type {
+  ActiveUserRef,
+  InspectApi,
+  OwnedAudit,
+  PageFrames,
+  PageLayers,
+  ScreenShot,
+  SectionShot,
+  TabStatus,
+} from "../core/protocol";
+import { otherUsers } from "../core/users";
 import { ownerOf, read } from "./owned";
 import { inventory, layers } from "./read";
 import { auditOf, treeOf } from "./review";
@@ -17,10 +27,22 @@ async function ownedRoots(design: string | null) {
 const png = async (n: SceneNode, scale: number) =>
   figma.base64Encode(await n.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: scale } }));
 
-/** Who is in the file, or null where the editor does not say: the typings document `activeUsers` for FigJam only. */
-function users() {
+function currentUser(): ActiveUserRef | null {
   try {
-    return figma.activeUsers?.map((u) => u.name) ?? null;
+    const u = figma.currentUser;
+
+    return u ? { id: u.id, name: u.name, sessionId: u.sessionId } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Other active sessions in the file, or null where the editor does not say: the typings document `activeUsers` for FigJam only. */
+function users(me: ActiveUserRef | null) {
+  try {
+    const active = figma.activeUsers;
+
+    return otherUsers(me, active ? active.map((u) => ({ id: u.id, name: u.name, sessionId: u.sessionId })) : null);
   } catch {
     return null;
   }
@@ -50,13 +72,15 @@ async function status(page: string | null = null, missing = false): Promise<TabS
   }
 
   const owners = [...new Set((await ownedRoots(null)).map(ownerOf))];
+  const me = currentUser();
 
   return {
     file: figma.root.name,
     editor: figma.editorType,
     page: { name: figma.currentPage.name, id: figma.currentPage.id },
     missing: absent,
-    users: users(),
+    me: me?.name ?? null,
+    users: users(me),
     owners,
   };
 }
@@ -145,8 +169,16 @@ async function sections(ids: string[]): Promise<SectionShot[]> {
   return out;
 }
 
+async function pageLayers(page: string, depth: number): Promise<PageLayers> {
+  const target = resolvePage(page, false);
+
+  if (!target) throw new Error(`The file has no page "${page}".`);
+
+  return { page: { name: target.name, id: target.id }, layers: await layers([target.id], false, depth) };
+}
+
 const tree = async () => treeOf(await ownedRoots(null));
 
-const api: InspectApi = { status, audit, screens, pageFrames, nodes, sections, tree, inventory, layers };
+const api: InspectApi = { status, audit, screens, pageFrames, nodes, sections, tree, inventory, layers, pageLayers };
 
 Object.assign(globalThis, { figwright: api });
