@@ -1,28 +1,23 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { PNG } from "pngjs";
 import type { SectionShot } from "../src/core/protocol";
-import {
-  Problem,
-  slug,
-  type BuiltDesign,
-  type FileRef,
-  type PageRef,
-  type ParityResult,
-  type ParitySection,
-} from "./result";
+import type { BuiltDesign, FileRef, PageRef, ParityResult, ParitySection } from "./result";
+import { Problem, slug } from "./shared";
 
 // Match ImageMagick's `compare -metric AE -fuzz 10%` channel threshold.
 const FUZZ = 0.1 * 255;
 const HIGHLIGHT = [241, 0, 30];
 const LOWLIGHT = [255, 255, 255];
 
-function region(png: PNG, x: number, y: number, w: number, h: number) {
-  const out = new PNG({ width: w, height: h });
+function region(png: PNG, x: number, y: number, w: number, h: number, canvasW = w, canvasH = h) {
+  const out = new PNG({ width: canvasW, height: canvasH });
   out.data.fill(255);
+  const maxJ = Math.min(h, canvasH, png.height - y);
+  const maxI = Math.min(w, canvasW, png.width - x);
 
-  for (let j = Math.max(0, -y); j < Math.min(h, png.height - y); j++) {
-    for (let i = Math.max(0, -x); i < Math.min(w, png.width - x); i++) {
-      const [p, o] = [4 * ((y + j) * png.width + x + i), 4 * (j * w + i)];
+  for (let j = Math.max(0, -y); j < maxJ; j++) {
+    for (let i = Math.max(0, -x); i < maxI; i++) {
+      const [p, o] = [4 * ((y + j) * png.width + x + i), 4 * (j * canvasW + i)];
       const alpha = png.data[p + 3] / 255;
 
       for (let c = 0; c < 3; c++) out.data[o + c] = Math.round(alpha * png.data[p + c] + (1 - alpha) * 255);
@@ -34,8 +29,16 @@ function region(png: PNG, x: number, y: number, w: number, h: number) {
 
 export function compareSection(page: PNG, [x, y, w, h]: number[], rebuilt: PNG) {
   const [cw, ch] = [Math.max(w, rebuilt.width), Math.max(h, rebuilt.height)];
-  const source = region(page, x, y, w, h);
-  const [a, b] = [region(source, 0, 0, cw, ch), region(rebuilt, 0, 0, cw, ch)];
+
+  if (cw === 0 || ch === 0) {
+    return {
+      sheet: PNG.sync.write(new PNG({ width: 1, height: 1 })),
+      mismatch: 0,
+      compared: [cw, ch] satisfies [number, number],
+    };
+  }
+
+  const [a, b] = [region(page, x, y, w, h, cw, ch), region(rebuilt, 0, 0, rebuilt.width, rebuilt.height, cw, ch)];
   const diff = new PNG({ width: cw, height: ch });
   let differing = 0;
 
@@ -72,7 +75,7 @@ export async function runParity(
 
   if (!existsSync(reference))
     throw new Problem(
-      `No ${reference}. \`figwright capture\` saves one from a URL or file. For a Figma Make embed, export the CODE_INSTANCE node with \`figwright shot ${reference} <id>\` (see skills/figwright/references/figma-api.md).`,
+      `No ${reference}. \`figwright capture\` saves one from a URL or file. For a Figma Make embed, export the CODE_INSTANCE node with \`figwright shot ${reference} <id>\`.`,
     );
 
   const [file, page, found] = await loadSections(build.nodes);

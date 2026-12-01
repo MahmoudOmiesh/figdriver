@@ -1,6 +1,6 @@
 # Edit recipes
 
-Replace ids at the top of each script with ids from `npx figwright inspect`, then run `npx figwright eval <file.js>` or pipe via stdin (`npx figwright eval - <<'EOF'`). `console.log` inside `eval` streams to stderr (`[figma] ...`), keeping stdout JSON clean; pass `--timeout <seconds>` for long runs. `--node` and `shot` accept `1:23`, `1-23`, or Figma `?node-id=` links, and `npx figwright shot out/ --selection` exports selected layers.
+Replace ids at the top of each snippet with ids from `npx figwright inspect`, then run via `npx figwright eval <file.js>` or `npx figwright eval -` (for `.ts` or `--bundle` files, wrap the snippet in `export default async function () { ... }`; see `npx figwright --help` for flags).
 
 ## Record top-level bounds before editing
 
@@ -22,16 +22,14 @@ npx figwright eval --read-only -e 'figma.currentPage.children.map((n) => [n.id, 
 If `inspect` shows `references.characters` on the text node, update the component property on its parent instance instead.
 
 ```js
-(async () => {
-  const id = "I1:6351;1:6310";
-  const text = "Ship calmer releases";
-  const node = await figma.getNodeByIdAsync(id);
-  await Promise.all(node.getRangeAllFontNames(0, node.characters.length).map((font) => figma.loadFontAsync(font)));
-  const old = node.characters.length;
-  node.insertCharacters(0, text, "AFTER");
-  node.deleteCharacters(text.length, text.length + old);
-  return node.characters;
-})();
+const id = "I1:6351;1:6310";
+const text = "Ship calmer releases";
+const node = await figma.getNodeByIdAsync(id);
+await Promise.all(node.getRangeAllFontNames(0, node.characters.length).map((font) => figma.loadFontAsync(font)));
+const old = node.characters.length;
+node.insertCharacters(0, text, "AFTER");
+node.deleteCharacters(text.length, text.length + old);
+return node.characters;
 ```
 
 ## Swap a variant and set instance properties
@@ -39,30 +37,29 @@ If `inspect` shows `references.characters` on the text node, update the componen
 Read property keys from the instance's `properties` field in `figwright inspect`. Variant keys use plain names; other properties end in `#<id>`.
 
 ```js
-(async () => {
-  const id = "I1:6351;1:6313";
-  const props = { Style: "Ghost", "Label#1:304": "Watch the tour" };
-  const instance = await figma.getNodeByIdAsync(id);
-  instance.setProperties(props);
-  return Object.fromEntries(Object.entries(instance.componentProperties).map(([key, p]) => [key, p.value]));
-})();
+const id = "I1:6351;1:6313";
+const props = { Style: "Ghost", "Label#1:304": "Watch the tour" };
+const instance = await figma.getNodeByIdAsync(id);
+instance.setProperties(props);
+return Object.fromEntries(Object.entries(instance.componentProperties).map(([key, p]) => [key, p.value]));
 ```
 
 ## Bind a fill to a variable
 
-Read variable ids from `collections` in `figwright inspect`. Strokes follow the same pattern via `node.strokes`.
+Read variable ids from `collections` in `figwright inspect`. Strokes follow the same pattern via `node.strokes`. Skip translucent paints (`(p.opacity ?? 1) < 1`) when binding to opaque color variables so tints do not turn solid.
 
 ```js
-(async () => {
-  const nodeId = "1:6351";
-  const variableId = "VariableID:1:6251";
-  const node = await figma.getNodeByIdAsync(nodeId);
-  const variable = await figma.variables.getVariableByIdAsync(variableId);
-  const raw = Object.values(variable.valuesByMode)[0];
-  const color = raw && "r" in raw ? { r: raw.r, g: raw.g, b: raw.b } : { r: 0, g: 0, b: 0 };
-  node.fills = [figma.variables.setBoundVariableForPaint({ type: "SOLID", color }, "color", variable)];
-  return node.fills.map((p) => p.boundVariables?.color?.id);
-})();
+const nodeId = "1:6351";
+const variableId = "VariableID:1:6251";
+const node = await figma.getNodeByIdAsync(nodeId);
+const variable = await figma.variables.getVariableByIdAsync(variableId);
+const raw = Object.values(variable.valuesByMode)[0];
+const color = raw && "r" in raw ? { r: raw.r, g: raw.g, b: raw.b } : { r: 0, g: 0, b: 0 };
+const existing = Array.isArray(node.fills) && node.fills[0]?.type === "SOLID" ? node.fills[0] : null;
+if (existing && (existing.opacity ?? 1) < 1) throw new Error("Skipping translucent paint; keep translucent tints raw.");
+const base = existing ? { ...existing, color } : { type: "SOLID", color };
+node.fills = [figma.variables.setBoundVariableForPaint(base, "color", variable)];
+return node.fills.map((p) => p.boundVariables?.color?.id);
 ```
 
 ## Place an instance inside an auto-layout frame
@@ -70,74 +67,70 @@ Read variable ids from `collections` in `figwright inspect`. Strokes follow the 
 Read component ids from `components` in `figwright inspect`. Target frame must sit outside an instance.
 
 ```js
-(async () => {
-  const componentId = "1:6293";
-  const frameId = "1:6341";
-  const index = 2;
-  const component = await figma.getNodeByIdAsync(componentId);
-  const frame = await figma.getNodeByIdAsync(frameId);
-  const instance = (component.type === "COMPONENT_SET" ? component.defaultVariant : component).createInstance();
-  frame.insertChild(index, instance);
-  instance.layoutSizingHorizontal = "FILL";
-  return instance.id;
-})();
+const componentId = "1:6293";
+const frameId = "1:6341";
+const index = 2;
+const component = await figma.getNodeByIdAsync(componentId);
+const frame = await figma.getNodeByIdAsync(frameId);
+const instance = (component.type === "COMPONENT_SET" ? component.defaultVariant : component).createInstance();
+frame.insertChild(index, instance);
+instance.layoutSizingHorizontal = "FILL";
+return instance.id;
 ```
 
 ## Build a screen from existing components and variables
 
 ```js
-(async () => {
-  const navbarId = "1:6300";
-  const cardId = "1:6294";
-  const backgroundId = "VariableID:1:6251";
-  const titleKey = "Title#1:308";
-  const bodyKey = "Body#1:309";
-  const [navbar, card] = await Promise.all([navbarId, cardId].map((id) => figma.getNodeByIdAsync(id)));
-  const background = await figma.variables.getVariableByIdAsync(backgroundId);
-  const right = Math.max(0, ...figma.currentPage.children.map((n) => n.x + n.width));
+const navbarId = "1:6300";
+const cardId = "1:6294";
+const backgroundId = "VariableID:1:6251";
+const titleKey = "Title#1:308";
+const bodyKey = "Body#1:309";
+const [navbar, card] = await Promise.all([navbarId, cardId].map((id) => figma.getNodeByIdAsync(id)));
+const background = await figma.variables.getVariableByIdAsync(backgroundId);
+const bgRaw = Object.values(background.valuesByMode)[0];
+const bgColor = bgRaw && "r" in bgRaw ? { r: bgRaw.r, g: bgRaw.g, b: bgRaw.b } : { r: 1, g: 1, b: 1 };
+const right = Math.max(0, ...figma.currentPage.children.map((n) => n.x + n.width));
 
-  const screen = figma.createFrame();
-  screen.name = "Pricing";
-  screen.layoutMode = "VERTICAL";
-  screen.primaryAxisSizingMode = "AUTO";
-  screen.counterAxisSizingMode = "FIXED";
-  screen.resize(1440, screen.height);
-  screen.x = right + 200;
-  screen.y = 0;
-  screen.fills = [
-    figma.variables.setBoundVariableForPaint({ type: "SOLID", color: { r: 1, g: 1, b: 1 } }, "color", background),
-  ];
+const screen = figma.createFrame();
+screen.name = "Pricing";
+screen.layoutMode = "VERTICAL";
+screen.primaryAxisSizingMode = "AUTO";
+screen.counterAxisSizingMode = "FIXED";
+screen.resize(1440, screen.height);
+screen.x = right + 200;
+screen.y = 0;
+screen.fills = [figma.variables.setBoundVariableForPaint({ type: "SOLID", color: bgColor }, "color", background)];
 
-  const nav = navbar.createInstance();
-  screen.appendChild(nav);
-  nav.layoutSizingHorizontal = "FILL";
+const nav = navbar.createInstance();
+screen.appendChild(nav);
+nav.layoutSizingHorizontal = "FILL";
 
-  const row = figma.createFrame();
-  row.name = "Plans";
-  row.layoutMode = "HORIZONTAL";
-  row.itemSpacing = 32;
-  row.paddingTop = row.paddingBottom = 96;
-  row.paddingLeft = row.paddingRight = 80;
-  row.fills = [];
-  screen.appendChild(row);
-  row.layoutSizingHorizontal = "FILL";
-  row.layoutSizingVertical = "HUG";
-  for (const [title, body] of [
-    ["Starter", "For one team shipping weekly."],
-    ["Growth", "For several teams and services."],
-    ["Scale", "For an engineering org."],
-  ]) {
-    const plan = card.createInstance();
-    row.appendChild(plan);
-    plan.layoutSizingHorizontal = "FILL";
-    plan.setProperties({ [titleKey]: title, [bodyKey]: body });
-  }
-  return screen.id;
-})();
+const row = figma.createFrame();
+row.name = "Plans";
+row.layoutMode = "HORIZONTAL";
+row.itemSpacing = 32;
+row.paddingTop = row.paddingBottom = 96;
+row.paddingLeft = row.paddingRight = 80;
+row.fills = [];
+screen.appendChild(row);
+row.layoutSizingHorizontal = "FILL";
+row.layoutSizingVertical = "HUG";
+for (const [title, body] of [
+  ["Starter", "For one team shipping weekly."],
+  ["Growth", "For several teams and services."],
+  ["Scale", "For an engineering org."],
+]) {
+  const plan = card.createInstance();
+  row.appendChild(plan);
+  plan.layoutSizingHorizontal = "FILL";
+  plan.setProperties({ [titleKey]: title, [bodyKey]: body });
+}
+return screen.id;
 ```
 
 ## Remove one import's nodes from the current page
 
 ```bash
-npx figwright eval -e '(() => { for (const n of figma.currentPage.children) if (n.type !== "INSTANCE" && n.getSharedPluginData("figwright", "owner") === "Acme") n.remove(); })()'
+npx figwright eval -e 'for (const n of figma.currentPage.children) if (n.type !== "INSTANCE" && n.getSharedPluginData("figwright", "owner") === "Acme") n.remove();'
 ```

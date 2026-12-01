@@ -3,23 +3,18 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { PNG } from "pngjs";
 import { parseColor, shadowOf } from "../src/core/css";
+import { gridCellCollisions } from "../src/core/layout";
 import { nameOf, titleCase } from "../src/core/naming";
-import { selectorOf, walk, type Capture, type El, type Snapshot } from "../src/core/snapshot";
+import { selectorOf, truncateList, walk, type Capture, type El, type Snapshot } from "../src/core/snapshot";
+import { ephemeralTab, isolatedTab, running, targets } from "./browser";
 import { bundle, SRC, writeAssets } from "./bundle";
-import {
-  connect,
-  ephemeralTab,
-  figma,
-  isMakePreview,
-  isolatedTab,
-  running,
-  targets,
-  type Session,
-  type Target,
-} from "./cdp";
+import { connect, figma, type Session } from "./cdp";
 import { swapIn, write } from "./fs";
-import { Problem, type CaptureResult } from "./result";
+import type { CaptureResult } from "./result";
+import { Problem } from "./shared";
+import { isMakePreview, type Target } from "./target";
 
 // Browsers refuse stylesheets and module scripts served with the wrong MIME type.
 const MIME = new Map(
@@ -114,12 +109,25 @@ export function lint(snapshot: Snapshot) {
 
     if (el.style.shadow !== "none" && !shadowOf(el.style.shadow))
       note("Shadow with several layers, or an inset one. It is dropped. Use a single outer shadow", el);
+
+    if (el.kind === "frame" && gridCellCollisions(el).size > 0)
+      note(
+        "CSS Grid has overlapping items in the same cell. Figma Grid forbids shared cells, so overlapping items fall back to absolute positioning",
+        el,
+      );
+
+    if (
+      el.kind === "frame" &&
+      el.children.some((c) => c.tag === "#text") &&
+      el.children.some((c) => c.kind === "frame" && c.style.display === "inline")
+    )
+      note(
+        "Painted inline element inside text. Figma text runs cannot carry background or border fills, so inline highlights split into separate frames",
+        el,
+      );
   });
 
-  const warnings = [...found].map(
-    ([issue, where]) =>
-      `${issue}: ${[...where].slice(0, 8).join(", ")}${where.size > 8 ? `, and ${where.size - 8} more` : ""}`,
-  );
+  const warnings = [...found].map(([issue, where]) => `${issue}: ${truncateList([...where], 8)}`);
 
   if (!Object.keys(snapshot.tokens).length)
     warnings.push(
@@ -179,6 +187,35 @@ async function navigate(page: Session, url: string) {
   throw new Problem(`${url} did not finish loading in 30s.`);
 }
 
+// Chromium's GPU texture limit (~16,384px) repeats top pixels in a single tall screenshot, so tile above 8,192px.
+const SCREENSHOT_TILE = 8192;
+
+export async function captureScreenshot(
+  shoot: (x: number, y: number, width: number, height: number) => Promise<Buffer>,
+  width: number,
+  height: number,
+  tileSize = SCREENSHOT_TILE,
+): Promise<Buffer> {
+  const w = Math.max(1, Math.round(width));
+  const h = Math.max(1, Math.round(height));
+
+  if (w <= tileSize && h <= tileSize) return shoot(0, 0, w, h);
+
+  const out = new PNG({ width: w, height: h });
+
+  for (let y = 0; y < h; y += tileSize) {
+    const th = Math.min(tileSize, h - y);
+
+    for (let x = 0; x < w; x += tileSize) {
+      const tw = Math.min(tileSize, w - x);
+      const tile = PNG.sync.read(await shoot(x, y, tw, th));
+      PNG.bitblt(tile, out, 0, 0, Math.min(tw, tile.width), Math.min(th, tile.height), x, y);
+    }
+  }
+
+  return PNG.sync.write(out);
+}
+
 export async function runCapture(
   dir: string,
   source: string | undefined,
@@ -224,7 +261,7 @@ export async function runCapture(
     }
 
     await page.evaluate(await bundle(`${SRC}/page/capture.ts`));
-    const { snapshot, bytes, skipped } = await page.evaluate<Capture>("designCapture", 180);
+    const { snapshot, bytes, skipped, notes } = await page.evaluate<Capture>("designCapture", 180);
 
     // A preview iframe does not identify its CODE_INSTANCE node, so auto-replace applies only when one embed exists.
     if (embeds?.length === 1) snapshot.embed = embeds[0];
@@ -249,13 +286,21 @@ export async function runCapture(
         "[document.documentElement.scrollWidth, document.documentElement.scrollHeight]",
       );
 
-      const { data } = await page.send<{ data: string }>(
-        "Page.captureScreenshot",
-        { format: "png", captureBeyondViewport: true, clip: { x: 0, y: 0, width: w, height: h, scale: 1 } },
-        60,
+      const png = await captureScreenshot(
+        async (x, y, width, height) => {
+          const { data } = await page!.send<{ data: string }>(
+            "Page.captureScreenshot",
+            { format: "png", captureBeyondViewport: true, clip: { x, y, width, height, scale: 1 } },
+            60,
+          );
+
+          return Buffer.from(data, "base64");
+        },
+        w,
+        h,
       );
 
-      write(`${stage}/ref/page.png`, Buffer.from(data, "base64"));
+      write(`${stage}/ref/page.png`, png);
       moved.push("ref/page.png");
     }
 
@@ -282,6 +327,7 @@ export async function runCapture(
 
     const warnings = [
       ...skippedImages.map(({ url, reason }) => `Image ${url} was left out: ${reason}.`),
+      ...(notes ?? []),
       ...lint(snapshot),
     ];
 

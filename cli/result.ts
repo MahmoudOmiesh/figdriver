@@ -1,8 +1,6 @@
-import type { Imported, ImportSummary, Inventory, Layer, Outcome, OwnedAudit, RunPage } from "../src/core/protocol";
+import type { Imported, ImportSummary, Inventory, Layer, Outcome, OwnedAudit, RunPage } from "../src/core/protocol.js";
 
 export type { Imported, ImportSummary, RunPage };
-
-export class Problem extends Error {}
 
 export type FileRef = { name: string; key: string; url: string };
 
@@ -46,6 +44,7 @@ export type DoctorResult = Common &
     version: string;
     browser: string;
     editor: string;
+    me: string | null;
     users: string[] | null;
     built: string[];
     writing: { command: string; seconds: number } | null;
@@ -103,7 +102,7 @@ export type ShotResult = Common & {
 
 export type EvalResult = Common & InFile & { command: "eval"; pageSource: "flag" | "current"; result: unknown };
 
-/** `result` is what `figwright inspect` prints without --json: the file's inventory, or the layers named with --node or --selection. */
+/** `result` is what `figwright inspect` prints without --json: the file's inventory, or the layers named with --node, --page, or --selection. */
 export type InspectResult = Common & InFile & { command: "inspect"; result: Inventory | Layer[] };
 
 export type BuildResult = Common & { command: "build"; dir: string };
@@ -145,40 +144,3 @@ export type Result =
   | InspectResult
   | BuildResult
   | VersionResult;
-
-/** A design named but absent from the file is an error, so an empty audit never reads as a clean one. */
-export function auditReport(audit: Audit, design: string | null): AuditReport {
-  if (design && !audit.owners.length)
-    throw new Problem(
-      `The open file holds no output of the design "${design}", so there is nothing to audit. Build it first: figwright run <dir>`,
-    );
-
-  return {
-    ...audit,
-    found: audit.owners.length > 0,
-    clean: Object.values(audit.problems).every((paths) => !paths.length),
-  };
-}
-
-export const slug = (name: string) =>
-  name
-    .replace(/[^\w]+/g, "-")
-    .replace(/^-|-$/g, "")
-    .toLowerCase();
-
-/** A PNG path per screen, no two alike: screens whose names slug alike add their node id, and a name already taken gets a number. */
-export function screenFiles(dir: string, screens: { name: string; id: string }[]) {
-  const bases = screens.map((s) => slug(s.name) || "screen");
-  const taken = new Set<string>();
-
-  return screens.map((s, i) => {
-    const raw = bases[i] ?? "screen";
-    const base = bases.indexOf(raw) !== bases.lastIndexOf(raw) ? `${raw}-${slug(s.id)}` : raw;
-    let name = base;
-
-    for (let n = 2; taken.has(name); n++) name = `${base}-${n}`;
-    taken.add(name);
-
-    return `${dir}/${name}.png`;
-  });
-}

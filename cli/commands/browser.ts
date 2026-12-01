@@ -1,0 +1,193 @@
+import { closeTabs, launch, openTab, running, stopBrowser } from "../browser";
+import { figma, inProgress, type Write } from "../cdp";
+import type { BrowserResult, CloseResult, DoctorResult, OpenResult, TabsResult } from "../result";
+import { fileOf, inspect, pageTabs, target, waitLog, type CommonFlags } from "../session";
+import { Problem } from "../shared";
+import { fileKeyOf, isFigmaFile } from "../target";
+
+export async function runBrowser(arg: string | undefined, say: (line: string) => void): Promise<BrowserResult> {
+  if (arg === "stop") {
+    const stopped = await stopBrowser();
+    say(stopped ? "Stopped the debugging browser." : "The debugging browser is not running.");
+
+    return {
+      command: "browser",
+      ok: true,
+      action: stopped ? "stopped" : "not-running",
+      browser: null,
+      url: null,
+      fileKey: null,
+      tabs: [],
+      warnings: [],
+      files: [],
+    };
+  }
+
+  if (await running()) {
+    if (arg) {
+      const { reused } = await openTab(arg);
+      const tabs = await pageTabs();
+      const fileKey = fileKeyOf(arg) ?? null;
+      say(`${reused ? "Focused existing tab" : "Opened"} ${arg}${fileKey ? ` (${fileKey})` : ""}`);
+
+      return {
+        command: "browser",
+        ok: true,
+        action: reused ? "focused" : "opened",
+        browser: null,
+        url: arg,
+        fileKey,
+        tabs,
+        warnings: [],
+        files: [],
+      };
+    }
+
+    const tabs = await pageTabs();
+    say("The debugging browser is already running. Its tabs:");
+
+    for (const t of tabs) say(`  ${t.title}  ${t.url}`);
+
+    return {
+      command: "browser",
+      ok: true,
+      action: "running",
+      browser: null,
+      url: null,
+      fileKey: null,
+      tabs,
+      warnings: [],
+      files: [],
+    };
+  }
+
+  const url = arg ?? "https://www.figma.com/files";
+  const browser = await launch(url);
+  say(
+    `Started ${browser}. Log in to Figma there if it asks, open the design file, then run: figwright doctor --file <its URL>`,
+  );
+
+  return {
+    command: "browser",
+    ok: true,
+    action: "started",
+    browser,
+    url,
+    fileKey: fileKeyOf(url) ?? null,
+    tabs: [],
+    warnings: [],
+    files: [],
+  };
+}
+
+export async function runTabs(say: (line: string) => void): Promise<TabsResult> {
+  const list = await pageTabs();
+  const counts = new Map<string, number>();
+
+  for (const tab of list) if (tab.fileKey) counts.set(tab.fileKey, (counts.get(tab.fileKey) ?? 0) + 1);
+  const duplicates = [...counts].flatMap(([k, n]) => (n > 1 ? [k] : []));
+
+  const warnings = duplicates.map(
+    (k) => `File ${k} is open in ${counts.get(k)} tabs. Run \`figwright close --duplicates\` before write commands.`,
+  );
+
+  for (const tab of list) say(`  ${tab.fileKey ? `${tab.fileKey}  ` : ""}${tab.title}  ${tab.url}`);
+
+  for (const w of warnings) say(`! ${w}`);
+
+  return { command: "tabs", ok: true, tabs: list, duplicates, warnings, files: [] };
+}
+
+export async function runOpen(url: string | undefined, say: (line: string) => void): Promise<OpenResult> {
+  if (!url) throw new Problem("Pass a URL to open, such as a Figma file link.");
+  const { target: tab, reused } = await openTab(url);
+
+  if (isFigmaFile(url)) {
+    const s = await figma(tab);
+    s.close();
+  }
+
+  const fileKey = fileKeyOf(url) ?? null;
+  say(`${reused ? "Focused existing tab" : "Opened"} ${url}${fileKey ? ` (${fileKey})` : ""}`);
+
+  return { command: "open", ok: true, url, fileKey, reused, warnings: [], files: [] };
+}
+
+export async function runClose(
+  wanted: string | undefined,
+  duplicates: boolean,
+  say: (line: string) => void,
+): Promise<CloseResult> {
+  const closed = await closeTabs(wanted, duplicates);
+
+  if (!closed.length) say("No duplicate tabs to close.");
+  else for (const tab of closed) say(`Closed ${tab.fileKey ? `${tab.fileKey}  ` : ""}${tab.title}  ${tab.url}`);
+
+  return { command: "close", ok: true, closed, warnings: [], files: [] };
+}
+
+export async function runDoctor(
+  version: string,
+  flags: CommonFlags,
+  say: (line: string) => void,
+): Promise<DoctorResult> {
+  const wait = flags.wait === true;
+  const s = await figma(await target(flags, "doctor", false), wait, 600, waitLog);
+
+  const [status, currentWrite] = await Promise.all([
+    inspect(s, "status"),
+    s.evaluate<Write | null>("globalThis.figwrightWrite ?? null"),
+  ]).finally(s.close);
+
+  const file = fileOf(s, status.file);
+  say(`✓ figwright      ${version}`);
+  say(`✓ browser  attached to ${s.target.url}`);
+  say(`✓ file     "${status.file}" (${status.editor}), key ${file.key}, current page "${status.page.name}"`);
+  say("✓ access   the plugin API is up, so this account can edit the file");
+
+  if (status.me) say(`· account  ${status.me}`);
+
+  const warnings =
+    status.users && status.users.length > 0
+      ? [
+          `${status.users.join(", ")} ${status.users.length === 1 ? "is" : "are"} in the file. Their edits can collide with a run.`,
+        ]
+      : [];
+
+  if (warnings.length) say(`! people   ${warnings[0]}`);
+  else if (!status.users) say("· people   this editor does not say who else is in the file");
+  const { owners } = status;
+  say(
+    owners.length
+      ? `· built    ${owners.join(", ")}. A run of the same name replaces that output only when it is unedited.`
+      : "· built    nothing from figwright yet",
+  );
+
+  const writing = currentWrite && {
+    command: currentWrite.command,
+    seconds: Math.max(0, Math.round((Date.now() - currentWrite.started) / 1000)),
+  };
+
+  if (currentWrite) {
+    warnings.push(
+      `${inProgress(currentWrite)}, is still writing to this file. Wait for it to finish before the next run or eval.`,
+    );
+    say(`! writing  ${warnings[warnings.length - 1]}`);
+  } else say("· writing  no figwright write is in progress in this tab");
+
+  return {
+    command: "doctor",
+    ok: true,
+    version,
+    browser: s.target.url,
+    file,
+    page: status.page,
+    editor: status.editor,
+    me: status.me,
+    users: status.users,
+    built: owners,
+    writing,
+    warnings,
+    files: [],
+  };
+}

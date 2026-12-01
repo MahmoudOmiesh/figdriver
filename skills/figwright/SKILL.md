@@ -5,21 +5,22 @@ description: Drive Figma and FigJam files from the terminal with npx figwright. 
 
 # figwright
 
-Invoke the CLI with `npx figwright` (or `pnpm exec figwright`, `yarn figwright`, `bunx figwright`). Run `npx figwright --help` for commands and flags. Commands listing `--json` print one JSON object on stdout where exit 0 means `"ok": true`; parse stdout directly without merging stderr.
+Invoke the CLI with `npx figwright` (or `pnpm exec figwright`, `yarn figwright`, `bunx figwright`). Run `npx figwright --help` for commands, flags, node-id formats, `eval` scoping/bundling, and environment variables. Commands listing `--json` print one JSON object on stdout (exit 0 means `"ok": true`) and stream logs to stderr; parse stdout directly.
 
 ## Connect
 
-1. Run `npx figwright browser "<file URL>"` (supports `--json`; opens or focuses the URL when Chromium is already running). If Figma shows a login screen, ask the user to sign in once in that window. Keep the window visible; Figma returns HTTP 403 to headless browsers and Chromium throttles hidden tabs.
-2. Export `FIGWRIGHT_FILE="<file URL or key>"` for every command. Write commands (`run`, `eval`) require it.
-3. Run `npx figwright doctor --json`. Connection is ready when `ok` is `true` and `warnings` is empty. If `users` lists active collaborators or `writing` is non-null, ask the user before editing.
+1. Run `npx figwright browser "<file URL>"` (supports `--json`; opens or focuses the URL when Chromium is already running). If Figma shows a login screen, ask the user to sign in once. Keep the window visible: Figma returns HTTP 403 to headless browsers and Chromium throttles hidden tabs.
+2. Export `FIGWRIGHT_FILE="<file URL or key>"`. Write commands (`run`, and `eval` without `--read-only`) require it.
+3. Run `npx figwright doctor --json`. Ready when `ok` is `true` and `warnings` is empty (`me` is this browser's account; `users` lists other active sessions). If `users` is non-empty, ask the user before editing. If `writing` is non-null, pass `--wait` or wait until `doctor` clears it.
 
 ## Inspect or edit a file
 
-1. Read [references/figma-api.md](references/figma-api.md) before writing any `eval` script.
-2. Save a restore point with `npx figwright eval -e 'figma.saveVersionHistoryAsync("Before figwright")'`.
-3. Inspect the target with `npx figwright inspect`, `npx figwright inspect --node <id|url> --depth 3`, or `npx figwright inspect --selection` (`--node` accepts `1:23`, `1-23`, or a Figma layer URL with `?node-id=...`; do not combine `--node` and `--selection`).
-4. Run edits with `npx figwright eval <script.ts|js>` or pipe stdin via `npx figwright eval -` (`.ts` files and `--bundle` resolve local imports in-process; `--read-only` skips the write lock and `--file` requirement for non-mutating queries without sandboxing mutations; pass `--timeout <seconds>` for long scripts). `console.log` from `eval` and `run` streams to stderr. Consult [references/recipes.md](references/recipes.md) for tested edit patterns and `--css` token export rules.
-5. Batch-export every modified node and its parent frame (`npx figwright shot out/check --node <id1> --node <id2>`, `npx figwright shot out/check --selection`, or `npx figwright export out/check --page <name|id>`) and open every PNG (`shot --json` includes `screens` mapping each node name and id to its PNG path). Done when every PNG shows the intended change and no sibling or parent layout shifted.
+1. Inspect the target first: `npx figwright inspect` (inventory), `npx figwright inspect --page <name|id> --depth 2`, `npx figwright inspect --node <id|url> --depth 3`, `npx figwright inspect --selection`, or `npx figwright inspect --css tokens.css`. Use `npx figwright eval --read-only` for custom queries.
+2. Before any edit:
+   - Read [references/figma-api.md](references/figma-api.md) for Plugin API traps and [references/recipes.md](references/recipes.md) for tested edit patterns and `--css` rules.
+   - Save a restore point: `npx figwright eval -e 'figma.saveVersionHistoryAsync("Before figwright")'`.
+3. Run edits with `npx figwright eval <script.js>`, `npx figwright eval -`, or `npx figwright eval -e '<code>'` (top-level `await`/`return` work directly in plain JS), or `npx figwright eval <script.ts>` with `export default async function () { ... }` when bundling local imports.
+4. Batch-export every modified node and its parent frame (`npx figwright shot out/check --node <id1> --node <id2>`, `npx figwright shot out/check --selection`, or `npx figwright export out/check --page <name|id>`) and open every PNG (`shot --json` maps each node to its file in `screens`). Done when every PNG matches the intended change with no unintended sibling or parent shift.
 
 ## Rebuild a web page or Make embed
 
@@ -28,5 +29,6 @@ Read [references/import.md](references/import.md) and follow its workflow. Done 
 ## Guardrails
 
 - Ask the user before running `run --force`, which overwrites human edits in Figma.
-- One write runs per tab at a time. Run `doctor` before retrying after a timeout.
+- Manage tabs with `tabs`, `open`, and `close --duplicates` (write commands refuse when the same file is open in multiple tabs).
+- One write runs per tab at a time. Pass `--wait` to queue behind another running figwright command, and run `doctor` before retrying after a timeout.
 - After a throwing `eval`, inspect `figma.currentPage.children` and remove partial nodes before retrying.

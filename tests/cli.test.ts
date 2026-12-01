@@ -4,22 +4,25 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { PNG } from "pngjs";
+import { findPlaywrightChromium, isFigwrightProfile } from "../cli/browser";
+import { captureScreenshot, lint } from "../cli/capture";
+import { COMMANDS, usage } from "../cli/main";
+import { outline } from "../cli/outline";
+import { compareSection } from "../cli/parity";
+import { screenFiles } from "../cli/shared";
 import {
   fileKeyOf,
-  findPlaywrightChromium,
   isFigmaFile,
-  isFigwrightProfile,
   isMakePreview,
   parseFile,
   parseNodeId,
   pickCloseTargets,
   pickFile,
-} from "../cli/cdp";
-import { outline } from "../cli/outline";
-import { compareSection } from "../cli/parity";
-import { screenFiles } from "../cli/result";
+} from "../cli/target";
 import { assetSlug, nameOf, textName } from "../src/core/naming";
-import { block, icon, page, words } from "./fixture";
+import { otherUsers } from "../src/core/users";
+import { variableColors } from "../src/figma/review";
+import { block, frame, icon, page, words } from "./fixture";
 
 const figwright = (...args: string[]) =>
   spawnSync("bun", [resolve(import.meta.dirname, "../cli/main.ts"), ...args], {
@@ -290,7 +293,10 @@ describe("CLI contract", () => {
       [["eval", "script.js", "-e", "1+1", "--json"], /not both/],
       [["eval", "-", "-e", "1+1", "--json"], /not both/],
       [["eval", "-", "--bundle", "--json"], /--bundle/],
-      [["inspect", "--node", "1:23", "--selection", "--json"], /not both/],
+      [["inspect", "--node", "1:23", "--selection", "--json"], /at most one/],
+      [["inspect", "--node", "1:23", "--page", "Cover", "--json"], /at most one/],
+      [["inspect", "--page", "Cover", "--selection", "--json"], /at most one/],
+      [["inspect", "--css", "tokens.css", "--page", "Cover", "--json"], /--css/],
       [["inspect", "--node", "not-a-node", "--json"], /not a valid/],
       [["inspect", "--node", "https://www.figma.com/design/AbC123/File", "--json"], /node-id/],
       [["shot", "out", "--selection", "--node", "1:23", "--json"], /--selection/],
@@ -322,6 +328,9 @@ describe("CLI contract", () => {
 
     for (const args of [
       ["inspect", "--node", "1-23", "--json"],
+      ["inspect", "--page", "Cover", "--wait", "--json"],
+      ["doctor", "--wait", "--json"],
+      ["eval", "-e", "1+1", "--read-only", "--wait", "--json"],
       ["shot", "out", "--selection", "--json"],
       ["shot", "out.png", "1-23", "--json"],
     ]) {
@@ -335,7 +344,7 @@ describe("CLI contract", () => {
   });
 
   test("build bundles without executing the spec and keeps stdout clean under --json", () => {
-    const dir = mkdtempSync(join(import.meta.dirname, ".loud-"));
+    const dir = mkdtempSync(join(tmpdir(), "figwright-loud-"));
 
     try {
       writeFileSync(
@@ -373,6 +382,65 @@ describe("CLI contract", () => {
     }
   });
 
+  test("separates current session from other active users in doctor status", () => {
+    const me = { id: "u1", name: "Salma", sessionId: 10 };
+    expect(otherUsers(me, [me])).toEqual([]);
+    expect(otherUsers(me, [me, { id: "u1", name: "Salma", sessionId: 11 }])).toEqual(["Salma (another session)"]);
+    expect(otherUsers(me, [me, { id: "u2", name: "Omar", sessionId: 12 }])).toEqual(["Omar"]);
+    expect(
+      otherUsers(me, [me, { id: "u1", name: "Salma", sessionId: 11 }, { id: "u2", name: "Omar", sessionId: 12 }]),
+    ).toEqual(["Salma (another session)", "Omar"]);
+    expect(otherUsers(me, null)).toBeNull();
+  });
+
+  test("tiles oversized reference screenshots and lints grid clashes and painted inline text", async () => {
+    const calls: [number, number, number, number][] = [];
+
+    const stitched = await captureScreenshot(
+      async (x, y, width, height) => {
+        calls.push([x, y, width, height]);
+        const tile = new PNG({ width, height });
+        const fill = y === 0 ? [255, 0, 0, 255] : [0, 0, 255, 255];
+
+        for (let o = 0; o < tile.data.length; o += 4) tile.data.set(fill, o);
+
+        return PNG.sync.write(tile);
+      },
+      10,
+      25,
+      12,
+    );
+
+    expect(calls).toEqual([
+      [0, 0, 10, 12],
+      [0, 12, 10, 12],
+      [0, 24, 10, 1],
+    ]);
+
+    const img = PNG.sync.read(stitched);
+    expect([img.width, img.height]).toEqual([10, 25]);
+    expect([...img.data.subarray(0, 3)]).toEqual([255, 0, 0]);
+    expect([...img.data.subarray(4 * (15 * 10), 4 * (15 * 10) + 3)]).toEqual([0, 0, 255]);
+
+    const clashSnap = page(
+      frame("div", [0, 0, 200, 100], { display: "grid", gridCols: "100px 100px", gridRows: "100px" }, [
+        frame("a", [0, 0, 100, 100]),
+        frame("b", [0, 0, 100, 100]),
+      ]),
+    );
+
+    expect(lint(clashSnap).some((w) => w.includes("overlapping items in the same cell"))).toBe(true);
+
+    const inlineSnap = page(
+      frame("p", [0, 0, 200, 40], {}, [
+        words("#text", "hello "),
+        frame("mark", [40, 0, 50, 20], { display: "inline", bg: "rgb(0, 255, 255)" }),
+      ]),
+    );
+
+    expect(lint(inlineSnap).some((w) => w.includes("Painted inline element inside text"))).toBe(true);
+  });
+
   test("disambiguates colliding screen filenames with node ids", () => {
     expect(
       screenFiles("out", [
@@ -390,5 +458,56 @@ describe("CLI contract", () => {
         ]),
       ).size,
     ).toBe(3);
+  });
+
+  test("handles missing eval files cleanly, zero-size parity sections, circular variable aliases, and CLI/docs parity", () => {
+    const missing = figwright("eval", "./does-not-exist-figwright.js", "--json");
+    expect(missing.status).toBe(1);
+    expect(JSON.parse(missing.stdout)).toMatchObject({
+      command: "eval",
+      ok: false,
+      error: expect.stringMatching(/No script file/),
+    });
+
+    const empty = new PNG({ width: 0, height: 0 });
+    const zero = compareSection(empty, [0, 0, 0, 0], empty);
+    expect(zero.mismatch).toBe(0);
+    expect(zero.compared).toEqual([0, 0]);
+
+    const cyclic = variableColors(
+      [
+        {
+          id: "a",
+          variableCollectionId: "c",
+          resolvedType: "COLOR",
+          valuesByMode: { m: { type: "VARIABLE_ALIAS", id: "b" } },
+        },
+        {
+          id: "b",
+          variableCollectionId: "c",
+          resolvedType: "COLOR",
+          valuesByMode: { m: { type: "VARIABLE_ALIAS", id: "a" } },
+        },
+      ],
+      new Set(["c"]),
+    );
+
+    expect(cyclic.size).toBe(0);
+
+    const root = resolve(import.meta.dirname, "..");
+    const helpText = usage();
+    const readme = readFileSync(join(root, "README.md"), "utf8");
+
+    const skillDocs = [
+      readFileSync(join(root, "skills/figwright/SKILL.md"), "utf8"),
+      readFileSync(join(root, "skills/figwright/references/import.md"), "utf8"),
+    ].join("\n");
+
+    for (const cmd of Object.keys(COMMANDS)) {
+      expect(helpText).toContain(`  ${cmd}`);
+      expect(readme).toContain(`\`${cmd}\``);
+
+      if (cmd !== "tree") expect(skillDocs).toContain(cmd);
+    }
   });
 });
