@@ -1,4 +1,5 @@
 import type { HookKey, Outcome } from "./protocol";
+import { truncateList } from "./snapshot";
 
 export type { Outcome };
 
@@ -45,8 +46,7 @@ export function why(
   name: string,
   { otherPage, inUse, ambiguous }: Pick<Observed, "otherPage" | "inUse" | "ambiguous">,
 ) {
-  const list = (lines: string[]) =>
-    `${lines.slice(0, 5).join("; ")}${lines.length > 5 ? `; and ${lines.length - 5} more` : ""}`;
+  const list = (lines: string[]) => truncateList(lines, 5, "; ");
 
   const kept = `The new build is on page "${drafted(name)}", and the next run of ${name} replaces it.`;
 

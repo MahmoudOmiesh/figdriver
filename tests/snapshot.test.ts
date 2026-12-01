@@ -1,0 +1,63 @@
+import { describe, expect, test } from "bun:test";
+import { truncateList, withoutImages, type FrameEl, type ImageEl } from "../src/core/snapshot";
+import { frame } from "./fixture";
+
+describe("withoutImages", () => {
+  test("converts missing image elements into empty frames while keeping fetched ones", () => {
+    const kept: ImageEl = { ...frame("img", [0, 0, 100, 100]), kind: "image", image: "hero" };
+    const dropped: ImageEl = { ...frame("img", [0, 0, 50, 50]), kind: "image", image: "broken" };
+    const root = frame("div", [0, 0, 200, 100], {}, [kept, dropped]);
+
+    const result = withoutImages(root, (name) => name === "broken");
+    expect(result.children[0].kind).toBe("image");
+    expect(result.children[1].kind).toBe("frame");
+  });
+
+  test("preserves shared single bgSize and bgPos when dropping the first of multiple background layers", () => {
+    const el: FrameEl = {
+      ...frame("div", [0, 0, 300, 200], {
+        bgImage: 'url("a.png"), linear-gradient(rgb(0, 0, 0), rgb(255, 255, 255))',
+        bgSize: "cover",
+        bgPos: "50% 50%",
+      }),
+      bgImages: ["missing-a"],
+    };
+
+    const result = withoutImages(el, (name) => name === "missing-a");
+    expect(result.style.bgImage).toBe("linear-gradient(rgb(0, 0, 0), rgb(255, 255, 255))");
+    expect(result.style.bgSize).toBe("cover");
+    expect(result.style.bgPos).toBe("50% 50%");
+    expect(result.bgImages).toEqual([]);
+  });
+
+  test("drops matching per-layer bgSize/bgPos entries and falls back when every layer is removed", () => {
+    const partial: FrameEl = {
+      ...frame("div", [0, 0, 300, 200], {
+        bgImage: 'url("a.png"), url("b.png")',
+        bgSize: "cover, contain",
+        bgPos: "0% 0%, 100% 100%",
+      }),
+      bgImages: ["a", "b"],
+    };
+
+    const keptSecond = withoutImages(partial, (name) => name === "a");
+    expect(keptSecond.style.bgImage).toBe('url("b.png")');
+    expect(keptSecond.style.bgSize).toBe("contain");
+    expect(keptSecond.style.bgPos).toBe("100% 100%");
+    expect(keptSecond.bgImages).toEqual(["b"]);
+
+    const droppedAll = withoutImages(partial, () => true);
+    expect(droppedAll.style.bgImage).toBe("none");
+    expect(droppedAll.style.bgSize).toBe("auto");
+    expect(droppedAll.style.bgPos).toBe("0% 0%");
+    expect(droppedAll.bgImages).toEqual([]);
+  });
+});
+
+describe("truncateList", () => {
+  test("joins all items up to max and appends an overflow count past max", () => {
+    expect(truncateList(["a", "b"], 3)).toBe("a, b");
+    expect(truncateList(["a", "b", "c", "d"], 2)).toBe("a, b, and 2 more");
+    expect(truncateList(["x", "y", "z"], 1, "; ")).toBe("x; and 2 more");
+  });
+});

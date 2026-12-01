@@ -1,31 +1,8 @@
 import { SYNTHETIC_TAGS } from "./layout";
-import { selectorOf, textOf, walk, type El, type Snapshot } from "./snapshot";
+import { selectorOf, textOf, walk } from "./snapshot";
+import type { ComponentRule, El, ImportSpec } from "./types";
 
-export type Match = (el: El, parent?: El) => boolean;
-
-export type ComponentRule = {
-  name: string;
-  match: Match;
-  variant?: { property: string; value: (el: El) => string };
-  description?: string;
-  text?: Record<string, string>;
-};
-
-export type ImportSpec = {
-  name: string;
-  snapshot: Snapshot;
-  images: Record<string, string>;
-  sections: { name: string; match: Match }[];
-  components: ComponentRule[];
-  icons?: Record<string, string>;
-  font?: string;
-  screens?: boolean;
-  replace?: boolean;
-  spacing?: Record<string, number>;
-  radii?: Record<string, number>;
-  grid?: { count: number; gutter: number; margin: number };
-  links?: Record<string, string>;
-};
+export type { ComponentRule, ImportSpec, Match } from "./types";
 
 export type Assigned = { rule: ComponentRule; value: string };
 

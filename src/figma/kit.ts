@@ -15,6 +15,8 @@ import { selectorOf, type El, type FrameEl, type Run, type SvgEl, type TextEl } 
 import type { ImportSpec } from "../core/spec";
 import { own } from "./owned";
 
+type Theme = Foundations["theme"];
+
 function mergeRuns(runs: Run[]) {
   const out: Run[] = [];
 
@@ -34,14 +36,7 @@ const covers = (a: El, b: El) =>
   a.box[0] + a.box[2] >= b.box[0] + b.box[2] &&
   a.box[1] + a.box[3] >= b.box[1] + b.box[3];
 
-export function createKit(
-  spec: ImportSpec,
-  foundations: Foundations,
-  parentOf: Map<El, FrameEl>,
-  warnings: Set<string>,
-) {
-  const { theme, tokenFor, guessedAmong, textStyleNames, iconNames } = foundations;
-  const owner = spec.name;
+function createVariables(owner: string, theme: Theme) {
   const colorCol = own(figma.variables.createVariableCollection("Color"), owner);
   const light = colorCol.modes[0].modeId;
   colorCol.renameMode(light, "Light");
@@ -83,9 +78,14 @@ export function createKit(
       }),
     );
 
-  const spaceByValue = dimension(theme.spacing, ["GAP"]);
-  const radiusByValue = dimension(theme.radii, ["CORNER_RADIUS"]);
+  return {
+    color,
+    spaceByValue: dimension(theme.spacing, ["GAP"]),
+    radiusByValue: dimension(theme.radii, ["CORNER_RADIUS"]),
+  };
+}
 
+function createTextStyles(owner: string, theme: Theme, textStyleNames: Map<string, string>) {
   const textStyles: Record<string, TextStyle> = {};
 
   for (const [name, t] of Object.entries(theme.textStyles)) {
@@ -100,8 +100,13 @@ export function createKit(
     textStyles[name] = s;
   }
 
-  const textStyleIds = new Map([...textStyleNames].map(([key, name]) => [key, textStyles[name].id]));
+  return {
+    textStyles,
+    textStyleIds: new Map([...textStyleNames].map(([key, name]) => [key, textStyles[name].id])),
+  };
+}
 
+function createElevations(owner: string, theme: Theme) {
   const elevation: Record<string, EffectStyle> = {};
 
   for (const [key, e] of Object.entries(theme.elevations)) {
@@ -123,6 +128,69 @@ export function createKit(
     elevation[key] = s;
   }
 
+  return elevation;
+}
+
+// One component per icon holding a single flattened "Vector" so recolors survive instance swaps.
+function createIconLibrary(
+  owner: string,
+  theme: Theme,
+  iconNames: Map<string, string>,
+  solid: (token: string) => SolidPaint,
+) {
+  const iconSet: Record<string, ComponentNode> = {};
+
+  const iconPaint: SolidPaint =
+    "token" in theme.iconColor ? solid(theme.iconColor.token) : { type: "SOLID", color: theme.iconColor };
+
+  for (const [name, def] of Object.entries(theme.icons)) {
+    const svg = figma.createNodeFromSvg(theme.svgs[def.svg]);
+    const vector = figma.flatten(svg.children, svg);
+    vector.name = "Vector";
+    vector.constraints = { horizontal: "SCALE", vertical: "SCALE" };
+    vector.strokes = def.filled ? [] : [iconPaint];
+    vector.fills = def.filled ? [iconPaint] : [];
+    const c = own(figma.createComponentFromNode(svg), owner);
+    c.name = `Icon/${name}`;
+    c.fills = [];
+    c.description = `${theme.iconLibrary} "${def.svg}". Recolor the Vector layer; swap via instance swap.`;
+    iconSet[name] = c;
+  }
+
+  return {
+    iconSet,
+    iconComps: new Map([...iconNames].map(([key, name]) => [key, iconSet[name]])),
+  };
+}
+
+function variantSet(name: string, variants: ComponentNode[], description: string) {
+  const set = figma.combineAsVariants(variants, figma.currentPage);
+  set.name = name;
+  set.description = description;
+  set.layoutMode = "HORIZONTAL";
+  set.itemSpacing = 16;
+  set.paddingTop = set.paddingRight = set.paddingBottom = set.paddingLeft = 16;
+  set.layoutSizingHorizontal = set.layoutSizingVertical = "HUG";
+  set.counterAxisAlignItems = "CENTER";
+  set.strokes = [{ type: "SOLID", color: { r: 0.59, g: 0.28, b: 1 } }];
+  set.dashPattern = [10, 5];
+  set.cornerRadius = 5;
+
+  return set;
+}
+
+export function createKit(
+  spec: ImportSpec,
+  foundations: Foundations,
+  parentOf: Map<El, FrameEl>,
+  warnings: Set<string>,
+) {
+  const { theme, tokenFor, guessedAmong, textStyleNames, iconNames } = foundations;
+  const owner = spec.name;
+  const { color, spaceByValue, radiusByValue } = createVariables(owner, theme);
+  const { textStyles, textStyleIds } = createTextStyles(owner, theme, textStyleNames);
+  const elevation = createElevations(owner, theme);
+
   const solid = (token: string): SolidPaint =>
     figma.variables.setBoundVariableForPaint(
       { type: "SOLID", color: rgb(theme.colors[token]), opacity: 1 },
@@ -130,7 +198,9 @@ export function createKit(
       color[token],
     );
 
+  const { iconSet, iconComps } = createIconLibrary(owner, theme, iconNames, solid);
   const imageHashes = new Map<string, string>();
+  const guesses = new Map<string, { among: string[]; at: Set<string> }>();
 
   function imagePaint(name: string, scaleMode: ImagePaint["scaleMode"]): ImagePaint {
     let hash = imageHashes.get(name);
@@ -156,29 +226,6 @@ export function createKit(
       if (v) node.setBoundVariable(corner, v);
     }
   }
-
-  // One component per icon holding a single flattened "Vector" so recolors survive instance swaps.
-  const iconSet: Record<string, ComponentNode> = {};
-
-  const iconPaint: SolidPaint =
-    "token" in theme.iconColor ? solid(theme.iconColor.token) : { type: "SOLID", color: theme.iconColor };
-
-  for (const [name, def] of Object.entries(theme.icons)) {
-    const svg = figma.createNodeFromSvg(theme.svgs[def.svg]);
-    const vector = figma.flatten(svg.children, svg);
-    vector.name = "Vector";
-    vector.constraints = { horizontal: "SCALE", vertical: "SCALE" };
-    vector.strokes = def.filled ? [] : [iconPaint];
-    vector.fills = def.filled ? [iconPaint] : [];
-    const c = own(figma.createComponentFromNode(svg), owner);
-    c.name = `Icon/${name}`;
-    c.fills = [];
-    c.description = `${theme.iconLibrary} "${def.svg}". Recolor the Vector layer; swap via instance swap.`;
-    iconSet[name] = c;
-  }
-
-  const iconComps = new Map([...iconNames].map(([key, name]) => [key, iconSet[name]]));
-  const guesses = new Map<string, { among: string[]; at: Set<string> }>();
 
   function solidOf(css: string, el: El, use?: PaintUse): SolidPaint | undefined {
     const c = parseColor(css);
@@ -278,7 +325,10 @@ export function createKit(
     if (t === r && r === b && b === l) n.strokeWeight = t;
     else Object.assign(n, { strokeTopWeight: t, strokeRightWeight: r, strokeBottomWeight: b, strokeLeftWeight: l });
 
-    if (el.style.borderStyle === "dashed") n.dashPattern = [3 * t, 3 * t];
+    if (el.style.borderStyle === "dashed") {
+      const dash = 3 * Math.max(t, r, b, l);
+      n.dashPattern = [dash, dash];
+    }
   }
 
   async function applyBox(n: FrameNode | ComponentNode | RectangleNode | InstanceNode, el: El) {
@@ -315,7 +365,9 @@ export function createKit(
 
   function tintIcon(inst: InstanceNode, el: SvgEl) {
     const paint = solidOf(svgColor(el), el, "text");
-    const weight = (strokeWidth(el) * el.box[2]) / parseFloat(viewBox(el).split(" ")[2]);
+    const vb = viewBox(el).trim();
+    const vbWidth = parseFloat(vb.split(/[\s,]+/)[2]);
+    const weight = vbWidth > 0 ? (strokeWidth(el) * el.box[2]) / vbWidth : strokeWidth(el);
 
     for (const v of inst.findAllWithCriteria({ types: ["VECTOR"] })) {
       if (filled(el)) {
@@ -374,22 +426,6 @@ export function createKit(
         }
       }
     }
-  }
-
-  function variantSet(name: string, variants: ComponentNode[], description: string) {
-    const set = figma.combineAsVariants(variants, figma.currentPage);
-    set.name = name;
-    set.description = description;
-    set.layoutMode = "HORIZONTAL";
-    set.itemSpacing = 16;
-    set.paddingTop = set.paddingRight = set.paddingBottom = set.paddingLeft = 16;
-    set.layoutSizingHorizontal = set.layoutSizingVertical = "HUG";
-    set.counterAxisAlignItems = "CENTER";
-    set.strokes = [{ type: "SOLID", color: { r: 0.59, g: 0.28, b: 1 } }];
-    set.dashPattern = [10, 5];
-    set.cornerRadius = 5;
-
-    return set;
   }
 
   function flushGuessWarnings() {

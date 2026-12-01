@@ -32,9 +32,11 @@ function channel(v: string, percent = 1) {
     ? (n / 100) * percent
     : v.endsWith("turn")
       ? n * 360
-      : v.endsWith("rad")
-        ? (n * 180) / Math.PI
-        : n;
+      : v.endsWith("grad")
+        ? n * 0.9
+        : v.endsWith("rad")
+          ? (n * 180) / Math.PI
+          : n;
 }
 
 const encode = (c: number) => Math.min(1, Math.max(0, c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055));
@@ -137,6 +139,8 @@ export function gradientOf(layer: string, w: number, h: number): LinearGradient 
   const t = (angle * Math.PI) / 180;
   const length = Math.abs(w * Math.sin(t)) + Math.abs(h * Math.cos(t));
 
+  if (length === 0) return;
+
   const positionOf = (v: string) => {
     const m = v.match(/^(-?[\d.]+)(%|px)$/);
 
@@ -198,10 +202,11 @@ export function gradientOf(layer: string, w: number, h: number): LinearGradient 
 }
 
 const SHADOW =
-  /^((?:rgba?|hsla?|oklch|oklab)\([^)]+\)|#[0-9a-f]{3,6}) (-?[\d.]+)px (-?[\d.]+)px ([\d.]+)px(?: (-?[\d.]+)px)?$/;
+  /^((?:rgba?|hsla?|oklch|oklab)\([^)]+\)|#(?:[0-9a-f]{6}|[0-9a-f]{3})) (-?[\d.]+)px (-?[\d.]+)px ([\d.]+)px(?: (-?[\d.]+)px)?$/i;
 
 export function shadowOf(css: string): { color: RGBA; y: number; radius: number } | undefined {
   const m = css.match(SHADOW);
+  const color = m && parseColor(m[1]);
 
-  if (m) return { color: parseColor(m[1])!, y: parseFloat(m[3]), radius: parseFloat(m[4]) };
+  if (m && color) return { color, y: parseFloat(m[3]), radius: parseFloat(m[4]) };
 }

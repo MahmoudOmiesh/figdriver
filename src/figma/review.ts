@@ -1,6 +1,8 @@
 import { hexOf } from "../core/css";
+import { fnv1a } from "../core/naming";
 import type { Audit } from "../core/protocol";
-import { ownedBy, ownerOf, read } from "./owned";
+import { round as round2 } from "../core/snapshot";
+import { componentFullName, hasAncestor, localStyles, ownedBy, ownerOf, read } from "./owned";
 
 // Unlike `instanceof Object`, this holds for an object from any realm.
 const isObject = <T>(v: T): v is Extract<T, object> => Object(v) === v;
@@ -15,8 +17,17 @@ export function variableColors(
   for (const v of variables) {
     if (v.resolvedType !== "COLOR" || !collections.has(v.variableCollectionId)) continue;
     let value: VariableValue | undefined = Object.values(v.valuesByMode)[0];
+    const seen = new Set<string>([v.id]);
 
-    while (isObject(value) && "id" in value) value = Object.values(byId.get(value.id)?.valuesByMode ?? {})[0];
+    while (isObject(value) && "id" in value) {
+      if (seen.has(value.id)) {
+        value = undefined;
+        break;
+      }
+
+      seen.add(value.id);
+      value = Object.values(byId.get(value.id)?.valuesByMode ?? {})[0];
+    }
 
     if (isObject(value) && "r" in value) tokens.add(hexOf(value));
   }
@@ -26,11 +37,7 @@ export function variableColors(
 
 const ARTWORK = new Set(["VECTOR", "BOOLEAN_OPERATION", "ELLIPSE", "RECTANGLE", "LINE", "POLYGON", "STAR", "GROUP"]);
 
-export const insideInstance = (n: BaseNode) => {
-  for (let p = n.parent; p; p = p.parent) if (p.type === "INSTANCE") return true;
-
-  return false;
-};
+export const insideInstance = (n: BaseNode) => hasAncestor(n, (p) => p.type === "INSTANCE", false);
 
 const pathOf = (n: BaseNode) => {
   const parts: string[] = [];
@@ -108,12 +115,7 @@ export async function treeOf(roots: SceneNode[], owner?: string) {
   const variables = await figma.variables.getLocalVariablesAsync();
   const varName = new Map(variables.map((v) => [v.id, v.name]));
 
-  const styles = [
-    ...(await figma.getLocalTextStylesAsync()),
-    ...(await figma.getLocalPaintStylesAsync()),
-    ...(await figma.getLocalEffectStylesAsync()),
-  ];
-
+  const styles = await localStyles();
   const styleName = new Map(styles.map((s) => [s.id, s.name]));
 
   const round = <T>(v: T) =>
@@ -121,7 +123,7 @@ export async function treeOf(roots: SceneNode[], owner?: string) {
       ? "mixed"
       : Number.isFinite(v)
         ? // SAFETY: Number.isFinite is true only for a number.
-          Math.round((v as number) * 100) / 100
+          round2(v as number)
         : v;
 
   const bare = (key: string) => key.split("#")[0];
@@ -277,7 +279,7 @@ export async function treeOf(roots: SceneNode[], owner?: string) {
         }),
       }),
       ...(n.type === "INSTANCE" && {
-        main: main && (main.parent?.type === "COMPONENT_SET" ? `${main.parent.name}/${main.name}` : main.name),
+        main: main && componentFullName(main),
         exposed: n.isExposedInstance,
         values: Object.fromEntries(
           Object.entries(n.componentProperties)
@@ -331,15 +333,6 @@ function propertiesOf<T extends Variable | VariableCollection | BaseStyle>(x: T)
   return out;
 }
 
-/** FNV-1a, enough to tell whether output changed. */
-function hash(text: string) {
-  let h = 0x811c9dc5;
-
-  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
-
-  return (h >>> 0).toString(16);
-}
-
 // Figma's REST JSON of a root holds every node property but vector paths. A flow a person starts is their work, not an edit.
 export async function fingerprintOf(roots: SceneNode[], owner: string, skip: ReadonlySet<string> = new Set()) {
   const mine = (x: VariableCollection | BaseStyle) => ownedBy(owner)(x) && !skip.has(x.id);
@@ -348,14 +341,9 @@ export async function fingerprintOf(roots: SceneNode[], owner: string, skip: Rea
   const page = roots[0]?.parent;
   const collections = (await figma.variables.getLocalVariableCollectionsAsync()).filter(mine);
   const owned = new Set(collections.map((c) => c.id));
+  const styles = (await localStyles()).filter(mine);
 
-  const styles = [
-    ...(await figma.getLocalTextStylesAsync()),
-    ...(await figma.getLocalPaintStylesAsync()),
-    ...(await figma.getLocalEffectStylesAsync()),
-  ].filter(mine);
-
-  return hash(
+  return fnv1a(
     JSON.stringify({
       rest: await Promise.all(roots.map((r) => r.exportAsync({ format: "JSON_REST_V1" }))),
       paths: nodes.flatMap((n) => (n.type === "VECTOR" ? [n.vectorNetwork] : [])),

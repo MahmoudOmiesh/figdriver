@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { isAbsolute, layoutOf, normalize, paintOrder, type Parent } from "../src/core/layout";
+import { gridCellCollisions, isAbsolute, layoutOf, normalize, paintOrder, type Parent } from "../src/core/layout";
 import type { Box, El, FrameEl, Pseudo } from "../src/core/snapshot";
 import { frame, STYLE, words } from "./fixture";
 
@@ -237,6 +237,23 @@ describe("grid cells", () => {
     expect(cellOf([30, 75, 40, 20])).toMatchObject({ cell: { row: 1, col: 0, h: "CENTER", v: "CENTER" } });
     expect(cellOf([160, 30, 50, 20])).toMatchObject({ cell: { row: 0, col: 1, h: "MAX", v: "MAX" } });
   });
+
+  test("overlapping grid items fall back to absolute positioning instead of colliding in one cell", () => {
+    const first = frame("a", [0, 0, 100, 50]);
+    const second = frame("b", [10, 10, 80, 30]);
+
+    const host = frame("grid", [0, 0, 210, 110], { display: "grid", gridCols: "100px 100px", gridRows: "50px 50px" }, [
+      first,
+      second,
+    ]);
+
+    const parent = inside(host);
+
+    expect(gridCellCollisions(host).has(first)).toBe(false);
+    expect(gridCellCollisions(host).has(second)).toBe(true);
+    expect(layoutOf(first, parent).place).toMatchObject({ positioning: "AUTO", cell: { row: 0, col: 0 } });
+    expect(layoutOf(second, parent).place).toMatchObject({ positioning: "ABSOLUTE", x: 10, y: 10 });
+  });
 });
 
 test("pseudo elements become children: a flow ::before first, the rest last, absolute ones absolute", () => {
@@ -294,6 +311,12 @@ test("paint order puts positioned boxes above static ones, then orders by z-inde
     "z1",
     "z2",
   ]);
+
+  const staticZ3 = frame("static-z3", [0, 0, 1, 1], { zIndex: "3" });
+  const staticZ1 = frame("static-z1", [0, 0, 1, 1], { zIndex: "1" });
+  expect(paintOrder(staticZ3, true)).toBe(3);
+  expect(paintOrder(staticZ3, true)).toBeGreaterThan(paintOrder(staticZ1, true));
+  expect(paintOrder(staticZ3, false)).toBe(-0.5);
 });
 
 test("rotation comes from a matrix transform, counterclockwise positive", () => {

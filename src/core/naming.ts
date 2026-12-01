@@ -87,7 +87,8 @@ export function textRole(el: El, parent: El | undefined, r: Run) {
   return "Text";
 }
 
-function shortHash(input: string) {
+/** 32-bit FNV-1a hex hash. */
+export function fnv1a(input: string) {
   let hash = 0x811c9dc5;
 
   for (let i = 0; i < input.length; i++) {
@@ -95,12 +96,12 @@ function shortHash(input: string) {
     hash = Math.imul(hash, 0x01000193);
   }
 
-  return (hash >>> 0).toString(16).padStart(8, "0");
+  return (hash >>> 0).toString(16);
 }
 
 /** Safe, bounded filename stem for a captured image URL, hashing inline data/blob URIs and overly long paths. */
 export function assetSlug(url: string, taken: Set<string>): string {
-  const hash = shortHash(url);
+  const hash = fnv1a(url).padStart(8, "0");
   let base: string;
 
   if (/^(data|blob):/i.test(url)) {

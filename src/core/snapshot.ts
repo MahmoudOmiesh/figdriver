@@ -1,85 +1,29 @@
-export type Snapshot = {
-  url: string;
-  viewport: [number, number];
-  tokens: Record<string, string>;
-  root: El;
-  assets: Record<string, Asset>;
-  embed?: string;
-};
+import { splitTop } from "./css";
+import type { El, FrameEl, TextEl } from "./types";
 
-export type Asset = { url: string; mime: string; size: [number, number] };
+export type {
+  Asset,
+  Box,
+  Capture,
+  El,
+  FrameEl,
+  ImageEl,
+  Pseudo,
+  Run,
+  Snapshot,
+  Style,
+  SvgEl,
+  TextEl,
+  Vars,
+} from "./types";
 
-export type Capture = { snapshot: Snapshot; bytes: Record<string, string>; skipped: { url: string; reason: string }[] };
-
-export type Box = [x: number, y: number, w: number, h: number];
-
-export type Style = {
-  display: string;
-  position: string;
-  zIndex: string;
-  flexDirection: string;
-  flexWrap: string;
-  justify: string;
-  align: string;
-  alignSelf: string;
-  flexGrow: string;
-  gap: [number, number];
-  pad: [number, number, number, number];
-  margin: [number, number, number, number];
-  maxWidth: string;
-  gridCols: string;
-  gridRows: string;
-  textAlign: string;
-  bg: string;
-  bgImage: string;
-  bgSize: string;
-  bgPos: string;
-  radius: [number, number, number, number];
-  border: [number, number, number, number];
-  borderColor: string;
-  borderStyle: string;
-  shadow: string;
-  opacity: number;
-  overflow: string;
-  transform: string;
-  backdrop: string;
-  objectFit: string;
-};
-
-export type Run = {
-  text: string;
-  weight: number;
-  size: number;
-  lineHeight: number;
-  letterSpacing: number;
-  color: string;
-  upper: boolean;
-  underline: boolean;
-  italic: boolean;
-};
-
-export type Vars = Record<string, string>;
-
-export type Pseudo = { which: "before" | "after"; box: Box; style: Style; flow: boolean; vars?: Vars };
-
-type Common = { tag: string; cls: string[]; box: Box; style: Style; label?: string; vars?: Vars };
-
-export type El =
-  | (Common & { kind: "frame"; children: El[]; pseudos: Pseudo[]; bgImages: string[] })
-  | (Common & { kind: "text"; runs: Run[]; content: Box })
-  | (Common & { kind: "image"; image: string })
-  | (Common & { kind: "svg"; svg: string });
-
-export type FrameEl = Extract<El, { kind: "frame" }>;
-
-export type TextEl = Extract<El, { kind: "text" }>;
-
-export type SvgEl = Extract<El, { kind: "svg" }>;
-
-export type ImageEl = Extract<El, { kind: "image" }>;
-
-export const selectorOf = (el: El) => el.tag + el.cls.map((c) => `.${c}`).join("");
+export const round = (v: number) => Math.round(v * 100) / 100;
+export const BLOCK_LEVEL = /^(block|flex|grid|table|list-item|flow-root)$/;
+export const selectorOf = (el: Pick<El, "tag" | "cls">) => el.tag + el.cls.map((c) => `.${c}`).join("");
 export const textOf = (el: TextEl) => el.runs.map((r) => r.text).join("");
+
+export const truncateList = (items: readonly string[], max: number, sep = ", ") =>
+  `${items.slice(0, max).join(sep)}${items.length > max ? `${sep}and ${items.length - max} more` : ""}`;
 
 export function walk(
   el: El,
@@ -93,4 +37,48 @@ export function walk(
   const own = el.cls.find((c) => c.includes("__")) ?? el.cls[0];
 
   for (const c of el.children) walk(c, visit, el, own ?? context);
+}
+
+/** Drop images and background-image URL layers whose assets could not be fetched. */
+export function withoutImages(e: FrameEl, missing: (name: string) => boolean): FrameEl;
+export function withoutImages(e: El, missing: (name: string) => boolean): El;
+export function withoutImages(e: El, missing: (name: string) => boolean): El {
+  if (e.kind === "image") {
+    if (!missing(e.image)) return e;
+
+    return {
+      tag: e.tag,
+      cls: e.cls,
+      box: e.box,
+      style: e.style,
+      label: e.label,
+      vars: e.vars,
+      kind: "frame",
+      children: [],
+      pseudos: [],
+      bgImages: [],
+    };
+  }
+
+  if (e.kind !== "frame") return e;
+  const children = e.children.map((c) => withoutImages(c, missing));
+
+  if (!e.bgImages.some(missing)) return { ...e, children };
+  let url = 0;
+  const keep = splitTop(e.style.bgImage).map((layer) => !layer.startsWith("url(") || !missing(e.bgImages[url++]));
+
+  const pick = (list: string, fallback: string) => {
+    const items = splitTop(list);
+
+    return keep.flatMap((ok, i) => (ok ? [items[i % items.length]] : [])).join(", ") || fallback;
+  };
+
+  const style = {
+    ...e.style,
+    bgImage: pick(e.style.bgImage, "none"),
+    bgSize: pick(e.style.bgSize, "auto"),
+    bgPos: pick(e.style.bgPos, "0% 0%"),
+  };
+
+  return { ...e, children, style, bgImages: e.bgImages.filter((n) => !missing(n)) };
 }

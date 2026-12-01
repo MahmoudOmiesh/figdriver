@@ -1,5 +1,5 @@
 import { fontStyle, foundationsOf, runKey, strokeWidth, svgColor } from "../core/foundations";
-import { isAbsolute, layoutOf, normalize, paintOrder, type Layout, type Parent, type Place } from "../core/layout";
+import { layoutOf, normalize, paintOrder, type Layout, type Parent, type Place } from "../core/layout";
 import { nameOf, textName } from "../core/naming";
 import type { Imported, ImportSummary } from "../core/protocol";
 import { reuseGap } from "../core/reuse";
@@ -105,12 +105,18 @@ function place(node: Built, el: El, layout: Layout) {
 // Only absolute children can move in the layer list without reflowing their siblings.
 function reorderAbsoluteChildren(f: FrameNode | ComponentNode, children: El[]) {
   const nodes = [...f.children];
-  const order = children.flatMap((c, i) => (isAbsolute(c) ? [] : [i]));
+  const isAbs = (i: number) => "layoutPositioning" in nodes[i] && nodes[i].layoutPositioning === "ABSOLUTE";
+
+  if (!children.some((_, i) => isAbs(i))) return;
+  const order = children.flatMap((_, i) => (isAbs(i) ? [] : [i]));
+
+  const flexOrGrid = f.layoutMode !== "NONE";
 
   const above = (a: number, b: number) =>
-    paintOrder(children[a]) > paintOrder(children[b]) || (paintOrder(children[a]) === paintOrder(children[b]) && a > b);
+    paintOrder(children[a], flexOrGrid) > paintOrder(children[b], flexOrGrid) ||
+    (paintOrder(children[a], flexOrGrid) === paintOrder(children[b], flexOrGrid) && a > b);
 
-  for (const i of children.flatMap((c, idx) => (isAbsolute(c) ? [idx] : []))) {
+  for (const i of children.flatMap((_, idx) => (isAbs(idx) ? [idx] : []))) {
     let pos = order.length;
 
     while (pos > 0 && above(order[pos - 1], i)) pos--;
@@ -389,6 +395,61 @@ function arrangeCanvas(
   return { ours: [landing, sections, components], source };
 }
 
+function resolvePageBackground(root: El, viewport: [number, number], kit: Kit): Paint[] {
+  let background: Paint[] = [
+    kit.solidOf(root.style.bg, root) ??
+      kit.solidOf("rgb(255, 255, 255)", root) ?? { type: "SOLID", color: { r: 1, g: 1, b: 1 } },
+  ];
+
+  walk(root, (el) => {
+    const bg = el.box[2] >= viewport[0] && el.box[3] >= viewport[1] - 1 && kit.solidOf(el.style.bg, el);
+
+    if (bg) background = [bg];
+  });
+
+  return background;
+}
+
+function buildImportSummary(
+  kit: Kit,
+  ours: SectionNode[],
+  root: El,
+  reached: Set<El>,
+  fallbacks: { rule: string; reason: string }[],
+  unknownTextProperties: string[],
+  warnings: Set<string>,
+): ImportSummary {
+  const all = ours.flatMap((s) => s.findAll(() => true));
+  const dropped = droppedContent(root, reached);
+  kit.flushGuessWarnings();
+
+  return {
+    variables: kit.variableCount,
+    textStyles: kit.textStyleCount,
+    effectStyles: kit.effectStyleCount,
+    components: all.filter((n) => n.type === "COMPONENT").length,
+    componentSets: all.filter((n) => n.type === "COMPONENT_SET").length,
+    instances: all.filter((n) => n.type === "INSTANCE" && !insideInstance(n)).length,
+    fallbacks: fallbacks.length,
+    fallbackRules: [...new Set(fallbacks.map((f) => f.rule))],
+    fallbackReasons: [...new Set(fallbacks.map((f) => `${f.rule}: ${f.reason}`))],
+    unknownTextProperties,
+    dropped: dropped.sections,
+    lost: dropped.elements,
+    warnings: [...warnings, ...dropped.sections, ...dropped.elements],
+  };
+}
+
+async function loadFontMatcher(font: string) {
+  const fontStyles = (await figma.listAvailableFontsAsync())
+    .filter((f) => f.fontName.family === font)
+    .map((f) => f.fontName.style);
+
+  const squash = (s: string) => s.replace(/\s/g, "").toLowerCase();
+
+  return (r: Run) => fontStyles.find((s) => squash(s) === squash(fontStyle(r))) ?? fontStyle(r);
+}
+
 async function importInto(
   spec: ImportSpec,
   root: El,
@@ -400,13 +461,7 @@ async function importInto(
   const { libraryRules, sectionRules, assignments } = rules;
   const warnings = new Set(rules.warnings);
   const font = spec.font ?? "Inter";
-
-  const fontStyles = (await figma.listAvailableFontsAsync())
-    .filter((f) => f.fontName.family === font)
-    .map((f) => f.fontName.style);
-
-  const squash = (s: string) => s.replace(/\s/g, "").toLowerCase();
-  const styleOf = (r: Run) => fontStyles.find((s) => squash(s) === squash(fontStyle(r))) ?? fontStyle(r);
+  const styleOf = await loadFontMatcher(font);
 
   const foundations = foundationsOf(spec, root, font, styleOf);
   await Promise.all(
@@ -480,10 +535,13 @@ async function importInto(
     for (const [i, c] of el.children.entries()) {
       const child = await build(c, self, [...path, i], scope);
       const cell = child.layout.place.positioning === "AUTO" ? child.layout.place.cell : undefined;
+      const gridRows = f.layoutMode === "GRID" && !cell ? f.gridRowCount : undefined;
 
       if (cell) f.appendChildAt(child.node, cell.row, cell.col);
       else f.appendChild(child.node);
       place(child.node, c, child.layout);
+
+      if (gridRows !== undefined && f.gridRowCount > gridRows) f.gridRowCount = gridRows;
     }
 
     reorderAbsoluteChildren(f, el.children);
@@ -670,15 +728,7 @@ async function importInto(
 
   for (const rule of [...libraryRules, ...sectionRules]) resolved.set(rule, await ensureRule(rule));
 
-  let background: Paint[] = [{ type: "SOLID", color: { r: 1, g: 1, b: 1 } }];
-  walk(root, (el) => {
-    const bg =
-      el.box[2] >= spec.snapshot.viewport[0] &&
-      el.box[3] >= spec.snapshot.viewport[1] - 1 &&
-      kit.solidOf(el.style.bg, el);
-
-    if (bg) background = [bg];
-  });
+  const background = resolvePageBackground(root, spec.snapshot.viewport, kit);
 
   const frameOf = async (name: string, els: typeof sectionEls, width: number) => {
     const page = tag(figma.createFrame());
@@ -729,27 +779,10 @@ async function importInto(
 
   if (spec.links) await linkScreens(spec.name, spec.links, pages, sectionRules, resolved);
 
-  const all = ours.flatMap((s) => s.findAll(() => true));
-  const dropped = droppedContent(root, reached);
-  kit.flushGuessWarnings();
-
-  const summary: ImportSummary = {
-    variables: kit.variableCount,
-    textStyles: kit.textStyleCount,
-    effectStyles: kit.effectStyleCount,
-    components: all.filter((n) => n.type === "COMPONENT").length,
-    componentSets: all.filter((n) => n.type === "COMPONENT_SET").length,
-    instances: all.filter((n) => n.type === "INSTANCE" && !insideInstance(n)).length,
-    fallbacks: fallbacks.length,
-    fallbackRules: [...new Set(fallbacks.map((f) => f.rule))],
-    fallbackReasons: [...new Set(fallbacks.map((f) => `${f.rule}: ${f.reason}`))],
-    unknownTextProperties,
-    dropped: dropped.sections,
-    lost: dropped.elements,
-    warnings: [...warnings, ...dropped.sections, ...dropped.elements],
+  return {
+    summary: buildImportSummary(kit, ours, root, reached, fallbacks, unknownTextProperties, warnings),
+    source,
   };
-
-  return { summary, source };
 }
 
 type Slot = Omit<Options, "hook"> & { calls: (() => Promise<Imported>)[] };
