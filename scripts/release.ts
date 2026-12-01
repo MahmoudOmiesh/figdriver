@@ -267,6 +267,7 @@ function main(): void {
 
   console.log(`Preparing release ${tag} (from ${current}, npm dist-tag: ${distTag})...`);
   runInherited("bun", ["run", "check"]);
+  runInherited("bun", ["run", "smoke"]);
   runInherited("npm", ["pack", "--dry-run"]);
 
   if (dryRun) {

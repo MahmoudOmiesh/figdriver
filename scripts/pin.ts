@@ -17,14 +17,10 @@ process.chdir(resolve(import.meta.dir, ".."));
 mkdirSync(dir, { recursive: true });
 
 const figwright = (...args: string[]) => Bun.$`bun cli/main.ts ${args}`.quiet();
-const wipe = await Bun.build({ entrypoints: ["scripts/scratch.ts"], format: "iife", target: "browser" });
-
-await Bun.write("dist/scratch.js", wipe.outputs[0]);
 
 for (const design of designs) {
   const name = basename(design);
-  await figwright("eval", "dist/scratch.js");
-  await figwright("eval", "-e", "figwrightWipe");
+  await figwright("eval", "scripts/scratch.ts");
   // A run that fails its audit still builds, and that output is what gets recorded.
   const run = await figwright("run", design).nothrow();
   await Bun.write(`${dir}/${name}.json`, (await figwright("tree")).stdout);

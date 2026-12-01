@@ -1,12 +1,10 @@
-# Contributing to figwright
-
-Thanks for contributing to `figwright`.
+# Contributing
 
 ## Prerequisites
 
-- [Bun](https://bun.sh) (used for development, linting, formatting, and tests)
-- Node.js 22.1 or later (runtime target for the published CLI and `smoke` tests)
-- A Chromium-based browser and a scratch Figma file (only needed for `pin` and `e2e` runs)
+- [Bun](https://bun.sh) for development, linting, formatting, and unit tests
+- Node.js 22.1+ for the published CLI and `smoke` tests
+- A Chromium-based browser and scratch Figma file for `pin` and `e2e`
 
 ## Setup
 
@@ -17,39 +15,19 @@ bun install
 bun run check
 ```
 
-Run the CLI locally during development with:
-
-```bash
-bun run --silent figwright --help
-```
+Run the CLI locally with `bun cli/main.ts --help` (or `bun run --silent figwright --help`).
 
 ## Verification
 
-Before opening a pull request:
-
-1. Run `bun run check` (`typecheck` across all 5 `tsconfig.*.json` boundaries, `oxlint`, `oxfmt --check`, and `bun test`). Fix lint issues in code rather than disabling rules.
-2. Run `bun run smoke` if you changed packaging, `prepack` bundling, `package.json` exports, or CLI entrypoints.
-3. Update [README.md](README.md) and [skills/figwright/](skills/figwright/) in the same PR when changing any command, flag, or user-facing behavior, and add a bullet under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md).
-4. See [AGENTS.md](AGENTS.md) for runtime boundary rules and when to run `pin` or `e2e` against a scratch Figma file.
+1. Run `bun run check` (`typecheck`, `oxlint`, `oxfmt --check`, `bun test`). Fix lint issues in code rather than disabling rules.
+2. Run `bun run smoke` after packaging, bundling, `package.json` export, or CLI entrypoint changes.
+3. Update [README.md](README.md), [skills/figwright/](skills/figwright/), and `## Unreleased` in [CHANGELOG.md](CHANGELOG.md) when changing commands, flags, or behavior.
+4. See [AGENTS.md](AGENTS.md) for runtime boundaries and when to run `pin` or `e2e`.
 
 ## Releasing (maintainers)
 
-Releases are published automatically from GitHub Actions ([.github/workflows/release.yml](.github/workflows/release.yml)) using npm Trusted Publishing (OIDC) with SLSA provenance whenever a `v*` tag is pushed.
+[.github/workflows/release.yml](.github/workflows/release.yml) publishes to npm with Trusted Publishing (OIDC) and SLSA provenance when a `v*` tag is pushed.
 
-1. Move entries in [CHANGELOG.md](CHANGELOG.md) from `## Unreleased` into a new `## X.Y.Z` heading and commit on `main`.
-2. Preview the release:
-
-   ```bash
-   bun run release patch --dry-run
-   # or: minor, major, or explicit semver like 0.2.0-beta.1
-   ```
-
-3. Cut the release commit and annotated tag:
-
-   ```bash
-   bun run release patch
-   git show HEAD
-   git push origin main --follow-tags
-   ```
-
-   Pass `--push` to push immediately after the local checks pass. Prerelease versions (for example `0.2.0-beta.1`) automatically publish under the matching npm dist-tag (`beta`) and are marked as prereleases on GitHub.
+1. Move entries in [CHANGELOG.md](CHANGELOG.md) from `## Unreleased` under `## X.Y.Z` and commit on `main`.
+2. Preview: `bun run release patch --dry-run` (also accepts `minor`, `major`, or explicit semver like `0.2.0-beta.1`).
+3. Cut commit and tag: `bun run release patch` (pass `--push` to push immediately, or review `git show HEAD` and run `git push origin main --follow-tags`). Prereleases publish under their matching npm dist-tag (e.g., `beta`) and as GitHub prereleases.
