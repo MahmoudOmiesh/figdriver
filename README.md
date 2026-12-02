@@ -44,13 +44,19 @@ Log in once in the browser window that opens. After that, inspect, edit, and scr
 npx figwright inspect
 npx figwright inspect --page "Cover" --depth 2
 npx figwright inspect --node 1:23 --depth 3
+npx figwright inspect --node 1:23 --include prototype,handoff --expand-instances
 npx figwright inspect --css tokens.css
+npx figwright find --type INSTANCE --component Button --page all
+npx figwright tokens export tokens.json
+npx figwright tokens import tokens.css --collection Brand --dry-run
 npx figwright eval --read-only -e 'figma.currentPage.selection.map((n) => n.name)'
 npx figwright eval ./script.ts
 npx figwright shot out/frame.png 1:23
 npx figwright shot out/ --node 1:23 --node 1:24
 npx figwright shot out/ --selection
 ```
+
+`inspect` reads FigJam stickies, connectors, shapes, and tables and Slides grids too, and `doctor` lists what the open editor (Figma, FigJam, Dev Mode, Slides, or Buzz) can do. `tokens` exports color and number variables as CSS custom properties, a Tailwind v4 `@theme`, or W3C design tokens (DTCG JSON), and imports CSS or DTCG files back into a variable collection.
 
 Run `npx figwright --help` for node-id formats, `eval` scoping and `.ts` bundling, `--wait`/`--timeout`, console log streaming, and environment variables. Install locally with `npm install -D figwright` to get TypeScript types for design specs.
 
@@ -75,7 +81,8 @@ A rerun replaces earlier output only when the new build is clean, prior output i
 | Command                                        | Purpose                                                                          |
 | ---------------------------------------------- | -------------------------------------------------------------------------------- |
 | `browser`, `tabs`, `open`, `close`, `doctor`   | Start or stop the browser, manage tabs, and verify file access                   |
-| `inspect`, `eval`, `shot`, `export`            | Read layers, run Plugin API scripts, and export PNGs                             |
+| `inspect`, `find`, `tokens`                    | Read layers, find them by name, type, text, or component, and sync variables     |
+| `eval`, `shot`, `export`                       | Run Plugin API scripts and export PNGs                                           |
 | `capture`, `outline`, `run`, `parity`, `audit` | Capture a web page or Make embed, rebuild it in Figma, and audit or diff results |
 | `build`, `tree`                                | Bundle an offline plugin or dump stable JSON for engine diffs                    |
 

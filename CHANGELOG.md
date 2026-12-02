@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Fixed `inspect --css` swapping aliases between variables that share a name across collections (a color aliasing a number of the same name), and pointing `var()` at a variable another one already exported as: aliases now follow the target's id. Variables export as the property their WEB code syntax names, and `--css` takes `--collection` and `--strict`.
+- Added `tokens export` (CSS, Tailwind v4 `@theme`, or W3C DTCG JSON) and `tokens import` (CSS or DTCG, with `--dry-run`), which upserts variables into a collection, adds modes, and binds aliases.
+- Added `find`, listing layers by name, type, text, or instance main component on the current page, a named page, every page, or under a node.
+- Added `inspect --include prototype,handoff,variables,text-runs,grids,vectors|all` and `--expand-instances`, FigJam sticky, connector, shape, and table and Slides grid fields, variable code syntax, page prototype flows, and instance-swap preferred values. Read commands no longer load every page to list figwright output; only `doctor` does.
+- Accepted `/buzz/` and `/site/` file URLs, and made `doctor` report the page count, what the editor can do (`capabilities`), and a warning when a Figma file has no spare page for `run` on the Starter plan.
+
 - Imported multi-layer, inset, and spread `box-shadow`s as effect styles, `radial-gradient` and `conic-gradient` backgrounds, `filter: blur()` as a layer blur, and `mix-blend-mode` as Figma blend modes, and stopped warning about `background: none` layers.
 - Captured each text run's font family, strikethrough, and link, building per-family text styles (with a fallback warning when Figma lacks a family), `STRIKETHROUGH` decorations, and hyperlinks, and captured `[data-theme]`, `.dark`, and `prefers-color-scheme: dark` token overrides as color variable modes, with a warning on plans limited to one mode. Color variables carry `var(--token)` WEB code syntax.
 - Imported multi-color, large, gradient, or text SVGs as vector frames in their own colors instead of flattening them into one-color icon components, and listed every distinct icon in an `outline` footer.

@@ -7,8 +7,9 @@ import type { Snapshot } from "../src/core/snapshot";
 import { buildDesign } from "./bundle";
 import { runCapture } from "./capture";
 import { runBrowser, runClose, runDoctor, runOpen, runTabs } from "./commands/browser";
-import { runAudit, runExport, runInspect, runShot, runTree } from "./commands/read";
+import { runAudit, runExport, runFind, runInspect, runShot, runTree } from "./commands/read";
 import { runDesign, runEval } from "./commands/run";
+import { runTokens } from "./commands/tokens";
 import { outline } from "./outline";
 import { runParity } from "./parity";
 import type { BuildResult, ErrorResult, Result, VersionResult } from "./result";
@@ -33,18 +34,32 @@ const OPTIONS = {
   node: { type: "string", multiple: true },
   selection: { type: "boolean" },
   css: { type: "string" },
+  include: { type: "string" },
+  "expand-instances": { type: "boolean" },
+  collection: { type: "string" },
+  strict: { type: "boolean" },
+  format: { type: "string" },
+  "dry-run": { type: "boolean" },
+  name: { type: "string" },
+  type: { type: "string" },
+  text: { type: "string" },
+  component: { type: "string" },
+  limit: { type: "string" },
   file: { type: "string" },
   help: { type: "boolean", short: "h" },
   version: { type: "boolean", short: "v" },
 } as const;
 
-const NUMBERS: ReadonlyMap<"depth" | "scale" | "timeout" | "viewport", readonly [string, (value: string) => boolean]> =
-  new Map([
-    ["depth", ["a whole number, such as 3", (v) => /^\d+$/.test(v)]],
-    ["scale", ["a number above 0, such as 2", (v) => Number(v) > 0 && Number.isFinite(Number(v))]],
-    ["timeout", ["a number above 0, such as 120", (v) => Number(v) > 0 && Number.isFinite(Number(v))]],
-    ["viewport", ["WIDTHxHEIGHT, such as 1440x900", (v) => /^[1-9]\d*x[1-9]\d*$/.test(v)]],
-  ]);
+const NUMBERS: ReadonlyMap<
+  "depth" | "limit" | "scale" | "timeout" | "viewport",
+  readonly [string, (value: string) => boolean]
+> = new Map([
+  ["depth", ["a whole number, such as 3", (v) => /^\d+$/.test(v)]],
+  ["limit", ["a whole number above 0, such as 50", (v) => /^[1-9]\d*$/.test(v)]],
+  ["scale", ["a number above 0, such as 2", (v) => Number(v) > 0 && Number.isFinite(Number(v))]],
+  ["timeout", ["a number above 0, such as 120", (v) => Number(v) > 0 && Number.isFinite(Number(v))]],
+  ["viewport", ["WIDTHxHEIGHT, such as 1440x900", (v) => /^[1-9]\d*x[1-9]\d*$/.test(v)]],
+]);
 
 type ParsedFlags = ReturnType<typeof parse>["values"];
 
@@ -197,13 +212,45 @@ export const COMMANDS = {
     run: ([path], { flags }) => runEval(path, flags),
   },
   inspect: {
-    args: `[(--node id... | --page name|id | --selection) [--depth 3] | --css file] ${FILE} [--wait] [--json]`,
+    args: `[(--node id... | --page name|id | --selection) [--depth 3] [--include sections] [--expand-instances] | --css file [--collection name|id] [--strict]] ${FILE} [--wait] [--json]`,
     most: 0,
-    flags: ["node", "page", "selection", "depth", "css", "file", "wait", "json"],
+    flags: [
+      "node",
+      "page",
+      "selection",
+      "depth",
+      "include",
+      "expand-instances",
+      "css",
+      "collection",
+      "strict",
+      "file",
+      "wait",
+      "json",
+    ],
     about:
-      "Read any Figma file you can edit as JSON: its pages, variables with each mode's value, text, paint and effect styles, and components with their properties and ids. " +
-      "--node (repeatable), --page <name|id>, or --selection prints those layers as a tree instead, --depth levels deep. --css writes the color and number variables to a file as CSS custom properties.",
+      "Read any Figma, FigJam, or Slides file you can open as JSON: its pages and prototype flows, variables with each mode's value and code syntax, text, paint and effect styles, and components with their properties and ids. " +
+      "--node (repeatable), --page <name|id>, or --selection prints those layers as a tree instead, --depth levels deep; --expand-instances descends into instances, and --include adds prototype, handoff, variables, text-runs, grids, vectors, or all (comma-separated). " +
+      "Stickies, connectors, shapes, tables, and slides always describe themselves. --css writes the color and number variables to a file as CSS custom properties, of one --collection, failing with --strict when any is left out.",
     run: (_, { flags, say }) => runInspect(flags, say),
+  },
+  find: {
+    args: `(--name text | --type TYPE[,TYPE] | --text text | --component name)... [--page name|id|all | --node id] [--limit 50] ${FILE} [--wait] [--json]`,
+    most: 0,
+    flags: ["name", "type", "text", "component", "page", "node", "limit", "file", "wait", "json"],
+    about:
+      "List the layers that match every filter, one per line with id, type, and path: --name, --text (text, sticky, and shape content), and --component (an instance's main) match any part, case aside; --type matches node types exactly. " +
+      "Searches the current page, or --page (all for every page), or under --node, and lists the first --limit matches.",
+    run: (_, { flags, say }) => runFind(flags, say),
+  },
+  tokens: {
+    args: `(export <out-file> [--format css|tailwind|dtcg] [--collection name|id] [--strict] | import <in-file> [--format css|dtcg] [--collection name] [--dry-run]) ${FILE} [--wait] [--json]`,
+    most: 2,
+    flags: ["format", "collection", "strict", "dry-run", "file", "wait", "json"],
+    about:
+      "export writes the color and number variables as CSS custom properties, a Tailwind v4 @theme, or W3C design tokens (dtcg, the default for .json). " +
+      "import upserts a CSS or DTCG file's tokens into the --collection (by default the file's own, or Tokens), adding modes, and writes, so it needs --file or FIGWRIGHT_FILE; --dry-run says what it would change instead.",
+    run: ([action, path], { flags, say }) => runTokens(action, path, flags, say),
   },
   tree: {
     args: `${FILE} [--wait]`,
@@ -232,7 +279,7 @@ export const usage = () =>
     "",
     ...Object.entries(COMMANDS).flatMap(([name, c]) => [`  ${`${name} ${c.args}`.trimEnd()}`, `      ${c.about}`]),
     "",
-    "--file takes a Figma file's URL or key, matched exactly. FIGWRIGHT_FILE does the same. run and eval (without --read-only) write, so they need one.",
+    "--file takes a Figma file's URL or key, matched exactly. FIGWRIGHT_FILE does the same. run, eval (without --read-only), and tokens import (without --dry-run) write, so they need one.",
     "The other commands read, and without one take the only Figma file open in the debugging browser.",
     "Node ids accept 1:23, 1-23, or a Figma layer URL with ?node-id=... .",
     "console.* logs from run and eval stream to stderr as [figma] lines.",

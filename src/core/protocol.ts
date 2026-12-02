@@ -53,7 +53,8 @@ export type Imported = ImportSummary & {
   output: string[];
 };
 
-export type Value = string | number | boolean | { alias: string };
+/** An alias names its target and, when read from a file, carries its id, so two variables of one name never swap. */
+export type Value = string | number | boolean | { alias: string; id?: string };
 
 export type Collection = {
   name: string;
@@ -65,6 +66,7 @@ export type Collection = {
     type: "BOOLEAN" | "COLOR" | "EASING" | "FLOAT" | "STRING" | "TIMING";
     values: Record<string, Value>;
     scopes?: string[];
+    codeSyntax?: { WEB?: string; ANDROID?: string; iOS?: string };
   }[];
 };
 
@@ -83,7 +85,12 @@ export type EffectSummary = {
 
 export type Inventory = {
   file: string;
-  pages: { name: string; id: string; children?: { name: string; id: string; type: string }[] }[];
+  pages: {
+    name: string;
+    id: string;
+    children?: { name: string; id: string; type: string }[];
+    flows?: { name: string; nodeId: string }[];
+  }[];
   collections: Collection[];
   styles: {
     text: {
@@ -107,7 +114,10 @@ export type Inventory = {
     id: string;
     page: string;
     description?: string;
-    properties?: Record<string, { type: string; default: string | boolean; options?: string[] }>;
+    properties?: Record<
+      string,
+      { type: string; default: string | boolean; options?: string[]; preferredValues?: { type: string; key: string }[] }
+    >;
     variants?: { name: string; id: string }[];
   }[];
 };
@@ -141,8 +151,108 @@ export type Layer = {
   font?: [string, string, number | "MIXED"];
   main?: { name: string; id: string; remote?: true };
   properties?: Record<string, string | boolean>;
+  /** With --include prototype. */
+  reactions?: {
+    trigger: string;
+    actions: { type: string; destination?: string; navigation?: string; transition?: string }[];
+  }[];
+  overflow?: string;
+  /** With --include handoff. */
+  devStatus?: { type: string; description?: string };
+  annotations?: { label?: string; properties?: string[] }[];
+  devResources?: { name: string; url: string }[];
+  /** With --include variables: each collection's name mapped to the mode the layer sets for it. */
+  explicitModes?: Record<string, string>;
+  /** With --include text-runs. */
+  runs?: {
+    start: number;
+    end: number;
+    font?: [string, string, number];
+    style?: string;
+    fills?: PaintSummary[];
+    decoration?: string;
+    link?: string;
+  }[];
+  /** With --include grids. */
+  layoutGrids?: object[];
+  constraints?: { horizontal: string; vertical: string };
+  clipsContent?: boolean;
+  blendMode?: string;
+  rotation?: number;
+  bounds?: { minW?: number; maxW?: number; minH?: number; maxH?: number };
+  dashPattern?: number[];
+  strokeAlign?: string;
+  /** With --include vectors. */
+  vectorPaths?: string[];
+  /** FigJam and Slides nodes describe themselves without --include. */
+  sticky?: { text: string; authorVisible?: boolean; authorName?: string };
+  connector?: { text?: string; start?: string; end?: string };
+  /** A FigJam shape with text: `kind` is its shape type, such as ROUNDED_RECTANGLE. */
+  diagram?: { kind: string; text: string };
+  table?: { rows: number; cols: number; cells?: string[][] };
+  slide?: { skipped?: boolean; row?: number; col?: number };
   children?: Layer[];
   childCount?: number;
+};
+
+export type InspectInclude = "prototype" | "handoff" | "variables" | "text-runs" | "grids" | "vectors" | "all";
+
+export type InspectOptions = { include?: InspectInclude[]; expandInstances?: boolean };
+
+/** Filters are ANDed. `page` is a page's name or id, or "all"; without `page` or `node` the current page is searched. */
+export type FindQuery = {
+  page?: string;
+  node?: string;
+  name?: string;
+  type?: string;
+  text?: string;
+  component?: string;
+  limit?: number;
+};
+
+/** `path` is the names of the layer's ancestors below its page and its own, joined with " / ". */
+export type FindMatch = {
+  id: string;
+  type: string;
+  name: string;
+  page: string;
+  path: string;
+  size?: [number, number];
+  text?: string;
+  main?: string;
+  properties?: Record<string, string | boolean>;
+};
+
+export type FindResults = { matches: FindMatch[]; total: number; truncated: boolean };
+
+export type EditorCapabilities = {
+  write: boolean;
+  variables: boolean;
+  components: boolean;
+  slides: boolean;
+  figjam: boolean;
+  devMode: boolean;
+  buzz: boolean;
+};
+
+/** A color is #rrggbb or #rrggbbaa; an alias names a variable of the plan or, failing that, any local variable of its type. */
+export type TokenImportVariable = {
+  name: string;
+  type: "COLOR" | "FLOAT";
+  values: Record<string, string | number | { alias: string }>;
+  scopes?: string[];
+  codeSyntaxWeb?: string;
+};
+
+/** `modes[0]` fills the collection's default mode, whatever its name; other modes match existing ones by name or are added. */
+export type TokenImportPlan = { collection: string; modes: string[]; variables: TokenImportVariable[] };
+
+export type TokenImportSummary = {
+  collection: string;
+  created: number;
+  updated: number;
+  modes: string[];
+  warnings: string[];
 };
 
 export type ActiveUserRef = { id: string | null; name: string; sessionId: number };
@@ -154,7 +264,10 @@ export type TabStatus = {
   missing: string | null;
   me: string | null;
   users: string[] | null;
+  /** Empty unless asked for: listing owners loads every page. */
   owners: string[];
+  pageCount: number;
+  capabilities: EditorCapabilities;
 };
 
 export type ScreenShot = { name: string; id: string; png: string };
@@ -185,7 +298,7 @@ export type DesignTree = {
 };
 
 export type InspectApi = {
-  status(page?: string | null, missing?: boolean): Promise<TabStatus>;
+  status(page?: string | null, missing?: boolean, includeOwners?: boolean): Promise<TabStatus>;
   audit(design: string | null, rules?: AuditRules): Promise<OwnedAudit>;
   screens(design: string | null, scale: number): Promise<ScreenShot[]>;
   pageFrames(page: string | null, scale: number): Promise<PageFrames>;
@@ -193,6 +306,8 @@ export type InspectApi = {
   sections(ids: string[]): Promise<SectionShot[]>;
   tree(): Promise<DesignTree>;
   inventory(): Promise<Inventory>;
-  layers(ids: string[], selection: boolean, depth: number): Promise<Layer[]>;
-  pageLayers(page: string, depth: number): Promise<PageLayers>;
+  layers(ids: string[], selection: boolean, depth: number, options?: InspectOptions): Promise<Layer[]>;
+  pageLayers(page: string, depth: number, options?: InspectOptions): Promise<PageLayers>;
+  find(query: FindQuery): Promise<FindResults>;
+  importTokens(plan: TokenImportPlan): Promise<TokenImportSummary>;
 };

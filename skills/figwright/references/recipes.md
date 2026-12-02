@@ -10,12 +10,14 @@ npx figwright eval --read-only -e 'figma.currentPage.children.map((n) => [n.id, 
 
 ## Export variables as CSS custom properties
 
-`npx figwright inspect --css tokens.css` exports color and number variables:
+`npx figwright inspect --css tokens.css` (or `npx figwright tokens export tokens.css`) exports color and number variables:
 
-- Names lowercase and collapse non-alphanumeric runs (other than `-` and `_`) into `-` (`palette/Primary 500` becomes `--palette-primary-500`).
+- A variable whose WEB code syntax names a custom property (`var(--brand)` or `--brand`) exports as that property. Other names lowercase and collapse non-alphanumeric runs (other than `-` and `_`) into `-` (`palette/Primary 500` becomes `--palette-primary-500`). When two variables export as one property, the first keeps it and the other is left out with a warning.
 - Default mode exports under `:root`; other modes export under `[data-theme="<slugged-mode>"]`.
-- Aliases emit `var(--...)` when the target is exported, inline local unexported values, and skip external library aliases with a warning.
+- Aliases follow the target's id, so variables sharing a name in different collections never swap. They emit `var(--...)` when the target is exported, inline the value of a target left out (such as one in a collection `--collection` skips), and skip external library aliases with a warning. `--strict` fails instead of leaving any variable out.
 - Number variables receive `px` unless scoped exclusively to `FONT_WEIGHT` or `OPACITY`.
+- `tokens export --format tailwind` writes the default mode under `@theme`, prefixing colors with `--color-` and single-scope numbers with their Tailwind namespace (`--radius-`, `--spacing-`, `--text-`). `--format dtcg` writes a group per collection, with each mode and the variable id under `$extensions["com.figwright"]`.
+- `tokens import` reads `:root`/`@theme` as the default mode and `[data-theme="<mode>"]` as other modes (matched to existing modes case-insensitively), or DTCG `color`, `dimension`, and `number` tokens with `{path}` aliases. It updates variables of the same name or the same CSS property, so a CSS export imports back onto its variables, and converts `rem` at 16px.
 
 ## Change text while preserving mixed styles
 

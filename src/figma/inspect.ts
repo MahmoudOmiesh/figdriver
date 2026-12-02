@@ -1,7 +1,9 @@
 import type {
   ActiveUserRef,
-  InspectApi,
   AuditRules,
+  EditorCapabilities,
+  InspectApi,
+  InspectOptions,
   OwnedAudit,
   PageFrames,
   PageLayers,
@@ -11,8 +13,9 @@ import type {
 } from "../core/protocol";
 import { otherUsers } from "../core/users";
 import { ownerOf, read } from "./owned";
-import { inventory, layers } from "./read";
+import { findNodes, inventory, layers, resolvePage } from "./read";
 import { auditOf, treeOf } from "./review";
+import { importTokens } from "./tokens";
 
 async function ownedRoots(design: string | null) {
   const roots: SceneNode[] = [];
@@ -49,30 +52,33 @@ function users(me: ActiveUserRef | null) {
   }
 }
 
-function resolvePage(page: string, missing: boolean): PageNode | null {
-  const pages = figma.root.children.map((p) => `"${p.name}" (${p.id})`).join(", ");
-  const matches = figma.root.children.filter((p) => p.id === page || p.name === page);
+/** What the open editor can do, by its type and the API it exposes. Dev Mode reads only. */
+function capabilitiesOf(): EditorCapabilities {
+  const editor = figma.editorType;
 
-  if (matches.length > 1)
-    throw new Error(`Several pages are named "${page}". Pass one's id to --page instead: ${pages}`);
-
-  if (!matches.length && (!missing || /^\d+:\d+$/.test(page)))
-    throw new Error(`The file has no page "${page}". Its pages: ${pages}`);
-
-  return matches[0] ?? null;
+  return {
+    write: editor !== "dev",
+    variables: "variables" in figma,
+    components: editor === "figma" && "createComponent" in figma,
+    slides: editor === "slides" && "createSlide" in figma,
+    figjam: editor === "figjam" && "createSticky" in figma,
+    devMode: editor === "dev",
+    buzz: editor === "buzz" && "buzz" in figma,
+  };
 }
 
-async function status(page: string | null = null, missing = false): Promise<TabStatus> {
+/** `includeOwners` lists what figwright built, which loads every page, so only commands that report it ask. */
+async function status(page: string | null = null, missing = false, includeOwners = true): Promise<TabStatus> {
   let absent: string | null = null;
 
   if (page !== null) {
     const target = resolvePage(page, missing);
 
-    if (target) await figma.setCurrentPageAsync(target);
-    else absent = page;
+    if (!target) absent = page;
+    else if (target !== figma.currentPage) await figma.setCurrentPageAsync(target);
   }
 
-  const owners = [...new Set((await ownedRoots(null)).map(ownerOf))];
+  const owners = includeOwners ? [...new Set((await ownedRoots(null)).map(ownerOf))] : [];
   const me = currentUser();
 
   return {
@@ -83,6 +89,8 @@ async function status(page: string | null = null, missing = false): Promise<TabS
     me: me?.name ?? null,
     users: users(me),
     owners,
+    pageCount: figma.root.children.length,
+    capabilities: capabilitiesOf(),
   };
 }
 
@@ -176,16 +184,29 @@ async function sections(ids: string[]): Promise<SectionShot[]> {
   return out;
 }
 
-async function pageLayers(page: string, depth: number): Promise<PageLayers> {
+async function pageLayers(page: string, depth: number, options?: InspectOptions): Promise<PageLayers> {
   const target = resolvePage(page, false);
 
   if (!target) throw new Error(`The file has no page "${page}".`);
 
-  return { page: { name: target.name, id: target.id }, layers: await layers([target.id], false, depth) };
+  return { page: { name: target.name, id: target.id }, layers: await layers([target.id], false, depth, options) };
 }
 
 const tree = async () => treeOf(await ownedRoots(null));
 
-const api: InspectApi = { status, audit, screens, pageFrames, nodes, sections, tree, inventory, layers, pageLayers };
+const api: InspectApi = {
+  status,
+  audit,
+  screens,
+  pageFrames,
+  nodes,
+  sections,
+  tree,
+  inventory,
+  layers,
+  pageLayers,
+  find: findNodes,
+  importTokens,
+};
 
 Object.assign(globalThis, { figwright: api });

@@ -164,8 +164,14 @@ describe("browser and target security", () => {
       "https://figma.com/file/AbC123/Old",
       "https://www.figma.com/board/AbC123/Jam",
       "https://www.figma.com/make/AbC123/App",
+      "https://www.figma.com/slides/AbC123/Deck",
+      "https://www.figma.com/buzz/AbC123/Assets",
+      "https://www.figma.com/site/AbC123/Site",
     ])
       expect(isFigmaFile(url)).toBe(true);
+
+    expect(fileKeyOf("https://www.figma.com/buzz/AbC123/Assets?node-id=1-2")).toBe("AbC123");
+    expect(parseNodeId("https://www.figma.com/site/AbC123/Site?node-id=4-5")).toBe("4:5");
 
     for (const url of [
       "https://evil.example/?x=figma.com/design/AbC123",
@@ -354,6 +360,61 @@ describe("CLI contract", () => {
         ok: false,
         error: expect.stringMatching(/No debugging browser on port 1/),
       });
+    }
+  });
+
+  test("validates find, tokens, and inspect --include flags before touching the browser", () => {
+    const dir = mkdtempSync(join(tmpdir(), "fw-tokens-"));
+    const tokens = join(dir, "tokens.css");
+    const empty = join(dir, "empty.css");
+    writeFileSync(tokens, ":root { --brand: #4f46e5; }\n");
+    writeFileSync(empty, ":root { --font: Inter; }\n");
+
+    try {
+      for (const [args, pattern] of [
+        [["find", "--json"], /at least one of --name/],
+        [["find", "--name", "Card", "--node", "1:2", "--page", "Cover", "--json"], /not both/],
+        [["find", "--name", "Card", "--node", "1:2", "--node", "1:3", "--json"], /one --node/],
+        [["find", "--name", "Card", "--node", "bad", "--json"], /not a valid/],
+        [["find", "--name", "Card", "--limit", "0", "--json"], /--limit takes a whole number above 0/],
+        [["find", "--name", "Card", "--css", "x.css", "--json"], /find takes no --css/],
+        [["inspect", "--node", "1:2", "--include", "prototype,bogus", "--json"], /--include takes .*"bogus"/],
+        [["inspect", "--include", "all", "--json"], /--node, --page, or --selection/],
+        [["inspect", "--expand-instances", "--json"], /--node, --page, or --selection/],
+        [["inspect", "--collection", "Brand", "--json"], /--css/],
+        [["tokens", "--json"], /Name the action/],
+        [["tokens", "sync", "x.css", "--json"], /Name the action/],
+        [["tokens", "export", "--json"], /Name the tokens file/],
+        [["tokens", "export", "out.css", "--format", "scss", "--json"], /--format takes css, tailwind, dtcg/],
+        [["tokens", "export", "out.css", "--dry-run", "--json"], /--dry-run/],
+        [["tokens", "import", tokens, "--strict", "--json"], /--strict/],
+        [["tokens", "import", join(dir, "missing.css"), "--json"], /No tokens file/],
+        [["tokens", "import", empty, "--json"], /holds no color, dimension, or number tokens/],
+        [["tokens", "export", "out.css", "--name", "x", "--json"], /tokens takes no --name/],
+      ] as const) {
+        const { stdout, status } = figwright(...args);
+        expect(status).toBe(1);
+        expect(JSON.parse(stdout)).toMatchObject({ ok: false, error: expect.stringMatching(pattern) });
+      }
+
+      for (const [command, ...args] of [
+        ["find", "--type", "TEXT,INSTANCE", "--page", "all", "--limit", "5", "--json"],
+        ["inspect", "--node", "1:2", "--include", "all", "--expand-instances", "--json"],
+        ["inspect", "--css", join(dir, "out.css"), "--collection", "Brand", "--strict", "--json"],
+        ["tokens", "export", join(dir, "out.json"), "--json"],
+        ["tokens", "import", tokens, "--dry-run", "--json"],
+        ["tokens", "import", tokens, "--file", "AbC123", "--json"],
+      ]) {
+        const { stdout, status } = figwright(command, ...args);
+        expect(status).toBe(1);
+        expect(JSON.parse(stdout)).toMatchObject({
+          command,
+          ok: false,
+          error: expect.stringMatching(/No debugging browser on port 1/),
+        });
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 

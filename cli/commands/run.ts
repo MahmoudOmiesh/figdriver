@@ -52,7 +52,7 @@ export async function runDesign(
       .write<Imported>(
         "run",
         async () => {
-          status = await inspect(s, "status", flags.page ?? null, true);
+          status = await inspect(s, "status", flags.page ?? null, true, false);
 
           const where =
             status.missing === null
@@ -215,7 +215,7 @@ export async function runEval(path: string | undefined, flags: EvalFlags): Promi
     let status!: Awaited<ReturnType<InspectApi["status"]>>;
 
     const prepare = async () => {
-      status = await inspect(s, "status", flags.page ?? null, false);
+      status = await inspect(s, "status", flags.page ?? null, false, false);
 
       if (!flags.json)
         console.error(

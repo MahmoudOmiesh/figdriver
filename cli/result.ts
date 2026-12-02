@@ -1,6 +1,18 @@
-import type { Imported, ImportSummary, Inventory, Layer, Outcome, OwnedAudit, RunPage } from "../src/core/protocol.js";
+import type {
+  EditorCapabilities,
+  FindMatch,
+  FindQuery,
+  Imported,
+  ImportSummary,
+  Inventory,
+  Layer,
+  Outcome,
+  OwnedAudit,
+  RunPage,
+  TokenImportSummary,
+} from "../src/core/protocol.js";
 
-export type { Imported, ImportSummary, RunPage };
+export type { EditorCapabilities, FindMatch, FindQuery, Imported, ImportSummary, RunPage, TokenImportSummary };
 
 export type FileRef = { name: string; key: string; url: string };
 
@@ -48,6 +60,8 @@ export type DoctorResult = Common &
     users: string[] | null;
     built: string[];
     writing: { command: string; seconds: number } | null;
+    pageCount: number;
+    capabilities: EditorCapabilities;
   };
 
 export type CaptureResult = Common & {
@@ -105,6 +119,24 @@ export type EvalResult = Common & InFile & { command: "eval"; pageSource: "flag"
 /** `result` is what `figwright inspect` prints without --json: the file's inventory, or the layers named with --node, --page, or --selection. */
 export type InspectResult = Common & InFile & { command: "inspect"; result: Inventory | Layer[] };
 
+/** `total` counts every match; `matches` holds the first `--limit` of them, and `truncated` says whether that left any out. */
+export type FindResult = Common &
+  InFile & { command: "find"; query: FindQuery; matches: FindMatch[]; total: number; truncated: boolean };
+
+/**
+ * `count` is the variables exported, or the variables the file read. `imported` says what an import changed, or with `dryRun` what it
+ * would change.
+ */
+export type TokensResult = Common &
+  InFile & {
+    command: "tokens";
+    action: "export" | "import";
+    format: "css" | "tailwind" | "dtcg";
+    dryRun?: boolean;
+    count: number;
+    imported?: TokenImportSummary;
+  };
+
 export type BuildResult = Common & { command: "build"; dir: string };
 
 export type TabInfo = { id: string; title: string; url: string; fileKey: string | null };
@@ -142,5 +174,7 @@ export type Result =
   | ShotResult
   | EvalResult
   | InspectResult
+  | FindResult
+  | TokensResult
   | BuildResult
   | VersionResult;

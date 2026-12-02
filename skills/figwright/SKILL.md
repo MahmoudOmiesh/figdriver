@@ -1,6 +1,6 @@
 ---
 name: figwright
-description: Drive Figma and FigJam files from the terminal with npx figwright. Use to inspect layers, export CSS variables, script Plugin API edits, take screenshots, or import web pages and Figma Make embeds into Figma.
+description: Drive Figma, FigJam, and Slides files from the terminal with npx figwright. Use to inspect or find layers, export or import design tokens, script Plugin API edits, take screenshots, or import web pages and Figma Make embeds into Figma.
 ---
 
 # figwright
@@ -11,11 +11,12 @@ Invoke the CLI with `npx figwright` (or `pnpm exec figwright`, `yarn figwright`,
 
 1. Run `npx figwright browser "<file URL>"` (supports `--json`; opens or focuses the URL when Chromium is already running). If Figma shows a login screen, ask the user to sign in once. Keep the window visible: Figma returns HTTP 403 to headless browsers and Chromium throttles hidden tabs.
 2. Export `FIGWRIGHT_FILE="<file URL or key>"`. Write commands (`run`, and `eval` without `--read-only`) require it.
-3. Run `npx figwright doctor --json`. Ready when `ok` is `true` and `warnings` is empty (`me` is this browser's account; `users` lists other active sessions). If `users` is non-empty, ask the user before editing. If `writing` is non-null, pass `--wait` or wait until `doctor` clears it.
+3. Run `npx figwright doctor --json`. Ready when `ok` is `true` and `warnings` is empty (`me` is this browser's account; `users` lists other active sessions). If `users` is non-empty, ask the user before editing. If `writing` is non-null, pass `--wait` or wait until `doctor` clears it. `capabilities` says what the editor allows (`write` is false in Dev Mode); a `pages` warning means `run` needs a spare page on Figma's Starter plan.
 
 ## Inspect or edit a file
 
-1. Inspect the target first: `npx figwright inspect` (inventory), `npx figwright inspect --page <name|id> --depth 2`, `npx figwright inspect --node <id|url> --depth 3`, `npx figwright inspect --selection`, or `npx figwright inspect --css tokens.css`. Use `npx figwright eval --read-only` for custom queries.
+1. Inspect the target first: `npx figwright inspect` (inventory), `npx figwright inspect --page <name|id> --depth 2`, `npx figwright inspect --node <id|url> --depth 3`, `npx figwright inspect --selection`, or `npx figwright inspect --css tokens.css`. Add `--include prototype,handoff,variables,text-runs,grids,vectors` (or `all`) for those fields and `--expand-instances` to descend into instances. Locate layers with `npx figwright find --name <text> --type TEXT,INSTANCE --text <text> --component <name> [--page <name|id|all>]`. Use `npx figwright eval --read-only` for custom queries.
+   - Export variables with `npx figwright tokens export <file> --format css|tailwind|dtcg [--collection <name|id>] [--strict]`. Import with `npx figwright tokens import <file.css|file.json> --collection <name> --dry-run` first, then without `--dry-run` (a write: needs `FIGWRIGHT_FILE`).
 2. Before any edit:
    - Read [references/figma-api.md](references/figma-api.md) for Plugin API traps and [references/recipes.md](references/recipes.md) for tested edit patterns and `--css` rules.
    - Save a restore point: `npx figwright eval -e 'figma.saveVersionHistoryAsync("Before figwright")'`.

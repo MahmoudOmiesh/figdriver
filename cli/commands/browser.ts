@@ -142,8 +142,16 @@ export async function runDoctor(
   const file = fileOf(s, status.file);
   say(`✓ figwright      ${version}`);
   say(`✓ browser  attached to ${s.target.url}`);
-  say(`✓ file     "${status.file}" (${status.editor}), key ${file.key}, current page "${status.page.name}"`);
-  say("✓ access   the plugin API is up, so this account can edit the file");
+  say(
+    `✓ file     "${status.file}" (${status.editor}), key ${file.key}, ${status.pageCount} page${status.pageCount === 1 ? "" : "s"}, current page "${status.page.name}"`,
+  );
+  say(
+    status.capabilities.write
+      ? "✓ access   the plugin API is up, so this account can edit the file"
+      : "· access   the plugin API is up read-only: Dev Mode cannot edit the file",
+  );
+  const can = Object.entries(status.capabilities).flatMap(([name, on]) => (on ? [name] : []));
+  say(`· can      ${can.join(", ") || "nothing beyond reading"}`);
 
   if (status.me) say(`· account  ${status.me}`);
 
@@ -156,6 +164,11 @@ export async function runDoctor(
 
   if (warnings.length) say(`! people   ${warnings[0]}`);
   else if (!status.users) say("· people   this editor does not say who else is in the file");
+
+  if (status.editor === "figma" && status.pageCount >= 3) {
+    say(`· pages    ${status.pageCount} (Figma Starter allows 3; run needs one spare page to stage its build)`);
+  }
+
   const { owners } = status;
   say(
     owners.length
@@ -187,6 +200,8 @@ export async function runDoctor(
     users: status.users,
     built: owners,
     writing,
+    pageCount: status.pageCount,
+    capabilities: status.capabilities,
     warnings,
     files: [],
   };

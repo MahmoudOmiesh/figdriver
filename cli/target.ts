@@ -10,7 +10,7 @@ export type Target = {
 };
 
 const FIGMA_HOSTS = new Set(["www.figma.com", "figma.com"]);
-const FIGMA_FILE_PATH = /^\/(design|file|board|slides|make)\//;
+const FIGMA_FILE_PATH = /^\/(design|file|board|slides|make|buzz|site)\//;
 const NODE_ID = /^I?\d+:\d+(?:;I?\d+:\d+)*$/;
 
 // Only a parsed https URL on Figma's own host counts, so a page that merely mentions a Figma URL never receives code.

@@ -67,7 +67,7 @@ export async function withFigma<T>(
 
   try {
     if (wait) await s.waitIdle(600, waitLog);
-    const status = await inspect(s, "status");
+    const status = await inspect(s, "status", null, false, false);
 
     return await use(s, fileOf(s, status.file), status.page);
   } finally {
