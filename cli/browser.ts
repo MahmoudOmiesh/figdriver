@@ -416,11 +416,20 @@ export async function stopBrowser() {
   return true;
 }
 
-export async function openTab(url: string) {
+/**
+ * Focuses the tab that shows `url`, or opens one, in a window of its own with `newWindow`. A Figma file's tab is reused even then,
+ * since write commands refuse a file open in two tabs.
+ */
+export async function openTab(url: string, newWindow = false) {
   const webSocketDebuggerUrl = await verifiedBrowserUrl();
   const pages = (await targets()).filter((t) => t.type === "page");
   const key = fileKeyOf(url);
-  const existing = key ? pages.find((t) => fileKeyOf(t.url) === key) : pages.find((t) => t.url === url);
+
+  const existing = key
+    ? pages.find((t) => fileKeyOf(t.url) === key)
+    : newWindow
+      ? undefined
+      : pages.find((t) => t.url === url);
 
   if (existing) {
     const s = await connect(existing);
@@ -437,7 +446,7 @@ export async function openTab(url: string) {
   const browser = await connect({ url: "the browser", webSocketDebuggerUrl });
 
   try {
-    const { targetId } = await browser.send<{ targetId: string }>("Target.createTarget", { url });
+    const { targetId } = await browser.send<{ targetId: string }>("Target.createTarget", { url, newWindow });
 
     const created: Target = {
       id: targetId,

@@ -51,12 +51,19 @@ npx figwright tokens export tokens.json
 npx figwright tokens import tokens.css --collection Brand --dry-run
 npx figwright eval --read-only -e 'figma.currentPage.selection.map((n) => n.name)'
 npx figwright eval ./script.ts
+npx figwright eval -e 'await fw.replaceText("1:23", "Ship calmer", { replace: "Ship" })'
 npx figwright shot out/frame.png 1:23
+npx figwright shot out/frame.svg 1:23 --bounds layout
 npx figwright shot out/ --node 1:23 --node 1:24
 npx figwright shot out/ --selection
+npx figwright shot out/ --page "Cover" --format pdf
+npx figwright parity --node 1:23 --reference ref.png --max-mismatch 2
+npx figwright audit --page "Cover"
 ```
 
 `inspect` reads FigJam stickies, connectors, shapes, and tables and Slides grids too, and `doctor` lists what the open editor (Figma, FigJam, Dev Mode, Slides, or Buzz) can do. `tokens` exports color and number variables as CSS custom properties, a Tailwind v4 `@theme`, or W3C design tokens (DTCG JSON), and imports CSS or DTCG files back into a variable collection.
+
+`eval` scripts get a global `fw` with safe helpers for finding layers, replacing text without losing mixed styles, setting instance properties and slots, placing instances, and binding colors to variables, and `.ts` scripts report errors at their own file and line. `shot` and `export` write PNG, SVG, PDF, or JPG at render or layout bounds, `parity --node` diffs any node against any reference image, and `audit --page` checks hand-authored pages. `open --new-window` gives each agent's file a window of its own.
 
 Run `npx figwright --help` for node-id formats, `eval` scoping and `.ts` bundling, `--wait`/`--timeout`, console log streaming, and environment variables. Install locally with `npm install -D figwright` to get TypeScript types for design specs.
 
@@ -70,7 +77,7 @@ npx figwright run ./landing
 npx figwright parity ./landing
 ```
 
-`capture` launches an ephemeral headless Chromium when `figwright browser` is not running. Running `capture` with no URL or file reads a Figma Make embed from the open file.
+`capture` launches an ephemeral headless Chromium when `figwright browser` is not running, and `--viewport 1440x900,390x844` captures each size into its own folder. Running `capture` with no URL or file reads a Figma Make embed from the open file; `--embed <node-id>` names one when the page holds several.
 
 The rebuild carries multi-layer and inset shadows, linear, radial, and conic gradients, layer blurs, blend modes, per-run font families, strikethrough, links, and `Dark`-style color modes from `[data-theme]`, `.dark`, or `prefers-color-scheme` tokens. Small one-color SVGs become icon components; logos and charts keep their own colors as vector frames. Specs can add optional children as `BOOLEAN` properties (`booleans`), Dev Mode annotations (`annotations`), and Figma Slides output (`slides`).
 
@@ -82,7 +89,7 @@ A rerun replaces earlier output only when the new build is clean, prior output i
 | ---------------------------------------------- | -------------------------------------------------------------------------------- |
 | `browser`, `tabs`, `open`, `close`, `doctor`   | Start or stop the browser, manage tabs, and verify file access                   |
 | `inspect`, `find`, `tokens`                    | Read layers, find them by name, type, text, or component, and sync variables     |
-| `eval`, `shot`, `export`                       | Run Plugin API scripts and export PNGs                                           |
+| `eval`, `shot`, `export`                       | Run Plugin API scripts and export PNG, SVG, PDF, or JPG                          |
 | `capture`, `outline`, `run`, `parity`, `audit` | Capture a web page or Make embed, rebuild it in Figma, and audit or diff results |
 | `build`, `tree`                                | Bundle an offline plugin or dump stable JSON for engine diffs                    |
 

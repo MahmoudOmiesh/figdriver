@@ -2,9 +2,11 @@ import type {
   ActiveUserRef,
   AuditRules,
   EditorCapabilities,
+  ExportOptions,
   InspectApi,
   InspectOptions,
   OwnedAudit,
+  PageAudit,
   PageFrames,
   PageLayers,
   ScreenShot,
@@ -12,6 +14,7 @@ import type {
   TabStatus,
 } from "../core/protocol";
 import { otherUsers } from "../core/users";
+import { fw } from "./helpers";
 import { ownerOf, read } from "./owned";
 import { findNodes, inventory, layers, resolvePage } from "./read";
 import { auditOf, treeOf } from "./review";
@@ -28,8 +31,29 @@ async function ownedRoots(design: string | null) {
   return roots;
 }
 
-const png = async (n: SceneNode, scale: number) =>
-  figma.base64Encode(await n.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: scale } }));
+// SVG and PDF exports reject a constraint, so only raster formats scale.
+function settingsOf({ scale = 1, format = "png", bounds = "render" }: ExportOptions): ExportSettings {
+  const useAbsoluteBounds = bounds === "layout";
+  const constraint = { type: "SCALE", value: scale } as const;
+
+  switch (format) {
+    case "svg":
+      return { format: "SVG", useAbsoluteBounds };
+    case "pdf":
+      return { format: "PDF", useAbsoluteBounds };
+    case "jpg":
+      return { format: "JPG", constraint, useAbsoluteBounds };
+    case "png":
+      return { format: "PNG", constraint, useAbsoluteBounds };
+  }
+}
+
+const shot = async (n: SceneNode, options: ExportOptions): Promise<ScreenShot> => ({
+  name: n.name,
+  id: n.id,
+  data: figma.base64Encode(await n.exportAsync(settingsOf(options))),
+  format: options.format ?? "png",
+});
 
 function currentUser(): ActiveUserRef | null {
   try {
@@ -100,7 +124,23 @@ async function audit(design: string | null, rules: AuditRules = "run"): Promise<
   return { owners: [...new Set(roots.map(ownerOf))], ...(await auditOf(roots, rules)) };
 }
 
-async function screens(design: string | null, scale: number): Promise<ScreenShot[]> {
+/** A page's top-level layers audited with `rules`: hand-authored pages included, not only what figwright built. */
+async function auditPage(page: string, rules: AuditRules): Promise<PageAudit> {
+  const target = resolvePage(page, false);
+
+  if (!target) throw new Error(`The file has no page "${page}".`);
+  await target.loadAsync();
+  const roots = [...target.children];
+
+  return {
+    page: { name: target.name, id: target.id },
+    layers: roots.length,
+    owners: [...new Set(roots.flatMap((n) => ownerOf(n) || []))],
+    ...(await auditOf(roots, rules)),
+  };
+}
+
+async function screens(design: string | null, options: ExportOptions): Promise<ScreenShot[]> {
   const out: ScreenShot[] = [];
 
   for (const root of await ownedRoots(design)) {
@@ -108,37 +148,43 @@ async function screens(design: string | null, scale: number): Promise<ScreenShot
 
     for (const frame of root.children) {
       if (frame.type === "FRAME")
-        out.push({
-          name: design ? frame.name : `${ownerOf(root)} ${frame.name}`,
-          id: frame.id,
-          png: await png(frame, scale),
-        });
+        out.push({ ...(await shot(frame, options)), name: design ? frame.name : `${ownerOf(root)} ${frame.name}` });
     }
   }
 
   return out;
 }
 
-async function pageFrames(page: string | null, scale: number): Promise<PageFrames> {
+/**
+ * The screens of a page: Slides in the file's slide grid order; elsewhere top-level frames and slides, the frames in each section, and in
+ * FigJam a section that holds no frame as itself.
+ */
+function screensOf(page: PageNode): SceneNode[] {
+  if (figma.editorType === "slides" && "getSlideGrid" in figma) return figma.getSlideGrid().flat();
+
+  return page.children.flatMap((child): SceneNode[] => {
+    if (child.type === "FRAME" || child.type === "SLIDE") return [child];
+
+    if (child.type !== "SECTION") return [];
+    const frames = child.children.filter((n) => n.type === "FRAME");
+
+    return frames.length || figma.editorType !== "figjam" ? frames : [child];
+  });
+}
+
+async function pageFrames(page: string | null, options: ExportOptions): Promise<PageFrames> {
   const target = page === null ? figma.currentPage : resolvePage(page, false);
 
   if (!target) throw new Error(`The file has no page "${page}".`);
   await target.loadAsync();
   const out: ScreenShot[] = [];
 
-  for (const child of target.children) {
-    if (child.type === "FRAME") out.push({ name: child.name, id: child.id, png: await png(child, scale) });
-    else if (child.type === "SECTION") {
-      for (const frame of child.children) {
-        if (frame.type === "FRAME") out.push({ name: frame.name, id: frame.id, png: await png(frame, scale) });
-      }
-    }
-  }
+  for (const n of screensOf(target)) out.push(await shot(n, options));
 
   return { page: { name: target.name, id: target.id }, shots: out };
 }
 
-async function nodes(ids: string[], scale: number, selection = false): Promise<ScreenShot[]> {
+async function nodes(ids: string[], options: ExportOptions, selection = false): Promise<ScreenShot[]> {
   const targets: BaseNode[] = selection ? [...figma.currentPage.selection] : [];
 
   if (selection && !targets.length) throw new Error("Nothing is selected in the open file.");
@@ -155,7 +201,7 @@ async function nodes(ids: string[], scale: number, selection = false): Promise<S
   for (const n of targets) {
     if (!("exportAsync" in n) || n.type === "PAGE")
       throw new Error(`Selected node "${n.name}" (${n.id}) is not exportable.`);
-    out.push({ name: n.name, id: n.id, png: await png(n, scale) });
+    out.push(await shot(n, options));
   }
 
   return out;
@@ -176,7 +222,8 @@ async function sections(ids: string[]): Promise<SectionShot[]> {
         id: n.id,
         box: JSON.parse(read(n, "box")),
         bg: read(n, "bg") || undefined,
-        png: await png(n, 1),
+        // Layout bounds, so a drop shadow painting past the section never reads as a size or pixel difference.
+        png: (await shot(n, { bounds: "layout" })).data,
       });
     }
   }
@@ -197,6 +244,7 @@ const tree = async () => treeOf(await ownedRoots(null));
 const api: InspectApi = {
   status,
   audit,
+  auditPage,
   screens,
   pageFrames,
   nodes,
@@ -209,4 +257,4 @@ const api: InspectApi = {
   importTokens,
 };
 
-Object.assign(globalThis, { figwright: api });
+Object.assign(globalThis, { figwright: api, fw });

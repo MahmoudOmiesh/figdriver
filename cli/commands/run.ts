@@ -130,7 +130,7 @@ export async function runDesign(
     // The Figma file already holds the result, so report an export failure beside it rather than replacing it.
     const screens = !output.length
       ? []
-      : await exportScreens(s, `${dir}/out/screens`, owner, 1, true, say).catch((e: Error) => {
+      : await exportScreens(s, `${dir}/out/screens`, owner, {}, true, say).catch((e: Error) => {
           warnings.push(
             `The screens could not be exported: ${e.message}. The file holds the build as this result says. Retry with figwright export ${dir}/out/screens --file ${file.key}`,
           );
@@ -206,7 +206,8 @@ export async function runEval(path: string | undefined, flags: EvalFlags): Promi
   const wait = flags.wait === true;
   const timeout = Number(flags.timeout ?? 600);
   const tab = await target(flags, "eval", !readOnly);
-  const code = shouldBundle ? await bundleEval(path!) : wrapEval(plainSource!);
+  const bundled = shouldBundle ? await bundleEval(path!) : undefined;
+  const code = bundled?.code ?? wrapEval(plainSource!);
   const s = await figma(tab, wait, timeout, waitLog);
   let stopConsole: (() => void) | undefined;
 
@@ -225,9 +226,16 @@ export async function runEval(path: string | undefined, flags: EvalFlags): Promi
 
     stopConsole = await s.console((line) => console.error(line));
 
-    const result = readOnly
-      ? (wait && (await s.waitIdle(timeout, waitLog)), await prepare(), await s.evaluate(code, timeout))
-      : await s.write("eval", prepare, code, timeout, wait, waitLog);
+    const result = await (
+      readOnly
+        ? (wait && (await s.waitIdle(timeout, waitLog)), await prepare(), s.evaluate(code, timeout))
+        : s.write("eval", prepare, code, timeout, wait, waitLog)
+    ).catch((e: Error) => {
+      // A bundled script's stack names the bundle's lines; point them at the .ts files instead.
+      const mapped = bundled && e instanceof Problem ? bundled.mapStack(e.message) : e.message;
+
+      throw mapped === e.message ? e : new Problem(mapped);
+    });
 
     const file = fileOf(s, status.file);
 

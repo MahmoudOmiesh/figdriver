@@ -20,8 +20,10 @@ Invoke the CLI with `npx figwright` (or `pnpm exec figwright`, `yarn figwright`,
 2. Before any edit:
    - Read [references/figma-api.md](references/figma-api.md) for Plugin API traps and [references/recipes.md](references/recipes.md) for tested edit patterns and `--css` rules.
    - Save a restore point: `npx figwright eval -e 'figma.saveVersionHistoryAsync("Before figwright")'`.
-3. Run edits with `npx figwright eval <script.js>`, `npx figwright eval -`, or `npx figwright eval -e '<code>'` (top-level `await`/`return` work directly in plain JS), or `npx figwright eval <script.ts>` with `export default async function () { ... }` when bundling local imports.
-4. Batch-export every modified node and its parent frame (`npx figwright shot out/check --node <id1> --node <id2>`, `npx figwright shot out/check --selection`, or `npx figwright export out/check --page <name|id>`) and open every PNG (`shot --json` maps each node to its file in `screens`). Done when every PNG matches the intended change with no unintended sibling or parent shift.
+3. Run edits with `npx figwright eval <script.js>`, `npx figwright eval -`, or `npx figwright eval -e '<code>'` (top-level `await`/`return` work directly in plain JS), or `npx figwright eval <script.ts>` with `export default async function () { ... }` when bundling local imports (errors point at the `.ts` file and line). Prefer the `fw` helpers ([references/recipes.md](references/recipes.md#fw-helpers)) for text, instance, slot, and color-binding edits.
+4. Batch-export every modified node and its parent frame (`npx figwright shot out/check --node <id1> --node <id2>`, `npx figwright shot out/check --selection`, or `npx figwright shot out/check --page <name|id>`) and open every PNG (`shot --json` maps each node to its file in `screens`). `--bounds layout` clips exports to each node's box; `--format svg|pdf|jpg` changes the file type. Done when every PNG matches the intended change with no unintended sibling or parent shift.
+   - To check a node against a reference image, run `npx figwright parity --node <id> --reference <ref.png> [--max-mismatch 2]` and open the triptych in `out/parity/`.
+   - Run `npx figwright audit --page <name|id>` to check a hand-authored page for unstyled text, detached instances, raw token colors, and broken prototype links.
 
 ## Rebuild a web page or Make embed
 
@@ -30,6 +32,6 @@ Read [references/import.md](references/import.md) and follow its workflow. Done 
 ## Guardrails
 
 - Ask the user before running `run --force`, which overwrites human edits in Figma.
-- Manage tabs with `tabs`, `open`, and `close --duplicates` (write commands refuse when the same file is open in multiple tabs).
+- Manage tabs with `tabs`, `open`, and `close --duplicates` (write commands refuse when the same file is open in multiple tabs). When several agents share the browser, open each file with `open <url> --new-window` so no tab hides and throttles another.
 - One write runs per tab at a time. Pass `--wait` to queue behind another running figwright command, and run `doctor` before retrying after a timeout.
 - After a throwing `eval`, inspect `figma.currentPage.children` and remove partial nodes before retrying.

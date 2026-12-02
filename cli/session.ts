@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import type { InspectApi } from "../src/core/protocol";
+import type { ExportOptions, InspectApi, ScreenShot } from "../src/core/protocol";
 import { figmaTarget, targets } from "./browser";
 import { bundle, SRC } from "./bundle";
 import { figma, type Session } from "./cdp";
@@ -103,9 +103,14 @@ export async function pageTabs(): Promise<TabInfo[]> {
   return list;
 }
 
-export function reportAudit(a: AuditReport, say: (line: string) => void) {
-  if (!a.found) return say("audit: found nothing built by figwright");
-  say(`audit: ${a.frames} frames, ${a.texts} texts, ${a.instances} instances, built by ${a.owners.join(", ")}`);
+/** `page` names the page a page audit read, which reports every layer on it rather than what figwright built. */
+export function reportAudit(a: AuditReport, say: (line: string) => void, page?: PageRef) {
+  const where = page && `page "${page.name}" (${page.id})`;
+
+  if (!a.found) return say(where ? `audit: ${where} holds no layers` : "audit: found nothing built by figwright");
+  say(
+    `audit: ${a.frames} frames, ${a.texts} texts, ${a.instances} instances, ${where ? `on ${where}` : `built by ${a.owners.join(", ")}`}`,
+  );
 
   for (const [name, paths] of Object.entries(a.problems).filter(([, paths]) => paths.length)) {
     say(`  ✗ ${name} (${paths.length})`);
@@ -117,7 +122,9 @@ export function reportAudit(a: AuditReport, say: (line: string) => void) {
 
   if (a.clean)
     say(
-      "  ✓ every frame has auto layout, every text a text style, every instance its main, and no token color is painted raw",
+      where
+        ? "  ✓ no problems found"
+        : "  ✓ every frame has auto layout, every text a text style, every instance its main, and no token color is painted raw",
     );
   const { offToken, offTokenColors, translucentTokenColors } = a.rawPaints;
 
@@ -130,19 +137,19 @@ export function reportAudit(a: AuditReport, say: (line: string) => void) {
 }
 
 export async function writeShotDir(
-  shots: { name: string; id: string; png: string }[],
+  shots: ScreenShot[],
   dir: string,
   replace: boolean,
   say: (line: string) => void,
 ): Promise<Screen[]> {
-  const files = screenFiles(dir, shots);
+  const files = screenFiles(dir, shots, shots[0]?.format);
   mkdirSync(dirname(resolve(dir)), { recursive: true });
   const stage = mkdtempSync(join(dirname(resolve(dir)), ".screens-"));
   const out = join(stage, "out");
   mkdirSync(out, { recursive: true });
 
   try {
-    shots.forEach(({ png }, i) => write(join(out, basename(files[i])), Buffer.from(png, "base64")));
+    shots.forEach(({ data }, i) => write(join(out, basename(files[i])), Buffer.from(data, "base64")));
     swapIn(replace ? [[out, dir]] : files.map((f) => [join(out, basename(f)), f]));
   } finally {
     rmSync(stage, { recursive: true, force: true });
@@ -157,11 +164,11 @@ export async function exportScreens(
   s: Session,
   dir: string,
   design: string | null,
-  scale: number,
+  options: ExportOptions,
   replace: boolean,
   say: (line: string) => void,
 ): Promise<Screen[]> {
-  return writeShotDir(await inspect(s, "screens", design, scale), dir, replace, say);
+  return writeShotDir(await inspect(s, "screens", design, options), dir, replace, say);
 }
 
 // Figma's own error for negative padding does not point back to negative margins in the source CSS.

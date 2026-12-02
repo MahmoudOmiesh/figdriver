@@ -76,8 +76,11 @@ export async function auditOf(roots: SceneNode[], rules: AuditRules = "run"): Pr
 
   const owners = new Set(roots.map(ownerOf));
 
+  // A person's file names its tokens in any local collection; figwright's output only in the collections it made.
   const collections = new Set(
-    (await figma.variables.getLocalVariableCollectionsAsync()).filter((c) => owners.has(ownerOf(c))).map((c) => c.id),
+    (await figma.variables.getLocalVariableCollectionsAsync())
+      .filter((c) => rules === "authored" || owners.has(ownerOf(c)))
+      .map((c) => c.id),
   );
 
   const tokens = variableColors(await figma.variables.getLocalVariablesAsync(), collections);

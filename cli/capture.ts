@@ -248,55 +248,137 @@ export async function captureScreenshot(
   return PNG.sync.write(out);
 }
 
-export async function runCapture(
-  dir: string,
-  source: string | undefined,
-  viewport: string,
-  getTarget: () => Promise<Target>,
-  say: (line: string) => void,
-): Promise<CaptureResult> {
-  const [width, height] = viewport.split("x").map(Number);
-  mkdirSync(dir, { recursive: true });
-  const stage = mkdtempSync(join(dir, ".capture-"));
-  let server: Awaited<ReturnType<typeof serve>> | undefined;
-  let tab: { page: Session; close(): Promise<void> } | undefined;
-  let page: Session | undefined;
-  let embeds: string[] | undefined;
+export function viewportsOf(typed: string) {
+  const sizes = typed.split(",");
+  const twice = sizes.find((v, i) => sizes.indexOf(v) !== i);
+
+  if (twice) throw new Problem(`--viewport lists ${twice} twice.`);
+
+  return sizes.map((v): [number, number] => {
+    const [width, height] = v.split("x").map(Number);
+
+    return [width, height];
+  });
+}
+
+type Rect = { x: number; y: number; w: number; h: number };
+
+/** The index of the frame that covers the most of `rect` relative to both their areas, or -1 when none overlaps it. */
+export function bestOverlap(rect: Rect, frames: Rect[]) {
+  const score = (f: Rect) => {
+    const w = Math.min(rect.x + rect.w, f.x + f.w) - Math.max(rect.x, f.x);
+    const h = Math.min(rect.y + rect.h, f.y + f.h) - Math.max(rect.y, f.y);
+    const shared = Math.max(0, w) * Math.max(0, h);
+
+    return shared && shared / (rect.w * rect.h + f.w * f.h - shared);
+  };
+
+  const scores = frames.map(score);
+  const best = Math.max(0, ...scores);
+
+  return best > 0 ? scores.indexOf(best) : -1;
+}
+
+// Where the embed and every iframe sit, as fractions of the canvas, after the embed is scrolled into view.
+const EMBED_RECT = (id: string) => `(async () => {
+  const n = await figma.getNodeByIdAsync(${JSON.stringify(id)});
+  figma.viewport.scrollAndZoomIntoView([n]);
+  const v = figma.viewport.bounds, b = n.absoluteBoundingBox;
+  return { x: (b.x - v.x) / v.width, y: (b.y - v.y) / v.height, w: b.width / v.width, h: b.height / v.height };
+})()`;
+
+const FRAME_RECTS = `(() => {
+  const c = document.querySelector("canvas")?.getBoundingClientRect();
+  if (!c) return [];
+  return [...document.querySelectorAll("iframe")].map((f) => {
+    const r = f.getBoundingClientRect();
+    return { src: f.src, x: (r.x - c.x) / c.width, y: (r.y - c.y) / c.height, w: r.width / c.width, h: r.height / c.height };
+  });
+})()`;
+
+const originOf = (url: string) => URL.parse(url)?.origin;
+
+/** The Make preview to capture, the CODE_INSTANCE a rebuild replaces, and a warning when the page holds several and none was named. */
+async function makeEmbed(getTarget: () => Promise<Target>, wanted: string | undefined) {
+  const file = await figma(await getTarget());
 
   try {
-    if (source) {
-      server = /^https?:/.test(source) ? undefined : await serve(source);
-      tab = (await running()) ? await isolatedTab() : await ephemeralTab();
-      page = tab.page;
-      await page.front();
-      // Fixed viewport, 1x scale, and reduced motion make repeated captures deterministic.
-      await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
-      await page.send("Emulation.setEmulatedMedia", {
-        features: [{ name: "prefers-reduced-motion", value: "reduce" }],
-      });
-      await navigate(page, server?.url ?? source);
-    } else {
-      const file = await figma(await getTarget());
-      embeds = await file
-        .evaluate<string[]>(`figma.currentPage.findAll((n) => n.type === "CODE_INSTANCE").map((n) => n.id)`)
-        .finally(file.close);
+    const embeds = await file.evaluate<string[]>(
+      `figma.currentPage.findAll((n) => n.type === "CODE_INSTANCE").map((n) => n.id)`,
+    );
 
-      const embed = (await targets()).find(
-        (t) => t.type === "iframe" && isMakePreview(t.url) && (!t.parentId || t.parentId === file.target.id),
+    if (wanted !== undefined && !embeds.includes(wanted))
+      throw new Problem(
+        `The current page holds no Figma Make embed ${wanted}. Its embeds: ${embeds.join(", ") || "none"}.`,
       );
 
-      if (!embed)
+    const previews = (await targets()).filter(
+      (t) => t.type === "iframe" && isMakePreview(t.url) && (!t.parentId || t.parentId === file.target.id),
+    );
+
+    if (!previews.length)
+      throw new Problem(
+        "No Figma Make preview is running in the open file. Open the file that holds the Make embed, or pass a URL or an HTML file to capture.",
+      );
+
+    let preview = previews[0];
+
+    // A preview iframe does not name its CODE_INSTANCE, so match the embed's place on the canvas to the iframe drawn there.
+    if (wanted !== undefined && previews.length > 1) {
+      const rect = await file.evaluate<Rect>(EMBED_RECT(wanted));
+      await sleep(500);
+      const frames = await file.evaluate<(Rect & { src: string })[]>(FRAME_RECTS);
+      const drawn = frames[bestOverlap(rect, frames)];
+      const found = drawn && previews.find((t) => originOf(t.url) === originOf(drawn.src));
+
+      if (!found)
         throw new Problem(
-          "No Figma Make preview is running in the open file. Open the file that holds the Make embed, or pass a URL or an HTML file to capture.",
+          `${previews.length} Figma Make previews are running, and figwright could not tell which one draws ${wanted}. Keep only that embed's preview running, then capture again.`,
         );
-      page = await connect(embed);
+      preview = found;
     }
 
+    const warning =
+      wanted === undefined && embeds.length !== 1
+        ? `The file's current page holds ${embeds.length} Figma Make embeds, so the capture cannot tell which one it is. A rebuild lands beside them and hides none. Pass --embed <node-id> to name one.`
+        : undefined;
+
+    return { page: await connect(preview), embed: wanted ?? (embeds.length === 1 ? embeds[0] : undefined), warning };
+  } finally {
+    file.close();
+  }
+}
+
+type Captured = {
+  dir: string;
+  viewport: [number, number];
+  snapshot: string;
+  tokens: number;
+  images: string[];
+  skippedImages: { url: string; reason: string }[];
+  reference: string | null;
+  starter: string | null;
+  warnings: string[];
+  files: string[];
+};
+
+/** Captures what `page` shows into `dir`: the snapshot, its images, the reference screenshot for a browser tab, and a starter spec. */
+async function captureInto(
+  dir: string,
+  page: Session,
+  screenshot: boolean,
+  stable: (text: string) => string,
+  embed: string | undefined,
+  say: (line: string) => void,
+): Promise<Captured> {
+  mkdirSync(dir, { recursive: true });
+  const stage = mkdtempSync(join(dir, ".capture-"));
+
+  try {
     await page.evaluate(await bundle(`${SRC}/page/capture.ts`));
     const { snapshot, bytes, skipped, notes } = await page.evaluate<Capture>("designCapture", 180);
 
-    // A preview iframe does not identify its CODE_INSTANCE node, so auto-replace applies only when one embed exists.
-    if (embeds?.length === 1) snapshot.embed = embeds[0];
+    if (embed !== undefined) snapshot.embed = embed;
 
     const moved = ["assets/img", "snapshot.json", "assets.gen.ts"];
     mkdirSync(`${stage}/assets/img`, { recursive: true });
@@ -308,11 +390,10 @@ export async function runCapture(
       return `${dir}/${file}`;
     });
 
-    const stable = server?.stable ?? ((text: string) => text);
     write(`${stage}/snapshot.json`, stable(JSON.stringify(snapshot)));
     writeAssets(dir, `${stage}/assets.gen.ts`, `${stage}/assets/img`);
 
-    if (tab) {
+    if (screenshot) {
       // Capture full scrollable bounds because side-by-side screens extend wider than the viewport.
       const [w, h] = await page.evaluate<[number, number]>(
         "[document.documentElement.scrollWidth, document.documentElement.scrollHeight]",
@@ -320,7 +401,7 @@ export async function runCapture(
 
       const png = await captureScreenshot(
         async (x, y, width, height) => {
-          const { data } = await page!.send<{ data: string }>(
+          const { data } = await page.send<{ data: string }>(
             "Page.captureScreenshot",
             { format: "png", captureBeyondViewport: true, clip: { x, y, width, height, scale: 1 } },
             60,
@@ -348,7 +429,7 @@ export async function runCapture(
     say(
       `${dir}/snapshot.json  ${snapshot.viewport.join("×")}, ${images.length} images, ${Object.keys(snapshot.tokens).length} tokens`,
     );
-    const reference = tab ? `${dir}/ref/page.png` : null;
+    const reference = screenshot ? `${dir}/ref/page.png` : null;
 
     if (reference) {
       files.push(reference);
@@ -363,12 +444,6 @@ export async function runCapture(
       ...lint(snapshot),
     ];
 
-    if (embeds && embeds.length !== 1) {
-      warnings.push(
-        `The file's current page holds ${embeds.length} Figma Make embeds, so the capture cannot tell which one it is. A rebuild lands beside them and hides none.`,
-      );
-    }
-
     for (const warning of warnings) say(`! ${warning}`);
 
     if (spec) {
@@ -377,12 +452,9 @@ export async function runCapture(
     }
 
     return {
-      command: "capture",
-      ok: true,
       dir,
-      source: source ?? "Figma Make embed",
-      snapshot: `${dir}/snapshot.json`,
       viewport: snapshot.viewport,
+      snapshot: `${dir}/snapshot.json`,
       tokens: Object.keys(snapshot.tokens).length,
       images,
       skippedImages,
@@ -393,7 +465,94 @@ export async function runCapture(
     };
   } finally {
     rmSync(stage, { recursive: true, force: true });
+  }
+}
 
+export async function runCapture(
+  dir: string,
+  source: string | undefined,
+  viewport: string,
+  embed: string | undefined,
+  getTarget: () => Promise<Target>,
+  say: (line: string) => void,
+): Promise<CaptureResult> {
+  const viewports = viewportsOf(viewport);
+
+  if (!source && viewports.length > 1)
+    throw new Problem(
+      "Several --viewport sizes need a URL or an HTML file to capture: a Figma Make embed renders at its own size.",
+    );
+
+  if (source && embed !== undefined)
+    throw new Problem("--embed names a Figma Make embed in the open file. Leave out the URL or file to capture it.");
+
+  let server: Awaited<ReturnType<typeof serve>> | undefined;
+  let tab: { page: Session; close(): Promise<void> } | undefined;
+  let page: Session | undefined;
+
+  try {
+    const captured: Captured[] = [];
+    const notes: string[] = [];
+
+    if (source) {
+      server = /^https?:/.test(source) ? undefined : await serve(source);
+      tab = (await running()) ? await isolatedTab() : await ephemeralTab();
+      page = tab.page;
+      await page.front();
+
+      for (const [i, [width, height]] of viewports.entries()) {
+        // Fixed viewport, 1x scale, and reduced motion make repeated captures deterministic.
+        await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+        await page.send("Emulation.setEmulatedMedia", {
+          features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+        });
+        await navigate(page, server?.url ?? source);
+        const into = i === 0 ? dir : `${dir}/${width}x${height}`;
+        captured.push(await captureInto(into, page, true, server?.stable ?? ((text) => text), undefined, say));
+      }
+    } else {
+      const make = await makeEmbed(getTarget, embed);
+      page = make.page;
+      captured.push(await captureInto(dir, page, false, (text) => text, make.embed, say));
+
+      if (make.warning) {
+        notes.push(make.warning);
+        say(`! ${make.warning}`);
+      }
+    }
+
+    const [first] = captured;
+
+    return {
+      command: "capture",
+      ok: true,
+      dir,
+      source: source ?? "Figma Make embed",
+      snapshot: first.snapshot,
+      viewport: first.viewport,
+      tokens: first.tokens,
+      images: first.images,
+      skippedImages: first.skippedImages,
+      reference: first.reference,
+      starter: first.starter,
+      ...(captured.length > 1 && {
+        viewports: captured.map(({ dir, viewport, snapshot, reference, starter }) => ({
+          dir,
+          viewport,
+          snapshot,
+          reference,
+          starter,
+        })),
+      }),
+      warnings: [
+        ...captured.flatMap((c) =>
+          captured.length > 1 ? c.warnings.map((w) => `${c.viewport.join("x")}: ${w}`) : c.warnings,
+        ),
+        ...notes,
+      ],
+      files: captured.flatMap((c) => c.files),
+    };
+  } finally {
     if (tab) await tab.close();
     else page?.close();
     server?.stop();

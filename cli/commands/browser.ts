@@ -5,7 +5,16 @@ import { fileOf, inspect, pageTabs, target, waitLog, type CommonFlags } from "..
 import { Problem } from "../shared";
 import { fileKeyOf, isFigmaFile } from "../target";
 
-export async function runBrowser(arg: string | undefined, say: (line: string) => void): Promise<BrowserResult> {
+const SHARED_TAB = (key: string) =>
+  `${key} is already open in a tab, so it stays there: write commands refuse a file open in two tabs. Close that tab first to give the file a window of its own.`;
+
+export async function runBrowser(
+  arg: string | undefined,
+  newWindow: boolean,
+  say: (line: string) => void,
+): Promise<BrowserResult> {
+  if (newWindow && (!arg || arg === "stop")) throw new Problem("--new-window opens a URL. Pass the one to open.");
+
   if (arg === "stop") {
     const stopped = await stopBrowser();
     say(stopped ? "Stopped the debugging browser." : "The debugging browser is not running.");
@@ -25,10 +34,15 @@ export async function runBrowser(arg: string | undefined, say: (line: string) =>
 
   if (await running()) {
     if (arg) {
-      const { reused } = await openTab(arg);
+      const { reused } = await openTab(arg, newWindow);
       const tabs = await pageTabs();
       const fileKey = fileKeyOf(arg) ?? null;
-      say(`${reused ? "Focused existing tab" : "Opened"} ${arg}${fileKey ? ` (${fileKey})` : ""}`);
+      say(
+        `${reused ? "Focused existing tab" : `Opened${newWindow ? " in a new window" : ""}`} ${arg}${fileKey ? ` (${fileKey})` : ""}`,
+      );
+      const warnings = reused && newWindow && fileKey ? [SHARED_TAB(fileKey)] : [];
+
+      for (const w of warnings) say(`! ${w}`);
 
       return {
         command: "browser",
@@ -38,7 +52,7 @@ export async function runBrowser(arg: string | undefined, say: (line: string) =>
         url: arg,
         fileKey,
         tabs,
-        warnings: [],
+        warnings,
         files: [],
       };
     }
@@ -98,9 +112,13 @@ export async function runTabs(say: (line: string) => void): Promise<TabsResult> 
   return { command: "tabs", ok: true, tabs: list, duplicates, warnings, files: [] };
 }
 
-export async function runOpen(url: string | undefined, say: (line: string) => void): Promise<OpenResult> {
+export async function runOpen(
+  url: string | undefined,
+  newWindow: boolean,
+  say: (line: string) => void,
+): Promise<OpenResult> {
   if (!url) throw new Problem("Pass a URL to open, such as a Figma file link.");
-  const { target: tab, reused } = await openTab(url);
+  const { target: tab, reused } = await openTab(url, newWindow);
 
   if (isFigmaFile(url)) {
     const s = await figma(tab);
@@ -108,9 +126,14 @@ export async function runOpen(url: string | undefined, say: (line: string) => vo
   }
 
   const fileKey = fileKeyOf(url) ?? null;
-  say(`${reused ? "Focused existing tab" : "Opened"} ${url}${fileKey ? ` (${fileKey})` : ""}`);
+  say(
+    `${reused ? "Focused existing tab" : `Opened${newWindow ? " in a new window" : ""}`} ${url}${fileKey ? ` (${fileKey})` : ""}`,
+  );
+  const warnings = reused && newWindow && fileKey ? [SHARED_TAB(fileKey)] : [];
 
-  return { command: "open", ok: true, url, fileKey, reused, warnings: [], files: [] };
+  for (const w of warnings) say(`! ${w}`);
+
+  return { command: "open", ok: true, url, fileKey, reused, warnings, files: [] };
 }
 
 export async function runClose(

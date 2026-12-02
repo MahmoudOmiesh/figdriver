@@ -1,7 +1,9 @@
+import { extname } from "node:path";
 import { connect, figma } from "../cdp";
 import { write } from "../fs";
-import type { FindQuery, InspectInclude } from "../../src/core/protocol";
-import type { AuditResult, ExportResult, FindResult, InspectResult, ShotResult } from "../result";
+import { runNodeParity, runParity } from "../parity";
+import type { AuditRules, ExportFormat, ExportOptions, FindQuery, InspectInclude } from "../../src/core/protocol";
+import type { AuditResult, ExportResult, FindResult, InspectResult, ParityResult, ShotResult } from "../result";
 import {
   builtDesign,
   exportScreens,
@@ -19,40 +21,111 @@ import { auditReport, Problem } from "../shared";
 import { parseNodeId } from "../target";
 import { cssOf } from "../tokens";
 
+const FORMATS: readonly ExportFormat[] = ["png", "svg", "pdf", "jpg"];
+
+const EXTENSIONS = new Map<string, ExportFormat>([
+  [".png", "png"],
+  [".svg", "svg"],
+  [".pdf", "pdf"],
+  [".jpg", "jpg"],
+  [".jpeg", "jpg"],
+]);
+
+type ExportFlags = { scale?: string; format?: string; bounds?: string };
+
+/** --format, or else the extension of a single output file, or else png. Vector formats take no --scale. */
+function exportOptions(flags: ExportFlags, file?: string) {
+  const typed = flags.format;
+  const format = FORMATS.find((f) => f === typed);
+
+  if (typed !== undefined && !format) throw new Problem(`--format takes ${FORMATS.join(", ")}, not "${typed}".`);
+  const ext = extname(file ?? "");
+  const implied = EXTENSIONS.get(ext.toLowerCase());
+
+  if (format && implied && format !== implied)
+    throw new Problem(`${file} ends in ${ext}, but --format is ${format}. Make them agree.`);
+  const chosen = format ?? implied ?? "png";
+
+  if (flags.scale !== undefined && (chosen === "svg" || chosen === "pdf"))
+    throw new Problem(`--scale sizes png and jpg exports. ${chosen} is a vector format, so leave it out.`);
+
+  return {
+    format: chosen,
+    // main validates --bounds as one of its two values.
+    bounds: flags.bounds === "layout" ? "layout" : "render",
+    scale: Number(flags.scale ?? 1),
+  } satisfies ExportOptions;
+}
+
 export async function runAudit(
   dir: string | undefined,
-  flags: CommonFlags,
+  flags: CommonFlags & { page?: string; ruleset?: string },
   say: (line: string) => void,
 ): Promise<AuditResult> {
-  const design = dir ? builtDesign(folderOf(dir)).name : null;
+  if (dir !== undefined && flags.page !== undefined)
+    throw new Problem("Pass either a design folder or --page, not both.");
+
+  // main validates --ruleset as one of its two values.
+  const ruleset: AuditRules =
+    (flags.ruleset ?? (flags.page === undefined ? "run" : "authored")) === "authored" ? "authored" : "run";
+
+  if (flags.page !== undefined) {
+    const audited = flags.page;
+
+    const [file, raw] = await withFigma(
+      flags,
+      "audit",
+      async (s, file) => [file, await inspect(s, "auditPage", audited, ruleset)] as const,
+    );
+
+    const { page, layers, ...rest } = raw;
+    const audit = auditReport(rest, null, layers > 0);
+    reportAudit(audit, say, page);
+
+    return { command: "audit", ok: audit.clean, design: null, ruleset, file, page, audit, warnings: [], files: [] };
+  }
+
+  const build = dir === undefined ? null : builtDesign(folderOf(dir));
+  // A run that kept its build on a draft page records the draft's owner: audit that, as parity compares it.
+  const owner = build?.owner ?? null;
 
   const [file, page, raw] = await withFigma(
     flags,
     "audit",
-    async (s, file, page) => [file, page, await inspect(s, "audit", design)] as const,
+    async (s, file, page) => [file, page, await inspect(s, "audit", owner, ruleset)] as const,
   );
 
-  const audit = auditReport(raw, design);
+  const audit = auditReport(raw, owner);
   reportAudit(audit, say);
 
-  return { command: "audit", ok: audit.clean, design, file, page, audit, warnings: [], files: [] };
+  return {
+    command: "audit",
+    ok: audit.clean,
+    design: build?.name ?? null,
+    ruleset,
+    file,
+    page,
+    audit,
+    warnings: [],
+    files: [],
+  };
 }
 
 export async function runExport(
   dir: string,
-  flags: CommonFlags & { page?: string; scale?: string },
+  flags: CommonFlags & ExportFlags & { page?: string },
   say: (line: string) => void,
 ): Promise<ExportResult> {
-  const scale = Number(flags.scale ?? 1);
+  const options = exportOptions(flags);
 
   const [file, page, screens] = await withFigma(flags, "export", async (s, file, current) => {
     if (flags.page !== undefined) {
-      const { page: resolved, shots } = await inspect(s, "pageFrames", flags.page, scale);
+      const { page: resolved, shots } = await inspect(s, "pageFrames", flags.page, options);
 
       return [file, resolved, shots.length ? await writeShotDir(shots, dir, false, say) : []] as const;
     }
 
-    return [file, current, await exportScreens(s, dir, null, scale, false, say)] as const;
+    return [file, current, await exportScreens(s, dir, null, options, false, say)] as const;
   });
 
   if (!screens.length)
@@ -62,38 +135,53 @@ export async function runExport(
         : `${file.name} holds no screens built by figwright. Pass --page <name> to export any page's frames, or build first with \`figwright run <dir> --file ${file.key}\`.`,
     );
 
-  return { command: "export", ok: true, file, page, screens, warnings: [], files: screens.map((x) => x.file) };
+  return {
+    command: "export",
+    ok: true,
+    file,
+    page,
+    format: options.format,
+    bounds: options.bounds,
+    screens,
+    warnings: [],
+    files: screens.map((x) => x.file),
+  };
 }
 
 export async function runShot(
   out: string | undefined,
   id: string | undefined,
-  flags: CommonFlags & { node?: string[]; selection?: boolean; scale?: string },
+  flags: CommonFlags & ExportFlags & { node?: string[]; selection?: boolean; page?: string },
   say: (line: string) => void,
 ): Promise<ShotResult> {
-  if (!out) throw new Problem("Name the PNG (or output folder with --node or --selection) to write.");
+  if (!out) throw new Problem("Name the file (or output folder with --node, --selection, or --page) to write.");
 
-  if (flags.selection && (id || flags.node?.length))
-    throw new Problem("Pass --selection alone, without a positional node id or --node flags.");
+  const targets = Number(!!id || !!flags.node?.length) + Number(!!flags.selection) + Number(flags.page !== undefined);
+
+  if (targets > 1) throw new Problem("Pass one of a node id, --node, --selection, or --page.");
 
   if (flags.node?.length && id)
     throw new Problem("Pass either a positional node id or repeatable --node flags, not both.");
 
-  const scale = Number(flags.scale ?? 1);
-
-  if (flags.node?.length || flags.selection) {
+  if (flags.node?.length || flags.selection || flags.page !== undefined) {
+    const options = exportOptions(flags);
     const ids = (flags.node ?? []).map(parseNodeId);
 
-    const [file, page, screens] = await withFigma(
-      flags,
-      "shot",
-      async (s, file, page) =>
-        [
+    const [file, page, screens] = await withFigma(flags, "shot", async (s, file, current) => {
+      if (flags.page === undefined)
+        return [
           file,
-          page,
-          await writeShotDir(await inspect(s, "nodes", ids, scale, flags.selection === true), out, false, say),
-        ] as const,
-    );
+          current,
+          await writeShotDir(await inspect(s, "nodes", ids, options, flags.selection === true), out, false, say),
+        ] as const;
+
+      const { page: resolved, shots } = await inspect(s, "pageFrames", flags.page, options);
+
+      if (!shots.length)
+        throw new Problem(`Page "${resolved.name}" (${resolved.id}) holds no top-level or section frames to shoot.`);
+
+      return [file, resolved, await writeShotDir(shots, out, false, say)] as const;
+    });
 
     return {
       command: "shot",
@@ -101,6 +189,8 @@ export async function runShot(
       file,
       page,
       node: !flags.selection && ids.length === 1 ? ids[0] : null,
+      format: options.format,
+      bounds: options.bounds,
       screens,
       warnings: [],
       files: screens.map((x) => x.file),
@@ -108,6 +198,11 @@ export async function runShot(
   }
 
   const nodeId = id ? parseNodeId(id) : null;
+  const options = exportOptions(flags, out);
+
+  if (!nodeId && (options.format !== "png" || flags.bounds !== undefined))
+    throw new Problem("A shot of the Figma tab is a PNG of the window. --format and --bounds need a node id.");
+
   const wait = flags.wait === true;
   const tab = await target(flags, "shot", false);
   const s = nodeId ? await figma(tab, wait, 600, waitLog) : await connect(tab);
@@ -117,18 +212,18 @@ export async function runShot(
 
     if (!nodeId) await s.front();
 
-    const shot = nodeId ? (await inspect(s, "nodes", [nodeId], scale, false))[0] : undefined;
+    const shot = nodeId ? (await inspect(s, "nodes", [nodeId], options, false))[0] : undefined;
 
     if (nodeId && !shot) throw new Problem(`No exportable node with id ${nodeId}`);
 
-    const png = shot ? shot.png : (await s.send<{ data: string }>("Page.captureScreenshot", { format: "png" })).data;
+    const data = shot ? shot.data : (await s.send<{ data: string }>("Page.captureScreenshot", { format: "png" })).data;
 
     // Without a node id the plugin API may be unavailable (for example, a view-only file), so fall back to the tab title.
     const status =
       nodeId || (await s.evaluate("typeof figma")) === "object" ? await inspect(s, "status", null, false, false) : null;
 
     const file = fileOf(s, status?.file ?? s.target.title.replace(/ – Figma$/, ""));
-    write(out, Buffer.from(png, "base64"));
+    write(out, Buffer.from(data, "base64"));
     say(out);
 
     return {
@@ -137,6 +232,8 @@ export async function runShot(
       file,
       page: status?.page ?? null,
       node: nodeId,
+      format: options.format,
+      bounds: options.bounds,
       screens: shot ? [{ name: shot.name, id: shot.id, file: out }] : [],
       warnings: [],
       files: [out],
@@ -144,6 +241,68 @@ export async function runShot(
   } finally {
     s.close();
   }
+}
+
+type ParityFlags = CommonFlags & {
+  node?: string[];
+  reference?: string;
+  out?: string;
+  bounds?: string;
+  "max-mismatch"?: string;
+};
+
+export async function runParityCommand(
+  typed: string | undefined,
+  flags: ParityFlags,
+  say: (line: string) => void,
+): Promise<ParityResult> {
+  const max = flags["max-mismatch"] === undefined ? undefined : Number(flags["max-mismatch"]);
+
+  if (flags.node?.length || flags.reference !== undefined) {
+    if (typed !== undefined) throw new Problem("Pass either a design folder or --node with --reference, not both.");
+
+    if (flags.node?.length !== 1 || flags.reference === undefined)
+      throw new Problem("parity --node compares one node id with the PNG named by --reference. Pass both.");
+    const id = parseNodeId(flags.node[0]);
+    const options: ExportOptions = { bounds: flags.bounds === "render" ? "render" : "layout" };
+
+    return runNodeParity(
+      id,
+      flags.reference,
+      flags.out ?? "out/parity",
+      max,
+      () =>
+        withFigma(flags, "parity", async (s, file, page) => {
+          const [shot] = await inspect(s, "nodes", [id], options, false);
+
+          return [file, page, shot] as const;
+        }),
+      say,
+    );
+  }
+
+  if (flags.out !== undefined || flags.bounds !== undefined)
+    throw new Problem("--out and --bounds go with --node and --reference. A design's parity writes <dir>/out/parity/.");
+
+  const dir = folderOf(typed);
+  const build = builtDesign(dir);
+
+  return runParity(
+    dir,
+    build,
+    (nodes) =>
+      withFigma(flags, "parity", async (s, file, page) => {
+        if (file.key !== build.file) {
+          throw new Problem(
+            `${dir}/out/design.json records a build in the Figma file ${build.file}, but the open file is ${file.name} (${file.key}). Name that file with --file, or run the design here first.`,
+          );
+        }
+
+        return [file, page, await inspect(s, "sections", nodes)] as const;
+      }),
+    max,
+    say,
+  );
 }
 
 const INCLUDES: InspectInclude[] = ["prototype", "handoff", "variables", "text-runs", "grids", "vectors", "all"];

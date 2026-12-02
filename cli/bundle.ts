@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isFile, write } from "./fs";
 import { Problem } from "./shared";
+import { mapStack, type SourceMap } from "./sourcemap";
 
 export const SRC = resolve(import.meta.dirname, "../src");
 
@@ -236,7 +237,12 @@ async function start() {
   await esbuild.initialize({ wasmModule, worker: false });
 }
 
-export async function bundle(entry: string, define: Record<string, string> = {}, globalName?: string) {
+export async function bundle(
+  entry: string,
+  define: Record<string, string> = {},
+  globalName?: string,
+  sourcemap = false,
+) {
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const stalled = new Promise<never>((_, fail) => {
@@ -266,6 +272,8 @@ export async function bundle(entry: string, define: Record<string, string> = {},
       define,
       plugins: [filesPlugin()],
       tsconfigRaw: {},
+      sourcemap: sourcemap && "inline",
+      sourcesContent: false,
       logLevel: "silent",
     });
   };
@@ -275,10 +283,21 @@ export async function bundle(entry: string, define: Record<string, string> = {},
   return result.outputFiles[0].text;
 }
 
-export async function bundleEval(entry: string) {
-  const code = await bundle(entry, {}, "__figwrightEval");
+/** The name stack frames of a bundled `eval` script carry in the Figma tab, which `mapStack` maps back to its .ts files. */
+export const EVAL_URL = "figwright-eval.js";
 
-  return `(() => { ${code}\n const mod = __figwrightEval; const out = mod && "default" in mod ? mod.default : mod; return typeof out === "function" ? out() : out; })()`;
+const INLINE_MAP = "//# sourceMappingURL=data:application/json;base64,";
+
+export async function bundleEval(entry: string) {
+  const text = await bundle(entry, {}, "__figwrightEval", true);
+  const at = text.lastIndexOf(INLINE_MAP);
+  const map: SourceMap = JSON.parse(Buffer.from(text.slice(at + INLINE_MAP.length).trim(), "base64").toString("utf8"));
+
+  // The bundle starts on the wrapper's first line, so its line numbers are the source map's.
+  return {
+    code: `(() => { ${text.slice(0, at)}\n const mod = __figwrightEval; const out = mod && "default" in mod ? mod.default : mod; return typeof out === "function" ? out() : out; })()\n//# sourceURL=${EVAL_URL}`,
+    mapStack: (stack: string) => mapStack(stack, map, EVAL_URL),
+  };
 }
 
 function stripComments(svg: string) {
@@ -318,14 +337,15 @@ export function writeAssets(root: string, out = `${root}/assets.gen.ts`, images 
   );
 }
 
-const MANIFEST = {
+// The spec runs only in Figma, so whether it asks for slides is read from its text.
+const manifestOf = (spec: string) => ({
   name: "figwright",
   id: "figwright-local",
   api: "1.0.0",
   main: "code.js",
-  editorType: ["figma"],
+  editorType: /\bslides\s*:\s*true\b/.test(spec) ? ["figma", "slides"] : ["figma"],
   documentAccess: "dynamic-page",
-};
+});
 
 export async function buildDesign(dir: string) {
   const entry = `${dir}/index.ts`;
@@ -339,7 +359,7 @@ export async function buildDesign(dir: string) {
   const list = [`${dir}/assets.gen.ts`, out, `${dir}/out/plugin/code.js`, `${dir}/out/plugin/manifest.json`];
   write(out, await bundle(entry, { IS_PLUGIN: "false" }));
   write(list[2], await bundle(entry, { IS_PLUGIN: "true" }));
-  write(list[3], `${JSON.stringify(MANIFEST, null, 2)}\n`);
+  write(list[3], `${JSON.stringify(manifestOf(readFileSync(entry, "utf8")), null, 2)}\n`);
 
   return { dir, out, files: list };
 }

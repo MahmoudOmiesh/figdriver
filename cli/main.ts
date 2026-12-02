@@ -7,14 +7,14 @@ import type { Snapshot } from "../src/core/snapshot";
 import { buildDesign } from "./bundle";
 import { runCapture } from "./capture";
 import { runBrowser, runClose, runDoctor, runOpen, runTabs } from "./commands/browser";
-import { runAudit, runExport, runFind, runInspect, runShot, runTree } from "./commands/read";
+import { runAudit, runExport, runFind, runInspect, runParityCommand, runShot, runTree } from "./commands/read";
 import { runDesign, runEval } from "./commands/run";
 import { runTokens } from "./commands/tokens";
 import { outline } from "./outline";
-import { runParity } from "./parity";
 import type { BuildResult, ErrorResult, Result, VersionResult } from "./result";
-import { builtDesign, folderOf, inspect, target, withFigma } from "./session";
+import { folderOf, target } from "./session";
 import { Problem } from "./shared";
+import { parseNodeId } from "./target";
 
 const VERSION: string = JSON.parse(readFileSync(resolve(import.meta.dirname, "../package.json"), "utf8")).version;
 
@@ -46,19 +46,37 @@ const OPTIONS = {
   component: { type: "string" },
   limit: { type: "string" },
   file: { type: "string" },
+  bounds: { type: "string" },
+  ruleset: { type: "string" },
+  reference: { type: "string" },
+  out: { type: "string" },
+  "max-mismatch": { type: "string" },
+  embed: { type: "string" },
+  "new-window": { type: "boolean" },
   help: { type: "boolean", short: "h" },
   version: { type: "boolean", short: "v" },
 } as const;
 
-const NUMBERS: ReadonlyMap<
-  "depth" | "limit" | "scale" | "timeout" | "viewport",
+const VIEWPORT = "[1-9]\\d*x[1-9]\\d*";
+
+const VALUES: ReadonlyMap<
+  "depth" | "limit" | "scale" | "timeout" | "viewport" | "max-mismatch" | "bounds" | "ruleset",
   readonly [string, (value: string) => boolean]
 > = new Map([
   ["depth", ["a whole number, such as 3", (v) => /^\d+$/.test(v)]],
   ["limit", ["a whole number above 0, such as 50", (v) => /^[1-9]\d*$/.test(v)]],
   ["scale", ["a number above 0, such as 2", (v) => Number(v) > 0 && Number.isFinite(Number(v))]],
   ["timeout", ["a number above 0, such as 120", (v) => Number(v) > 0 && Number.isFinite(Number(v))]],
-  ["viewport", ["WIDTHxHEIGHT, such as 1440x900", (v) => /^[1-9]\d*x[1-9]\d*$/.test(v)]],
+  [
+    "viewport",
+    [
+      "WIDTHxHEIGHT or a comma-separated list of them, such as 1440x900 or 1440x900,390x844",
+      (v) => new RegExp(`^${VIEWPORT}(,${VIEWPORT})*$`).test(v),
+    ],
+  ],
+  ["max-mismatch", ["a percentage from 0 to 100, such as 1.5", (v) => /^\d+(\.\d+)?$/.test(v) && Number(v) <= 100]],
+  ["bounds", ["render or layout", (v) => v === "render" || v === "layout"]],
+  ["ruleset", ["run or authored", (v) => v === "run" || v === "authored"]],
 ]);
 
 type ParsedFlags = ReturnType<typeof parse>["values"];
@@ -82,12 +100,13 @@ const FILE = "[--file <url|key>]";
 
 export const COMMANDS = {
   browser: {
-    args: "[url | stop] [--json]",
+    args: "[url | stop] [--new-window] [--json]",
     most: 1,
-    flags: ["json"],
+    flags: ["new-window", "json"],
     about:
-      "Start the debugging browser, open or focus a URL if it is already running, or pass `stop` to close it. Log in to Figma once and open the file to work on.",
-    run: ([arg], { say }) => runBrowser(arg, say),
+      "Start the debugging browser, open or focus a URL if it is already running, or pass `stop` to close it. Log in to Figma once and open the file to work on. " +
+      "--new-window opens the URL in its own window, so agents working on separate files never hide and throttle each other's tabs.",
+    run: ([arg], { flags, say }) => runBrowser(arg, flags["new-window"] === true, say),
   },
   tabs: {
     args: "[--json]",
@@ -97,11 +116,12 @@ export const COMMANDS = {
     run: (_, { say }) => runTabs(say),
   },
   open: {
-    args: "<url> [--json]",
+    args: "<url> [--new-window] [--json]",
     most: 1,
-    flags: ["json"],
-    about: "Open a URL in the debugging browser, reusing an existing tab for the same Figma file key.",
-    run: ([url], { say }) => runOpen(url, say),
+    flags: ["new-window", "json"],
+    about:
+      "Open a URL in the debugging browser, reusing an existing tab for the same Figma file key. --new-window opens it in a window of its own; a file already open stays in its tab, since write commands refuse a file open twice.",
+    run: ([url], { flags, say }) => runOpen(url, flags["new-window"] === true, say),
   },
   close: {
     args: "[url | key | tab-id] [--duplicates] [--json]",
@@ -118,13 +138,22 @@ export const COMMANDS = {
     run: (_, { flags, say }) => runDoctor(VERSION, flags, say),
   },
   capture: {
-    args: `<dir> [url | file.html[#hash]] [--viewport 1440x900] ${FILE} [--json]`,
+    args: `<dir> [url | file.html[#hash]] [--viewport 1440x900[,390x844...]] [--embed <node-id>] ${FILE} [--json]`,
     most: 2,
-    flags: ["viewport", "file", "json"],
+    flags: ["viewport", "embed", "file", "json"],
     about:
-      "Save a rendered page as <dir>/snapshot.json and a starter <dir>/index.ts. Runs headless when no debugging browser is up. Without a source, captures the Figma Make embed in the open file.",
+      "Save a rendered page as <dir>/snapshot.json and a starter <dir>/index.ts. Runs headless when no debugging browser is up. " +
+      "Several comma-separated --viewport sizes capture the first into <dir> and each other into <dir>/<width>x<height>/. " +
+      "Without a source, captures the Figma Make embed in the open file: --embed names which CODE_INSTANCE when the page holds several.",
     run: ([dir, source], { flags, say }) =>
-      runCapture(folderOf(dir), source, flags.viewport ?? "1440x900", () => target(flags, "capture", false), say),
+      runCapture(
+        folderOf(dir),
+        source,
+        flags.viewport ?? "1440x900",
+        flags.embed === undefined ? undefined : parseNodeId(flags.embed),
+        () => target(flags, "capture", false),
+        say,
+      ),
   },
   outline: {
     args: "<dir> [--depth n]",
@@ -151,53 +180,39 @@ export const COMMANDS = {
     run: ([typed], { flags, say }) => runDesign(typed, flags, say),
   },
   audit: {
-    args: `[dir] ${FILE} [--wait] [--json]`,
+    args: `[dir | --page name|id] [--ruleset run|authored] ${FILE} [--wait] [--json]`,
     most: 1,
-    flags: ["file", "wait", "json"],
+    flags: ["page", "ruleset", "file", "wait", "json"],
     about:
-      "Check what figwright built on every page of the file, or one design of it: auto layout, text styles, instances, variable-bound colors. Fails when a named design has no output.",
+      "Check what figwright built on every page of the file, or one design of it (its draft, when the last run kept one): auto layout, text styles, instances, variable-bound colors. Fails when a named design has no output. " +
+      "--page audits every layer on that page, hand-made ones included, with the authored rules by default: no auto layout demands, library instances allowed, any local color variable a token.",
     run: ([dir], { flags, say }) => runAudit(dir, flags, say),
   },
   export: {
-    args: `[dir] [--page name|id] [--scale 1] ${FILE} [--wait] [--json]`,
+    args: `[dir] [--page name|id] [--format png|svg|pdf|jpg] [--bounds render|layout] [--scale 1] ${FILE} [--wait] [--json]`,
     most: 1,
-    flags: ["page", "scale", "file", "wait", "json"],
+    flags: ["page", "format", "bounds", "scale", "file", "wait", "json"],
     about:
-      "Save every screen figwright built as a PNG in dir (out/screens/ by default). With --page, exports all top-level and section frames on that page.",
+      "Save every screen figwright built as a PNG in dir (out/screens/ by default). With --page, exports all top-level and section frames on that page, or every slide of a Slides file. " +
+      "--format picks the file type; --bounds layout clips each export to its node's box, leaving out shadows that paint past it.",
     run: ([dir = "out/screens"], { flags, say }) => runExport(dir, flags, say),
   },
   parity: {
-    args: `<dir> ${FILE} [--wait] [--json]`,
+    args: `<dir> | --node <id|url> --reference <ref.png> [--out out/parity] [--bounds layout|render] [--max-mismatch pct] ${FILE} [--wait] [--json]`,
     most: 1,
-    flags: ["file", "wait", "json"],
-    about: "Diff each rebuilt section against the source page, into <dir>/out/parity/.",
-    async run([typed], { flags, say }) {
-      const dir = folderOf(typed);
-      const build = builtDesign(dir);
-
-      return runParity(
-        dir,
-        build,
-        (nodes) =>
-          withFigma(flags, "parity", async (s, file, page) => {
-            if (file.key !== build.file) {
-              throw new Problem(
-                `${dir}/out/design.json records a build in the Figma file ${build.file}, but the open file is ${file.name} (${file.key}). Name that file with --file, or run the design here first.`,
-              );
-            }
-
-            return [file, page, await inspect(s, "sections", nodes)] as const;
-          }),
-        say,
-      );
-    },
+    flags: ["node", "reference", "out", "bounds", "max-mismatch", "file", "wait", "json"],
+    about:
+      "Diff each rebuilt section against the source page, into <dir>/out/parity/. With --node and --reference, diff any one node, exported at its layout bounds by default, against any PNG, into --out. " +
+      "--max-mismatch fails when a section differs by more than that percentage.",
+    run: ([dir], { flags, say }) => runParityCommand(dir, flags, say),
   },
   shot: {
-    args: `<out.png> [node-id] | <out-dir> (--node <id>... | --selection) [--scale 1] ${FILE} [--wait] [--json]`,
+    args: `<out.png> [node-id] | <out-dir> (--node <id>... | --selection | --page name|id) [--format png|svg|pdf|jpg] [--bounds render|layout] [--scale 1] ${FILE} [--wait] [--json]`,
     most: 2,
-    flags: ["node", "selection", "scale", "file", "wait", "json"],
+    flags: ["node", "selection", "page", "format", "bounds", "scale", "file", "wait", "json"],
     about:
-      "Save one node as a PNG, multiple --node ids or the current --selection into a folder in one connection, or the Figma tab when no node is given.",
+      "Save one node as a PNG, multiple --node ids, the current --selection, or every top-level and section frame of a --page into a folder in one connection, or the Figma tab when no node is given. " +
+      "--format (or the file's extension) picks png, svg, pdf, or jpg; --bounds layout clips to the node's box, leaving out shadows that paint past it.",
     run: ([out, id], { flags, say }) => runShot(out, id, flags, say),
   },
   eval: {
@@ -207,7 +222,8 @@ export const COMMANDS = {
     about:
       "Run Plugin API code in the Figma file named with --file (or FIGWRIGHT_FILE). Pass a file, - to read stdin, or -e '<code>'. " +
       "Plain JS runs in an isolated async scope (top-level await, return, and trailing expressions work; top-level declarations do not persist across runs). " +
-      ".ts files and --bundle modules bundle local imports in-process and invoke `export default` when it is a function. " +
+      ".ts files and --bundle modules bundle local imports in-process, invoke `export default` when it is a function, and report errors at their .ts file and line. " +
+      "Scripts get a global `fw` of helpers: find, mainOf, replaceText, setProps, setSlot, placeInstance, bindColor, and page. " +
       "--read-only (-r) skips the write lock and --file requirement for non-mutating queries (it does not sandbox Figma mutations). --wait queues behind another running figwright command.",
     run: ([path], { flags }) => runEval(path, flags),
   },
@@ -361,7 +377,7 @@ async function main() {
     );
   }
 
-  for (const [flag, [form, valid]] of NUMBERS) {
+  for (const [flag, [form, valid]] of VALUES) {
     const value = values[flag];
 
     if (value !== undefined && !valid(value)) fail(name, `--${flag} takes ${form}, not "${value}".`);

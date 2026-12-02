@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { createContext, runInContext } from "node:vm";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createContext, runInContext, runInNewContext } from "node:vm";
+import { bundle, bundleEval, SRC } from "../cli/bundle";
 import { wrapEval } from "../cli/eval";
+import { textSpan } from "../src/core/text";
 
 describe("wrapEval", () => {
   const runIn = (ctx: ReturnType<typeof createContext>, code: string) => runInContext(wrapEval(code), ctx);
@@ -102,5 +107,74 @@ return out;
 
     // Untaken early return still returns the trailing expression
     expect(await runIn(ctx, `if (false) return 1;\n42`)).toBe(42);
+  });
+});
+
+describe("bundled eval", () => {
+  test("maps a thrown error's stack frames back to the .ts files and lines of a multi-file bundle", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fw-eval-map-"));
+
+    try {
+      writeFileSync(
+        join(dir, "lib.ts"),
+        "export type Label = { text: string };\n\nexport function explode(label: Label): never {\n  throw new Error(`boom ${label.text}`);\n}\n",
+      );
+      writeFileSync(
+        join(dir, "main.ts"),
+        'import { explode } from "./lib";\n\nexport default function () {\n  const n: number = 1;\n  return explode({ text: String(n) });\n}\n',
+      );
+
+      const { code, mapStack } = await bundleEval(join(dir, "main.ts"));
+      let stack = "";
+
+      try {
+        runInNewContext(code, { Error });
+      } catch (e) {
+        stack = e instanceof Error ? (e.stack ?? "") : "";
+      }
+
+      expect(stack).toContain("boom 1");
+      expect(stack).toContain("figwright-eval.js:");
+      const mapped = mapStack(stack);
+      expect(mapped).toMatch(/at explode \(\S*lib\.ts:4:\d+\)/);
+      expect(mapped).toMatch(/\S*main\.ts:5:\d+/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("the inspect bundle installs the fw helpers that eval scripts call", async () => {
+    const ctx = createContext({});
+    runInContext(await bundle(`${SRC}/figma/inspect.ts`), ctx);
+
+    for (const name of ["find", "mainOf", "replaceText", "setProps", "setSlot", "placeInstance", "bindColor"])
+      expect(runInContext(`typeof fw.${name}`, ctx)).toBe("function");
+  });
+});
+
+describe("textSpan", () => {
+  const text = "Ship calmer releases, calmer teams";
+
+  test("finds the first substring or pattern match, ignoring a global pattern's lastIndex", () => {
+    expect(textSpan(text, { replace: "calmer" })).toEqual([5, 11]);
+
+    const global = /calmer \w+/g;
+    global.lastIndex = 20;
+    expect(textSpan(text, { replace: global })).toEqual([5, 20]);
+    expect(textSpan(text, { replace: /teams$/ })).toEqual([29, 34]);
+  });
+
+  test("takes an explicit range, defaults to the whole text, and refuses spans it cannot place", () => {
+    expect(textSpan(text, { range: [0, 4] })).toEqual([0, 4]);
+    expect(textSpan(text, { range: [34, 34] })).toEqual([34, 34]);
+    expect(textSpan(text)).toEqual([0, 34]);
+    expect(textSpan("", {})).toEqual([0, 0]);
+
+    expect(() => textSpan(text, { range: [4, 2] })).toThrow(/outside the text/);
+    expect(() => textSpan(text, { range: [0, 35] })).toThrow(/outside the text/);
+    expect(() => textSpan(text, { range: [0.5, 2] })).toThrow(/outside the text/);
+    expect(() => textSpan(text, { replace: "louder" })).toThrow(/does not occur/);
+    expect(() => textSpan(text, { replace: /louder/ })).toThrow(/does not match/);
+    expect(() => textSpan(text, { replace: "Ship", range: [0, 4] })).toThrow(/not both/);
   });
 });

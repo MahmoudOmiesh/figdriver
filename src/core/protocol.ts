@@ -270,7 +270,15 @@ export type TabStatus = {
   capabilities: EditorCapabilities;
 };
 
-export type ScreenShot = { name: string; id: string; png: string };
+export type ExportFormat = "png" | "svg" | "pdf" | "jpg";
+
+/** `render` includes what paints outside a node, such as a drop shadow; `layout` clips the export to the node's own box. */
+export type ExportBounds = "render" | "layout";
+
+export type ExportOptions = { scale?: number; format?: ExportFormat; bounds?: ExportBounds };
+
+/** `data` is the exported file, base64-encoded, in `format`. */
+export type ScreenShot = { name: string; id: string; data: string; format: ExportFormat };
 
 export type PageFrames = { page: { name: string; id: string }; shots: ScreenShot[] };
 
@@ -285,8 +293,14 @@ export type SectionShot = {
   png: string;
 };
 
-/** `run` audits figwright's own output. `authored` audits a person's file: no auto layout demands, and library instances are fine. */
+/**
+ * `run` audits figwright's own output. `authored` audits a person's file: no auto layout demands, library instances are fine, and every
+ * local color variable counts as a token.
+ */
 export type AuditRules = "run" | "authored";
+
+/** `layers` counts the page's top-level layers audited. */
+export type PageAudit = OwnedAudit & { page: { name: string; id: string }; layers: number };
 
 export type DesignTree = {
   variables: readonly object[];
@@ -300,9 +314,10 @@ export type DesignTree = {
 export type InspectApi = {
   status(page?: string | null, missing?: boolean, includeOwners?: boolean): Promise<TabStatus>;
   audit(design: string | null, rules?: AuditRules): Promise<OwnedAudit>;
-  screens(design: string | null, scale: number): Promise<ScreenShot[]>;
-  pageFrames(page: string | null, scale: number): Promise<PageFrames>;
-  nodes(ids: string[], scale: number, selection?: boolean): Promise<ScreenShot[]>;
+  auditPage(page: string, rules: AuditRules): Promise<PageAudit>;
+  screens(design: string | null, options: ExportOptions): Promise<ScreenShot[]>;
+  pageFrames(page: string | null, options: ExportOptions): Promise<PageFrames>;
+  nodes(ids: string[], options: ExportOptions, selection?: boolean): Promise<ScreenShot[]>;
   sections(ids: string[]): Promise<SectionShot[]>;
   tree(): Promise<DesignTree>;
   inventory(): Promise<Inventory>;

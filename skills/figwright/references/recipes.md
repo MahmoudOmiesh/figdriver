@@ -2,6 +2,27 @@
 
 Replace ids at the top of each snippet with ids from `npx figwright inspect`, then run via `npx figwright eval <file.js>` or `npx figwright eval -` (for `.ts` or `--bundle` files, wrap the snippet in `export default async function () { ... }`; see `npx figwright --help` for flags).
 
+## fw helpers
+
+`eval` scripts get a global `fw` with the edits below done safely. Each takes a node or its id.
+
+- `await fw.find(root, (n) => ...)` lists every descendant of `root` (a node, an id, or `null` for `fw.page`) the predicate accepts, skipping leaves instead of calling `findAll` on them.
+- `fw.page` is the page `eval` runs on: `--page`'s, or the current one.
+- `await fw.mainOf(instance)` reads the main component without the deprecated `mainComponent` getter.
+- `await fw.replaceText(text, next, { replace: "old" | /old/, range: [start, end] })` loads every font of the node, then replaces the first match, the range, or (with neither) all of it, keeping every other styled span. Returns the new `characters`.
+- `await fw.setProps(instance, { Style: "Ghost", "Label#1:304": "Watch" })` sets properties and returns each property's value.
+- `await fw.setSlot(instance, "Content", (slot) => [nodeA, nodeB])` clears the slot and fills it with what the callback returns or appends; `null` instead of a callback resets the slot. `setProperties` cannot set `SLOT` properties.
+- `await fw.placeInstance(component, parent, { index, fillX, fillY, props })` places an instance (a set's default variant) into `parent` before setting `FILL` sizing and properties, and returns it.
+- `await fw.bindColor(node, variable, { field: "fills" | "strokes", index, force })` binds a paint to a color variable using its resolved color, keeping opacity, visibility, and blend mode, and refuses translucent or non-solid paints unless `force` is set.
+
+```js
+const card = await fw.placeInstance("1:6294", "1:6341", { index: 2, fillX: true, props: { "Title#1:308": "Growth" } });
+const [title] = await fw.find(card, (n) => n.type === "TEXT" && n.name === "Title");
+await fw.replaceText(title, "Scale", { replace: "Growth" });
+await fw.bindColor(card, "VariableID:1:6251");
+return card.id;
+```
+
 ## Record top-level bounds before editing
 
 ```bash

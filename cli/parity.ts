@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { PNG } from "pngjs";
 import { parseColor } from "../src/core/css";
-import type { SectionShot } from "../src/core/protocol";
+import type { ScreenShot, SectionShot } from "../src/core/protocol";
 import type { BuiltDesign, FileRef, PageRef, ParityResult, ParitySection } from "./result";
 import { Problem, slug } from "./shared";
 
@@ -74,39 +74,34 @@ export function compareSection(page: PNG, [x, y, w, h]: number[], rebuilt: PNG, 
   };
 }
 
-export async function runParity(
-  dir: string,
-  build: BuiltDesign,
-  loadSections: (nodes: string[]) => Promise<readonly [FileRef, PageRef, SectionShot[]]>,
+type Compared = { sections: ParitySection[]; warnings: string[]; ok: boolean };
+
+function readPng(path: string) {
+  if (!existsSync(path)) throw new Problem(`No reference image at ${path}.`);
+
+  try {
+    return PNG.sync.read(readFileSync(path));
+  } catch (e) {
+    throw new Problem(`${path} is not a PNG: ${e instanceof Error ? e.message : e}`);
+  }
+}
+
+/** Writes a source | rebuilt | diff sheet per section into `out`, and fails the sections that differ by more than `maxMismatch` percent. */
+function compareInto(
+  out: string,
+  source: PNG,
+  found: SectionShot[],
+  maxMismatch: number | undefined,
   say: (line: string) => void,
-): Promise<ParityResult> {
-  const reference = `${dir}/ref/page.png`;
-
-  if (!existsSync(reference))
-    throw new Problem(
-      `No ${reference}. \`figwright capture\` saves one from a URL or file. For a Figma Make embed, export the CODE_INSTANCE node with \`figwright shot ${reference} <id>\`.`,
-    );
-
-  const [file, page, found] = await loadSections(build.nodes);
-
-  if (!found.length)
-    throw new Problem(
-      `The build of "${build.name}" on page "${build.page.name}" holds no sections. Build it again: figwright run ${dir} --file ${file.key}`,
-    );
-  say(
-    `Comparing the build of ${build.name} that the last run left on page "${build.page.name}"${build.owner === build.name ? "" : ", its draft"}.`,
-  );
-
-  const out = `${dir}/out/parity`;
+): Compared {
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
-  const source = PNG.sync.read(readFileSync(reference));
 
   const sections: ParitySection[] = found.map((section, i) => {
     const box = section.box.map(Math.round);
     const rebuilt = PNG.sync.read(Buffer.from(section.png, "base64"));
     const { sheet, mismatch, compared } = compareSection(source, box, rebuilt, section.bg);
-    const path = `${out}/${i + 1}-${slug(section.name.replace(/^Section\//, ""))}.png`;
+    const path = `${out}/${i + 1}-${slug(section.name.replace(/^Section\//, "")) || "node"}.png`;
     writeFileSync(path, sheet);
 
     return {
@@ -128,15 +123,101 @@ export async function runParity(
     "Each file shows source | rebuilt | diff over the larger of the two sizes. Read the images: a low percentage can still hide a shifted block.",
   );
 
+  const warnings = sections.flatMap((p) =>
+    p.source[0] === p.rebuilt[0] && p.source[1] === p.rebuilt[1]
+      ? []
+      : [
+          `${p.name} (${p.id}) is ${p.rebuilt.join("×")} in Figma but ${p.source.join("×")} in the reference, so the area only one covers counts as differing.`,
+        ],
+  );
+
+  const over = maxMismatch === undefined ? [] : sections.filter((p) => 100 * p.mismatch > maxMismatch);
+
+  if (over.length)
+    warnings.push(
+      `${over.length} of ${sections.length} sections differ by more than --max-mismatch ${maxMismatch}%: ${over.map((p) => `${p.name} ${(100 * p.mismatch).toFixed(2)}%`).join(", ")}.`,
+    );
+
+  for (const w of warnings) say(`! ${w}`);
+
+  return { sections, warnings, ok: !over.length };
+}
+
+export async function runParity(
+  dir: string,
+  build: BuiltDesign,
+  loadSections: (nodes: string[]) => Promise<readonly [FileRef, PageRef, SectionShot[]]>,
+  maxMismatch: number | undefined,
+  say: (line: string) => void,
+): Promise<ParityResult> {
+  const reference = `${dir}/ref/page.png`;
+
+  if (!existsSync(reference))
+    throw new Problem(
+      `No ${reference}. \`figwright capture\` saves one from a URL or file. For a Figma Make embed, export the CODE_INSTANCE node with \`figwright shot ${reference} <id>\`.`,
+    );
+
+  const [file, page, found] = await loadSections(build.nodes);
+
+  if (!found.length)
+    throw new Problem(
+      `The build of "${build.name}" on page "${build.page.name}" holds no sections. Build it again: figwright run ${dir} --file ${file.key}`,
+    );
+  say(
+    `Comparing the build of ${build.name} that the last run left on page "${build.page.name}"${build.owner === build.name ? "" : ", its draft"}.`,
+  );
+
+  const { sections, warnings, ok } = compareInto(`${dir}/out/parity`, readPng(reference), found, maxMismatch, say);
+
   return {
     command: "parity",
-    ok: true,
+    ok,
     design: build.name,
     build,
+    node: null,
+    reference,
+    maxMismatch: maxMismatch ?? null,
     file,
     page,
     sections,
-    warnings: [],
+    warnings,
+    files: sections.map((p) => p.file),
+  };
+}
+
+/** Compares one node, exported by `loadNode`, with a reference PNG of the same scale: no `figwright run` needed. */
+export async function runNodeParity(
+  node: string,
+  reference: string,
+  out: string,
+  maxMismatch: number | undefined,
+  loadNode: () => Promise<readonly [FileRef, PageRef, ScreenShot]>,
+  say: (line: string) => void,
+): Promise<ParityResult> {
+  const source = readPng(reference);
+  const [file, page, shot] = await loadNode();
+  say(`Comparing "${shot.name}" (${shot.id}) with ${reference}.`);
+
+  const { sections, warnings, ok } = compareInto(
+    out,
+    source,
+    [{ name: shot.name, id: shot.id, box: [0, 0, source.width, source.height], png: shot.data }],
+    maxMismatch,
+    say,
+  );
+
+  return {
+    command: "parity",
+    ok,
+    design: null,
+    build: null,
+    node,
+    reference,
+    maxMismatch: maxMismatch ?? null,
+    file,
+    page,
+    sections,
+    warnings,
     files: sections.map((p) => p.file),
   };
 }

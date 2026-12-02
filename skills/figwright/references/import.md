@@ -9,15 +9,16 @@ npx figwright parity ./landing
 ```
 
 1. `capture` renders a URL or local HTML file at `1440x900` into `snapshot.json`, images, `ref/page.png` (automatically tiled above 8,192px), and a starter `index.ts` when none exists. The starter tells top-level siblings apart by the class they do not share, such as `screen--home` beside `screen--settings`. The snapshot also records each text run's font family, strikethrough, and link, and the token overrides of `[data-theme]`, `.dark`, and `prefers-color-scheme: dark` rules as color modes. It launches an ephemeral headless Chromium when `figwright browser` is not open. Lines starting with `!` report CSS features the importer drops or falls back on.
-   - **Figma Make embed:** Omit the source argument to capture the open file's Make embed (`CODE_INSTANCE`). Export `ref/page.png` for `parity` **before** the first `run` hides the embed:
+   - **Several viewports:** `--viewport 1440x900,768x900,390x844` captures the first size into `./landing` and each other one into its own runnable folder, such as `./landing/390x844/`, listed in `--json` as `viewports`.
+   - **Figma Make embed:** Omit the source argument to capture the open file's Make embed (`CODE_INSTANCE`). When the page holds several, name one with `--embed <node-id>` so the rebuild takes its place. Export `ref/page.png` for `parity` **before** the first `run` hides the embed:
      ```bash
      npx figwright eval --read-only -e 'figma.currentPage.findOne((n) => n.type === "CODE_INSTANCE").id'
      npx figwright shot ./landing/ref/page.png <id>
      ```
 2. `outline` prints the captured tree of tags, classes, icon path prefixes, and color tokens, then an `icons` list of every distinct icon's `icon="..."` fragment and how often it appears, at any depth. SVGs that print `vector, imported in its own colors` are not icons and take no `icons` entry.
 3. Edit `./landing/index.ts` to declare sections, components, variants, and icons.
-4. `run` builds the design in Figma, audits it, and exports screens to `./landing/out/screens/`. Pass `--page <name|id>` to target a specific page. Exits 0 only when the build is clean and replaces prior output cleanly. Use `audit` to re-check a built design and `build` to emit an offline development plugin.
-5. `parity` diffs each rebuilt section against `ref/page.png` and writes triptychs to `./landing/out/parity/`. Open every PNG because low mismatch percentages can hide a shifted block. Text-heavy sections typically bottom out at 1–2% due to Figma glyph metrics.
+4. `run` builds the design in Figma, audits it, and exports screens to `./landing/out/screens/`. Pass `--page <name|id>` to target a specific page. Exits 0 only when the build is clean and replaces prior output cleanly. Use `audit ./landing` to re-check a built design (its draft, when the last run kept one) and `build` to emit an offline development plugin (marked for Figma Slides when the spec sets `slides: true`).
+5. `parity` diffs each rebuilt section, exported at its layout bounds so shadows never count, against `ref/page.png` and writes triptychs to `./landing/out/parity/`. Open every PNG because low mismatch percentages can hide a shifted block. Text-heavy sections typically bottom out at 1–2% due to Figma glyph metrics. Pass `--max-mismatch <pct>` to fail when any section differs by more; a section whose size differs from the source is listed in `warnings`.
 
 To create a new design from scratch, author an HTML page following [Authoring rules](#authoring-rules) and capture it locally with `npx figwright capture ./new ./new.html`.
 

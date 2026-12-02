@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Added a global `fw` to `eval` scripts: `find`, `mainOf`, `replaceText` (by substring, pattern, or range, keeping other styled spans), `setProps`, `setSlot`, `placeInstance`, `bindColor`, and `page`. Errors thrown by bundled `.ts` scripts now name the `.ts` file, line, and column.
+- Added `--format png|svg|pdf|jpg` and `--bounds render|layout` to `shot` and `export`, and `shot --page`. `export --page` exports a Slides file's slides in grid order and FigJam sections without frames. `parity` exports sections at layout bounds, so drop shadows no longer count as differences.
+- Added `parity --node <id> --reference <png>` to diff any node against any image, `--max-mismatch <pct>` to fail past a threshold, and size-mismatch warnings. Added `audit --page <name|id>` and `--ruleset run|authored`; `audit <dir>` audits the draft when the last run kept one.
+- Added comma-separated `capture --viewport` sizes, each into its own folder, `capture --embed <node-id>` for pages with several Make embeds, and `browser`/`open --new-window`. The offline plugin from `build` runs in Figma Slides when the spec sets `slides: true`.
+
 - Fixed `inspect --css` swapping aliases between variables that share a name across collections (a color aliasing a number of the same name), and pointing `var()` at a variable another one already exported as: aliases now follow the target's id. Variables export as the property their WEB code syntax names, and `--css` takes `--collection` and `--strict`.
 - Added `tokens export` (CSS, Tailwind v4 `@theme`, or W3C DTCG JSON) and `tokens import` (CSS or DTCG, with `--dry-run`), which upserts variables into a collection, adds modes, and binds aliases.
 - Added `find`, listing layers by name, type, text, or instance main component on the current page, a named page, every page, or under a node.

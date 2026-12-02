@@ -5,10 +5,10 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { PNG } from "pngjs";
 import { findPlaywrightChromium, isFigwrightProfile } from "../cli/browser";
-import { captureScreenshot, lint, starter } from "../cli/capture";
+import { bestOverlap, captureScreenshot, lint, starter, viewportsOf } from "../cli/capture";
 import { COMMANDS, usage } from "../cli/main";
 import { outline } from "../cli/outline";
-import { compareSection } from "../cli/parity";
+import { compareSection, runNodeParity, runParity } from "../cli/parity";
 import { screenFiles } from "../cli/shared";
 import {
   fileKeyOf,
@@ -20,6 +20,7 @@ import {
   pickFile,
 } from "../cli/target";
 import { assetSlug, nameOf, textName } from "../src/core/naming";
+import type { SectionShot } from "../src/core/protocol";
 import { otherUsers } from "../src/core/users";
 import { variableColors } from "../src/figma/review";
 import { block, frame, icon, page, words } from "./fixture";
@@ -635,5 +636,221 @@ describe("CLI contract", () => {
 
       if (cmd !== "tree") expect(skillDocs).toContain(cmd);
     }
+  });
+});
+
+describe("Wave 2b CLI flags", () => {
+  test("validates shot, export, audit, parity, capture, and browser flags before touching the browser", () => {
+    const dir = mkdtempSync(join(tmpdir(), "fw-flags-"));
+    const notPng = join(dir, "ref.txt");
+    writeFileSync(notPng, "not a png");
+
+    try {
+      for (const [args, pattern] of [
+        [["shot", "out.png", "1:23", "--format", "gif"], /--format takes png, svg, pdf, jpg, not "gif"/],
+        [["shot", "out.png", "1:23", "--format", "svg"], /ends in \.png, but --format is svg/],
+        [["shot", "out.svg", "1:23", "--scale", "2"], /--scale sizes png and jpg exports/],
+        [["shot", "tab.png", "--bounds", "layout"], /need a node id/],
+        [["shot", "tab.jpg"], /need a node id/],
+        [["shot", "out", "--page", "Cover", "--node", "1:2"], /one of a node id, --node, --selection, or --page/],
+        [["shot", "out", "--page", "Cover", "--selection"], /one of a node id/],
+        [["shot", "out", "1:2", "--bounds", "edge"], /--bounds takes render or layout, not "edge"/],
+        [["export", "out", "--format", "webp"], /--format takes png, svg, pdf, jpg/],
+        [["export", "out", "--format", "pdf", "--scale", "2"], /--scale sizes png and jpg/],
+        [["audit", "dir", "--page", "Cover"], /either a design folder or --page/],
+        [["audit", "--ruleset", "strict"], /--ruleset takes run or authored/],
+        [["parity", "--max-mismatch", "101"], /--max-mismatch takes a percentage from 0 to 100/],
+        [["parity", "--max-mismatch=-1"], /--max-mismatch takes a percentage/],
+        [["parity", "dir", "--node", "1:2", "--reference", "r.png"], /either a design folder or --node/],
+        [["parity", "--node", "1:2"], /Pass both/],
+        [["parity", "--reference", "r.png"], /Pass both/],
+        [["parity", "--node", "1:2", "--node", "1:3", "--reference", "r.png"], /one node id/],
+        [["parity", "--node", "1:2", "--reference", join(dir, "missing.png")], /No reference image/],
+        [["parity", "--node", "1:2", "--reference", notPng], /is not a PNG/],
+        [["parity", "--node", "bad", "--reference", notPng], /not a valid/],
+        [["parity", "dir", "--out", "x"], /--out and --bounds go with --node/],
+        [["parity", "dir", "--bounds", "layout"], /--out and --bounds go with --node/],
+        [["capture", "tests/.never", "--viewport", "1440x900,1440x900"], /lists 1440x900 twice/],
+        [
+          ["capture", "tests/.never", "--viewport", "1440x900,390"],
+          /--viewport takes WIDTHxHEIGHT or a comma-separated list/,
+        ],
+        [["capture", "tests/.never", "--viewport", "1440x900,390x844"], /Several --viewport sizes need a URL/],
+        [["capture", "tests/.never", "https://example.com", "--embed", "1:2"], /--embed names a Figma Make embed/],
+        [["capture", "tests/.never", "--embed", "bad"], /not a valid/],
+        [["browser", "--new-window"], /--new-window opens a URL/],
+        [["tabs", "--new-window"], /tabs takes no --new-window/],
+        [["export", "--reference", "r.png"], /export takes no --reference/],
+      ] as const) {
+        const { stdout, status } = figwright(...args, "--json");
+        expect(status).toBe(1);
+        expect(JSON.parse(stdout)).toMatchObject({
+          command: args[0],
+          ok: false,
+          error: expect.stringMatching(pattern),
+        });
+      }
+
+      const ref = join(dir, "ref.png");
+      writeFileSync(ref, PNG.sync.write(new PNG({ width: 2, height: 2 })));
+
+      for (const args of [
+        ["shot", join(dir, "shots"), "--page", "Cover", "--format", "svg", "--bounds", "layout"],
+        ["shot", join(dir, "frame.pdf"), "1:23"],
+        ["export", join(dir, "out"), "--page", "Cover", "--format", "jpg", "--scale", "2", "--bounds", "layout"],
+        ["audit", "--page", "Cover", "--ruleset", "run"],
+        ["parity", "--node", "1-2", "--reference", ref, "--max-mismatch", "1.5", "--bounds", "render"],
+        ["capture", join(dir, "make"), "--embed", "1-2"],
+        ["open", "https://www.figma.com/design/AbC123/File", "--new-window"],
+      ]) {
+        const { stdout, status } = figwright(...args, "--json");
+        expect(status).toBe(1);
+        expect(JSON.parse(stdout)).toMatchObject({
+          command: args[0],
+          ok: false,
+          error: expect.stringMatching(/No debugging browser on port 1/),
+        });
+      }
+
+      expect(existsSync(join(dir, "make"))).toBe(false);
+      expect(existsSync(join(import.meta.dirname, ".never"))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("capture reads one or several viewports, and an embed is matched to the iframe drawn over it", () => {
+    expect(viewportsOf("1440x900")).toEqual([[1440, 900]]);
+    expect(viewportsOf("1440x900,768x900,390x844")).toEqual([
+      [1440, 900],
+      [768, 900],
+      [390, 844],
+    ]);
+
+    const embed = { x: 0.5, y: 0.1, w: 0.3, h: 0.4 };
+    const elsewhere = { x: 0, y: 0, w: 0.2, h: 0.2 };
+    const partly = { x: 0.6, y: 0.2, w: 0.3, h: 0.4 };
+    const exact = { x: 0.49, y: 0.1, w: 0.31, h: 0.4 };
+    expect(bestOverlap(embed, [elsewhere, partly, exact])).toBe(2);
+    expect(bestOverlap(embed, [elsewhere])).toBe(-1);
+    expect(bestOverlap(embed, [])).toBe(-1);
+  });
+
+  test("build marks the offline plugin for Figma Slides only when the spec asks for slides", () => {
+    const dir = mkdtempSync(join(tmpdir(), "figwright-slides-"));
+
+    const editors = (spec: string) => {
+      writeFileSync(
+        join(dir, "index.ts"),
+        `import { importDesign } from "figwright";\nimportDesign(${spec} as never);\n`,
+      );
+      expect(figwright("build", dir, "--json").status).toBe(0);
+
+      return JSON.parse(readFileSync(join(dir, "out", "plugin", "manifest.json"), "utf8")).editorType;
+    };
+
+    try {
+      expect(editors(`{ name: "Deck", slides: true }`)).toEqual(["figma", "slides"]);
+      expect(editors(`{ name: "Page", slides: false }`)).toEqual(["figma"]);
+      expect(editors(`{ name: "Page" }`)).toEqual(["figma"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("parity verdicts", () => {
+  const file = { name: "Scratch", key: "AbC123", url: "https://www.figma.com/design/AbC123/Scratch" };
+  const page = { name: "Page 1", id: "0:1" };
+
+  const solid = (w: number, h: number, rgba: number[]) => {
+    const png = new PNG({ width: w, height: h });
+
+    for (let o = 0; o < png.data.length; o += 4) png.data.set(rgba, o);
+
+    return png;
+  };
+
+  // A 10×10 blue image with its top two rows painted red, so 20% of it differs from plain blue.
+  const striped = () => {
+    const png = solid(10, 10, [0, 0, 255, 255]);
+
+    for (let o = 0; o < 4 * 20; o += 4) png.data.set([255, 0, 0, 255], o);
+
+    return png;
+  };
+
+  const encode = (png: PNG) => PNG.sync.write(png).toString("base64");
+
+  test("parity --node fails past --max-mismatch, passes within it, and warns when the sizes differ", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fw-parity-node-"));
+    const reference = join(dir, "ref.png");
+    writeFileSync(reference, PNG.sync.write(solid(10, 10, [0, 0, 255, 255])));
+    const quiet = () => {};
+
+    const shot = (png: PNG) => async () =>
+      [file, page, { name: "Hero", id: "1:2", data: encode(png), format: "png" as const }] as const;
+
+    try {
+      const strict = await runNodeParity("1:2", reference, join(dir, "out"), 10, shot(striped()), quiet);
+      expect(strict).toMatchObject({ ok: false, node: "1:2", design: null, build: null, maxMismatch: 10 });
+      expect(strict.sections[0].mismatch).toBeCloseTo(0.2);
+      expect(strict.warnings.join("\n")).toMatch(
+        /1 of 1 sections differ by more than --max-mismatch 10%: Hero 20\.00%/,
+      );
+      expect(existsSync(strict.sections[0].file)).toBe(true);
+
+      const loose = await runNodeParity("1:2", reference, join(dir, "out"), 25, shot(striped()), quiet);
+      expect(loose.ok).toBe(true);
+      expect(loose.warnings).toEqual([]);
+
+      const unchecked = await runNodeParity("1:2", reference, join(dir, "out"), undefined, shot(striped()), quiet);
+      expect(unchecked).toMatchObject({ ok: true, maxMismatch: null });
+
+      const taller = await runNodeParity(
+        "1:2",
+        reference,
+        join(dir, "out"),
+        undefined,
+        shot(solid(10, 12, [0, 0, 255, 255])),
+        quiet,
+      );
+
+      expect(taller.sections[0]).toMatchObject({ source: [10, 10], rebuilt: [10, 12] });
+      expect(taller.warnings).toEqual([
+        expect.stringMatching(/Hero \(1:2\) is 10×12 in Figma but 10×10 in the reference/),
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a design's parity applies --max-mismatch to every section", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fw-parity-dir-"));
+    mkdirSync(join(dir, "ref"));
+    writeFileSync(join(dir, "ref", "page.png"), PNG.sync.write(solid(10, 20, [0, 0, 255, 255])));
+    const build = { name: "Landing", file: file.key, page, owner: "Landing", nodes: ["1:1"] };
+
+    const shots: SectionShot[] = [
+      { name: "Section/Hero", id: "1:2", box: [0, 0, 10, 10], png: encode(solid(10, 10, [0, 0, 255, 255])) },
+      { name: "Section/Footer", id: "1:3", box: [0, 10, 10, 10], png: encode(striped()) },
+    ];
+
+    const sections = async () => [file, page, shots] as const;
+
+    try {
+      const result = await runParity(dir, build, sections, 5, () => {});
+      expect(result.ok).toBe(false);
+      expect(result.sections.map((p) => p.mismatch)).toEqual([0, 0.2]);
+      expect(result.warnings).toEqual([expect.stringMatching(/1 of 2 sections .* Section\/Footer 20\.00%/)]);
+      expect(result.files).toEqual([`${dir}/out/parity/1-hero.png`, `${dir}/out/parity/2-footer.png`]);
+      expect((await runParity(dir, build, sections, 20, () => {})).ok).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("screen files take the export format's extension", () => {
+    expect(screenFiles("out", [{ name: "Cover", id: "1:2" }], "svg")).toEqual(["out/cover.svg"]);
   });
 });

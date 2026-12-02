@@ -1,5 +1,8 @@
 import type {
+  AuditRules,
   EditorCapabilities,
+  ExportBounds,
+  ExportFormat,
   FindMatch,
   FindQuery,
   Imported,
@@ -12,7 +15,18 @@ import type {
   TokenImportSummary,
 } from "../src/core/protocol.js";
 
-export type { EditorCapabilities, FindMatch, FindQuery, Imported, ImportSummary, RunPage, TokenImportSummary };
+export type {
+  AuditRules,
+  EditorCapabilities,
+  ExportBounds,
+  ExportFormat,
+  FindMatch,
+  FindQuery,
+  Imported,
+  ImportSummary,
+  RunPage,
+  TokenImportSummary,
+};
 
 export type FileRef = { name: string; key: string; url: string };
 
@@ -64,6 +78,16 @@ export type DoctorResult = Common &
     capabilities: EditorCapabilities;
   };
 
+/** One viewport of a capture: the first is the capture's own folder, each other one `<dir>/<width>x<height>/`. */
+export type CapturedViewport = {
+  dir: string;
+  viewport: [number, number];
+  snapshot: string;
+  reference: string | null;
+  starter: string | null;
+};
+
+/** The top-level fields describe the first viewport. `viewports` lists every one, and only when --viewport named several. */
 export type CaptureResult = Common & {
   command: "capture";
   dir: string;
@@ -75,6 +99,7 @@ export type CaptureResult = Common & {
   skippedImages: SkippedImage[];
   reference: string | null;
   starter: string | null;
+  viewports?: CapturedViewport[];
 };
 
 /**
@@ -97,13 +122,31 @@ export type RunResult = Common & {
   screens: Screen[];
 };
 
-export type AuditResult = Common & InFile & { command: "audit"; design: string | null; audit: AuditReport };
+/**
+ * `design` is the folder's design, or null for the whole file or a --page audit, whose `page` is the page audited. `ruleset` is the
+ * rules applied: `run` for figwright's own output, `authored` for a person's layers.
+ */
+export type AuditResult = Common &
+  InFile & { command: "audit"; design: string | null; ruleset: AuditRules; audit: AuditReport };
 
-export type ExportResult = Common & InFile & { command: "export"; screens: Screen[] };
+export type ExportResult = Common &
+  InFile & { command: "export"; format: ExportFormat; bounds: ExportBounds; screens: Screen[] };
 
-/** `build` is the build compared: the one the last `figwright run` of the folder made, on its page or its draft page. */
+/**
+ * `build` is the build compared: the one the last `figwright run` of the folder made, on its page or its draft page. A --node parity
+ * compares that one node with `reference` instead, and its `design` and `build` are null. `ok` is false when a section differs by more
+ * than `maxMismatch` percent.
+ */
 export type ParityResult = Common &
-  InFile & { command: "parity"; design: string; build: BuiltDesign; sections: ParitySection[] };
+  InFile & {
+    command: "parity";
+    design: string | null;
+    build: BuiltDesign | null;
+    node: string | null;
+    reference: string;
+    maxMismatch: number | null;
+    sections: ParitySection[];
+  };
 
 /** `page` is null when the tab was shot without a node and its plugin API was down, as in a view-only file. */
 export type ShotResult = Common & {
@@ -111,6 +154,8 @@ export type ShotResult = Common & {
   file: FileRef;
   page: PageRef | null;
   node: string | null;
+  format: ExportFormat;
+  bounds: ExportBounds;
   screens: Screen[];
 };
 
