@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { PNG } from "pngjs";
 import { findPlaywrightChromium, isFigwrightProfile } from "../cli/browser";
-import { captureScreenshot, lint } from "../cli/capture";
+import { captureScreenshot, lint, starter } from "../cli/capture";
 import { COMMANDS, usage } from "../cli/main";
 import { outline } from "../cli/outline";
 import { compareSection } from "../cli/parity";
@@ -53,6 +53,20 @@ describe("outline", () => {
     const shallow = outline(page(block("main", [card("One")])), 1);
     expect(shallow).toContain("… 2 more inside");
     expect(shallow).not.toContain("card__title");
+  });
+
+  test("never folds a heading into the paragraph after it", () => {
+    const hero = outline(page(block("section.hero", [words("h1", "Big title"), words("p.hero__lede", "Lede copy")])));
+    expect(hero).toContain("Big title");
+    expect(hero).toContain("Lede copy");
+    expect(hero).not.toContain("more like it");
+  });
+
+  test("ends with every distinct icon and how often it appears, however deep, and with no icon section when there are none", () => {
+    const deep = block("main", [card("One"), block("footer", [block("div", [icon("M1 1h2"), icon("M5 12h14")])])]);
+    const text = outline(page(deep), 1);
+    expect(text).toContain('icons (2)\n  icon="M5 12h14"  × 2\n  icon="M1 1h2"  × 1');
+    expect(outline(page(block("main", [words("p", "No icons")])))).not.toContain("icons (");
   });
 });
 
@@ -439,6 +453,57 @@ describe("CLI contract", () => {
     );
 
     expect(lint(inlineSnap).some((w) => w.includes("Painted inline element inside text"))).toBe(true);
+  });
+
+  test("lints only shadows it cannot read, multi-color SVGs, and negative margins on pseudo-elements", () => {
+    const warned = (el: Parameters<typeof page>[0]) => lint(page(block("main", [el]), { ink: "#000000" }));
+    const layered = "rgba(0, 0, 0, 0.1) 0px 1px 2px 0px, rgba(0, 0, 0, 0.1) 0px 0px 0px 1px inset";
+    expect(warned(block("div.card", [], { shadow: layered }))).toEqual([]);
+    expect(warned(block("div.card", [], { shadow: "var(--x) 0px 1px 2px" }))[0]).toContain(
+      "Shadow the importer cannot read",
+    );
+
+    const logo = { ...icon("M0 0"), svg: `<svg><path fill="#ff0000"></path><path fill="#0000ff"></path></svg>` };
+    expect(warned(logo)[0]).toContain("imported as a vector frame");
+    expect(warned(icon("M5 12h14"))).toEqual([]);
+
+    const host = frame(
+      "div",
+      [0, 0, 100, 100],
+      {},
+      [],
+      [{ which: "before", box: [0, 0, 10, 10], flow: false, style: { ...block("i").style, margin: [-4, 0, 0, 0] } }],
+    );
+
+    expect(warned(host)[0]).toMatch(/^Negative margin on a pseudo-element\..*: div::before$/);
+  });
+
+  test("a starter spec tells top-level siblings apart by the class they do not share", () => {
+    const root = block("body", [
+      block("div.screen.screen--home"),
+      block("div.screen.screen--settings"),
+      block("footer.site"),
+    ]);
+
+    const spec = starter("app", page(root));
+    expect(spec).toContain('{ name: "Home", match: has("screen--home") }');
+    expect(spec).toContain('{ name: "Settings", match: has("screen--settings") }');
+    expect(spec).toContain('match: has("site")');
+  });
+
+  test("parity composites a rebuilt section's clear parts over the color it sat on in the page", () => {
+    const solid = (w: number, h: number, rgba: number[]) => {
+      const png = new PNG({ width: w, height: h });
+
+      for (let o = 0; o < png.data.length; o += 4) png.data.set(rgba, o);
+
+      return png;
+    };
+
+    const dark = solid(10, 10, [11, 27, 43, 255]);
+    const clear = solid(10, 10, [0, 0, 0, 0]);
+    expect(compareSection(dark, [0, 0, 10, 10], clear).mismatch).toBe(1);
+    expect(compareSection(dark, [0, 0, 10, 10], clear, "#0b1b2b").mismatch).toBe(0);
   });
 
   test("disambiguates colliding screen filenames with node ids", () => {

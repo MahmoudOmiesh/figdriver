@@ -1,4 +1,4 @@
-import { assetSlug } from "../core/naming";
+import { assetSlug, titleCase } from "../core/naming";
 import {
   BLOCK_LEVEL,
   round,
@@ -70,6 +70,8 @@ function styleOf(cs: CSSStyleDeclaration, w: number, h: number): Style {
     transform: cs.transform,
     backdrop: cs.backdropFilter,
     objectFit: cs.objectFit,
+    filter: cs.filter === "none" ? undefined : cs.filter,
+    mixBlendMode: cs.mixBlendMode === "normal" ? undefined : cs.mixBlendMode,
   };
 }
 
@@ -95,10 +97,14 @@ const inlineStyle = (parent: Style): Style => ({
   backdrop: "none",
   transform: "none",
   opacity: 1,
+  filter: undefined,
+  mixBlendMode: undefined,
 });
 
-function runOf(text: string, cs: CSSStyleDeclaration): Run {
+/** `at` is the element the text sits in, for the link around it. */
+function runOf(text: string, cs: CSSStyleDeclaration, at?: Element | null): Run {
   const size = px(cs.fontSize);
+  const link = at?.closest("a[href]");
 
   return {
     text,
@@ -110,6 +116,13 @@ function runOf(text: string, cs: CSSStyleDeclaration): Run {
     upper: cs.textTransform === "uppercase",
     underline: cs.textDecorationLine.includes("underline"),
     italic: cs.fontStyle === "italic",
+    fontFamily:
+      cs.fontFamily
+        .split(",")[0]
+        .trim()
+        .replace(/^["']|["']$/g, "") || undefined,
+    strike: cs.textDecorationLine.includes("line-through") || undefined,
+    href: link instanceof HTMLAnchorElement && link.href ? link.href : undefined,
   };
 }
 
@@ -195,7 +208,7 @@ function runsOf(e: Element): Run[] {
     if (n.nodeType === Node.TEXT_NODE) {
       const text = (n.textContent ?? "").replace(/\s+/g, " ");
 
-      if (text) push(runOf(text, getComputedStyle(n.parentElement!)));
+      if (text) push(runOf(text, getComputedStyle(n.parentElement!), n.parentElement));
     } else if (n instanceof HTMLElement) {
       const cs = getComputedStyle(n);
 
@@ -229,7 +242,7 @@ function textChild(t: Text, parent: Style, cs: CSSStyleDeclaration): El {
     box,
     content: box,
     style: inlineStyle(parent),
-    runs: [runOf((t.textContent ?? "").trim().replace(/\s+/g, " "), cs)],
+    runs: [runOf((t.textContent ?? "").trim().replace(/\s+/g, " "), cs, t.parentElement)],
   };
 }
 
@@ -243,7 +256,7 @@ function measureFieldText(
 
   if (!shown) return [];
   const runCs = e.value ? cs : getComputedStyle(e, "::placeholder");
-  const run = runOf(shown, runCs);
+  const run = runOf(shown, runCs, e);
   const left = px(cs.paddingLeft) + px(cs.borderLeftWidth);
   const right = px(cs.paddingRight) + px(cs.borderRightWidth);
   const width = box[2] - left - right;
@@ -346,6 +359,48 @@ function collectRootTokens() {
   return tokens;
 }
 
+const THEME_SELECTOR = /^(?::root|html|body)?(?:\[data-theme=["']?([\w-]+)["']?\]|\.(dark))$/;
+
+/**
+ * Token overrides by color mode: `[data-theme="x"]` and `.dark` rules, and `:root` rules inside `prefers-color-scheme: dark`. The page's
+ * `:root` tokens are the light mode, so a `light` theme adds nothing.
+ */
+function collectThemes() {
+  const themes: Record<string, Record<string, string>> = {};
+
+  const add = (theme: string, style: CSSStyleDeclaration) => {
+    if (/^light$/i.test(theme)) return;
+    const mode = (themes[titleCase(theme)] ??= {});
+
+    for (const p of style)
+      if (p.startsWith("--") && !p.startsWith("--tw")) mode[p.slice(2)] = style.getPropertyValue(p).trim();
+  };
+
+  const visit = (rules: CSSRuleList, dark: boolean) => {
+    for (const rule of rules) {
+      if (rule instanceof CSSMediaRule)
+        visit(rule.cssRules, dark || /prefers-color-scheme:\s*dark/.test(rule.conditionText));
+      else if (rule instanceof CSSStyleRule) {
+        const selectors = rule.selectorText.split(",").map((s) => s.trim());
+        const theme = selectors.map((s) => s.match(THEME_SELECTOR)).find(Boolean);
+
+        if (theme) add(theme[1] ?? theme[2], rule.style);
+        else if (dark && selectors.some((s) => /^(:root|html)$/.test(s))) add("dark", rule.style);
+      } else if (rule instanceof CSSGroupingRule) visit(rule.cssRules, dark);
+    }
+  };
+
+  for (const sheet of document.styleSheets) {
+    try {
+      visit(sheet.cssRules, false);
+    } catch {
+      continue; // Cross-origin sheets refuse reads, as in collectRootTokens.
+    }
+  }
+
+  return themes;
+}
+
 const collectBgImages = (bgImage: string, assetName: (url: string) => string) =>
   [...bgImage.matchAll(BG_URL)].map((m) => assetName(m[1]));
 
@@ -374,6 +429,7 @@ async function fetchAssets(assetUrls: Map<string, string>) {
 async function capture(): Promise<Capture> {
   await waitForPageMedia();
   const tokens = collectRootTokens();
+  const themes = collectThemes();
   const assetUrls = new Map<string, string>();
   const urlToAsset = new Map<string, string>();
   const takenAssetNames = new Set<string>();
@@ -491,6 +547,7 @@ async function capture(): Promise<Capture> {
     tokens,
     root: withoutImages(root, (name) => !assets[name]),
     assets,
+    themes: Object.keys(themes).length ? themes : undefined,
   };
 
   const notes = pseudoTextHosts.size

@@ -39,6 +39,10 @@ export type Style = {
   transform: string;
   backdrop: string;
   objectFit: string;
+  /** CSS `filter`, absent when `none`. A `blur()` becomes a layer blur. */
+  filter?: string;
+  /** CSS `mix-blend-mode`, absent when `normal`. */
+  mixBlendMode?: string;
 };
 
 export type Run = {
@@ -51,6 +55,11 @@ export type Run = {
   upper: boolean;
   underline: boolean;
   italic: boolean;
+  /** The first family of `font-family`, unquoted. */
+  fontFamily?: string;
+  strike?: boolean;
+  /** The `href` of the link the run sits in. */
+  href?: string;
 };
 
 /** The `:root` token each color an element paints came from, keyed by the color as captured, for tokens that share a value. */
@@ -88,6 +97,8 @@ export type Snapshot = {
   root: El;
   assets: Record<string, Asset>;
   embed?: string;
+  /** Token overrides by color mode, such as `{ Dark: { background: "#0b1b2b" } }`, from `[data-theme]` and `prefers-color-scheme: dark` rules. */
+  themes?: Record<string, Record<string, string>>;
 };
 
 export type Capture = {
@@ -113,6 +124,8 @@ export type ComponentRule = {
    * property is named after its layer's BEM element (`card__title` gives "Title"), else Heading, Paragraph or Label, and " 2" for a repeat.
    */
   text?: Record<string, string>;
+  /** Optional children: each matching child gets a BOOLEAN component property of this name that toggles its visibility. */
+  booleans?: Record<string, Match>;
 };
 
 export type ImportSpec = {
@@ -140,4 +153,13 @@ export type ImportSpec = {
   grid?: { count: number; gutter: number; margin: number };
   /** Prototype links: clicking an element with this class navigates to the screen of this name. Needs `screens`. */
   links?: Record<string, string>;
+  /**
+   * Renamed parts, old name to new, so a rerun moves what used the old part to the renamed one instead of refusing. Keys are part keys
+   * such as `component:Button/Style=Primary`, `variable:Color/accent` or `style:TEXT/Heading`, or bare names such as `Button/Style=Primary`.
+   */
+  renames?: Record<string, string>;
+  /** Dev Mode annotations on rebuilt layers, recording their source selector and the CSS Figma could only approximate or had to drop. */
+  annotations?: boolean;
+  /** In a Figma Slides file, each section becomes a slide. */
+  slides?: boolean;
 };

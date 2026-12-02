@@ -6,6 +6,8 @@ export type { Outcome };
 export type Observed = {
   otherPage?: string;
   edited: boolean;
+  /** Where the output was edited, such as "Pricing › Title", when the edits are to layers. */
+  edits?: string[];
   inUse: string[];
   ambiguous: string[];
   clean: boolean;
@@ -24,18 +26,41 @@ export function decide({ otherPage, edited, inUse, ambiguous, clean, force }: Ob
 
 export type Use = { what: string; where: string; key: string | null };
 
-export function blockers(uses: Use[], counterparts: string[], previous: string[]) {
+const KINDS = /^(component|variable|style|screen):/;
+
+/**
+ * The key a part has after the spec's `renames`, such as `component:Button/Style=Main` for `component:Button/Style=Primary`. A rename
+ * names a part by its key or by its bare name. `back` maps a renamed key to its old one, to undo a migration.
+ */
+export function renamer(renames: Record<string, string> = {}, back = false) {
+  const pairs = Object.entries(renames).map(([from, to]) => (back ? [to, from] : [from, to]));
+
+  return (key: string) => {
+    const kind = key.slice(0, key.indexOf(":"));
+    const keyed = (name: string) => (KINDS.test(name) ? name : `${kind}:${name}`);
+    const hit = pairs.find(([from]) => keyed(from) === key);
+
+    return hit ? keyed(hit[1]) : key;
+  };
+}
+
+export function blockers(
+  uses: Use[],
+  counterparts: string[],
+  previous: string[],
+  rename: (key: string) => string = (key) => key,
+) {
   const count = (keys: string[]) => keys.reduce((n, k) => n.set(k, (n.get(k) ?? 0) + 1), new Map<string, number>());
 
   const fresh = count(counterparts),
     old = count(previous);
 
   const lines = (list: Use[]) => [...new Set(list.map((u) => `${u.where} uses ${u.what}`))];
-  const movable = uses.filter((u) => u.key && fresh.has(u.key));
+  const movable = uses.filter((u) => u.key && fresh.has(rename(u.key)));
 
   return {
     inUse: lines(uses.filter((u) => !movable.includes(u))),
-    ambiguous: lines(movable.filter((u) => fresh.get(u.key!)! > 1 || (old.get(u.key!) ?? 0) > 1)),
+    ambiguous: lines(movable.filter((u) => fresh.get(rename(u.key!))! > 1 || (old.get(u.key!) ?? 0) > 1)),
   };
 }
 
@@ -44,7 +69,7 @@ export const drafted = (name: string) => `${name} (figwright draft)`;
 export function why(
   outcome: Exclude<Outcome, "replace" | "failed">,
   name: string,
-  { otherPage, inUse, ambiguous }: Pick<Observed, "otherPage" | "inUse" | "ambiguous">,
+  { otherPage, inUse, ambiguous, edits = [] }: Pick<Observed, "otherPage" | "inUse" | "ambiguous" | "edits">,
 ) {
   const list = (lines: string[]) => truncateList(lines, 5, "; ");
 
@@ -52,8 +77,8 @@ export function why(
 
   const reason = {
     "refuse-other-page": `Page "${otherPage}" already holds ${name}'s output, and shares its variables and styles. Run on that page, or give the spec a new name. --force builds here anyway and replaces those variables and styles.`,
-    "refuse-edited": `${name}'s output on this page changed since figwright built it. To keep those edits, give the spec a new name and run again. --force replaces it, edits included.`,
-    "refuse-in-use": `Layers outside ${name}'s output use parts of it that the new build has nothing of the same name for: ${list(inUse)}. Restore those names in the spec, or move the layers off them. --force replaces it anyway, and those layers keep pointing at the removed parts.`,
+    "refuse-edited": `${name}'s output on this page changed since figwright built it${edits.length ? ` (edited: ${list(edits)})` : ""}. To keep those edits, give the spec a new name and run again. --force replaces it, edits included.`,
+    "refuse-in-use": `Layers outside ${name}'s output use parts of it that the new build has nothing of the same name for: ${list(inUse)}. Restore those names in the spec, map each old name to its new one in the spec's renames, or move the layers off them. --force replaces it anyway, and those layers keep pointing at the removed parts.`,
     "keep-and-draft": ambiguous.length
       ? `Layers outside ${name}'s output use parts that share their name with another part of the old output or the new build, so figwright cannot tell which new part takes each one's place: ${list(ambiguous)}. ${name}'s previous output was left as it was. Give those parts names of their own, or move the layers off them, and run again.`
       : `The build has the problems listed above, so ${name}'s previous output was left as it was. Fix the spec and run again.`,

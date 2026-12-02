@@ -17,6 +17,8 @@ export type Container =
       main: Align | "SPACE_BETWEEN";
       cross: Align | "BASELINE";
       wrap: boolean;
+      /** The gap between wrapped lines. */
+      rowGap?: number;
       pad: Pad;
     }
   | { mode: "GRID"; cols: Track[]; rows: Track[]; gap: [row: number, col: number]; pad: Pad };
@@ -80,6 +82,21 @@ function alignIn(b: Box, within: Box, a: Axis): Align {
 }
 
 const gapsOf = (els: El[], a: Axis) => els.slice(1).map((c, i) => start(c.box, a) - end(els[i].box, a));
+
+const overlaps = (p: Box, n: Box, a: Axis) => start(n, a) < end(p, a) && end(n, a) > start(p, a);
+
+/** Gaps between neighbors on one line of a wrapped row or column, never across a line break. */
+const lineGapsOf = (els: El[], a: Axis) => {
+  const cross: Axis = a === "x" ? "y" : "x";
+
+  return els
+    .slice(1)
+    .flatMap((c, i) =>
+      overlaps(els[i].box, c.box, cross) && start(c.box, a) >= start(els[i].box, a)
+        ? [start(c.box, a) - end(els[i].box, a)]
+        : [],
+    );
+};
 
 type Direction = "HORIZONTAL" | "VERTICAL" | "GRID";
 
@@ -357,7 +374,8 @@ function containerOf(el: FrameEl): Container {
   const a: Axis = dir === "HORIZONTAL" ? "x" : "y";
   const flow = flowOf(el);
   const main = mainAlignOf(el, dir);
-  const gaps = gapsOf(flow, a);
+  const wrap = s.flexWrap.startsWith("wrap");
+  const gaps = wrap ? lineGapsOf(flow, a) : gapsOf(flow, a);
 
   const gap =
     main === "SPACE_BETWEEN" ? 0 : gaps.length ? Math.round(mean(gaps) * 2) / 2 : s.gap[dir === "HORIZONTAL" ? 1 : 0];
@@ -376,7 +394,15 @@ function containerOf(el: FrameEl): Container {
     if (trail >= 0 && near(trail, pad[endSide] + last.style.margin[endSide])) pad[endSide] = round(trail);
   }
 
-  return { mode: dir, gap, main, cross: crossAlignOf(el, dir), wrap: s.flexWrap.startsWith("wrap"), pad };
+  return {
+    mode: dir,
+    gap,
+    main,
+    cross: crossAlignOf(el, dir),
+    wrap,
+    rowGap: wrap ? s.gap[dir === "HORIZONTAL" ? 0 : 1] : undefined,
+    pad,
+  };
 }
 
 const matrixOf = (t: string) => (t.startsWith("matrix(") ? t.slice(7, -1).split(",").map(Number) : undefined);
@@ -457,6 +483,25 @@ export function paintOrder(el: El, flexOrGrid = false) {
   return !positioned ? -0.5 : Number.isNaN(z) ? 0 : z;
 }
 
+/**
+ * The layer order of a frame's children, bottom first, as indexes into `children`. Only `movable` children change places: in a
+ * stack, moving a flow child would reflow its siblings, so only absolute ones move, while a grid pins every child to its cell.
+ */
+export function layerOrder(children: El[], movable: (i: number) => boolean, flexOrGrid: boolean) {
+  const order = children.flatMap((_, i) => (movable(i) ? [] : [i]));
+  const rank = (i: number) => paintOrder(children[i], flexOrGrid);
+  const above = (a: number, b: number) => rank(a) > rank(b) || (rank(a) === rank(b) && a > b);
+
+  for (const i of children.flatMap((_, idx) => (movable(idx) ? [idx] : []))) {
+    let pos = order.length;
+
+    while (pos > 0 && above(order[pos - 1], i)) pos--;
+    order.splice(pos, 0, i);
+  }
+
+  return order;
+}
+
 const SYNTHETIC: Style = {
   display: "block",
   position: "static",
@@ -491,6 +536,9 @@ const SYNTHETIC: Style = {
 };
 
 export const SYNTHETIC_TAGS = { stack: "Stack", offset: "Offset", align: "Wrapper" } as const;
+
+/** A wrapper paints where the element it wraps did, so a z-index survives the wrapping. */
+const paintedAs = (c: El): Partial<Style> => ({ position: c.style.position, zIndex: c.style.zIndex });
 
 const synthetic = (
   tag: keyof typeof SYNTHETIC_TAGS,
@@ -538,7 +586,7 @@ function offsetWrapper(c: El, parent: FrameEl): El {
     "offset",
     [x, centered ? origin - Math.abs(ty) : origin, w, h + grow],
     [{ ...c, style: { ...c.style, transform: "none" } }],
-    { pad: [ty > 0 ? grow : 0, 0, ty < 0 ? grow : 0, 0] },
+    { ...paintedAs(c), pad: [ty > 0 ? grow : 0, 0, ty < 0 ? grow : 0, 0] },
   );
 }
 
@@ -562,7 +610,7 @@ function marginWrapper(c: El, parent: FrameEl): El {
     "offset",
     [x - l, y - t, w + l + r, h + t + b],
     [{ ...c, style: { ...c.style, margin: [0, 0, 0, 0] } }],
-    { pad: [t, r, b, l] },
+    { ...paintedAs(c), pad: [t, r, b, l] },
   );
 }
 
@@ -574,7 +622,7 @@ function alignWrappers(el: FrameEl): El[] {
   return el.children.map((c) =>
     isAbsolute(c) || near(c.box[2], cb[2]) || alignIn(c.box, cb, "x") === majority
       ? c
-      : synthetic("align", [cb[0], c.box[1], cb[2], c.box[3]], [c]),
+      : synthetic("align", [cb[0], c.box[1], cb[2], c.box[3]], [c], paintedAs(c)),
   );
 }
 
@@ -582,7 +630,8 @@ function groupByGaps(el: FrameEl): El[] {
   const dir = directionOf(el);
   const flow = flowOf(el);
 
-  if (dir === "GRID" || mainAlignOf(el, dir) !== "MIN" || flow.length < 3) return el.children;
+  if (dir === "GRID" || mainAlignOf(el, dir) !== "MIN" || el.style.flexWrap.startsWith("wrap") || flow.length < 3)
+    return el.children;
   const a: Axis = dir === "HORIZONTAL" ? "x" : "y";
   const gaps = gapsOf(flow, a);
   const tight = Math.min(...gaps) + GAP_SPREAD;

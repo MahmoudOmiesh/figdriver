@@ -1,7 +1,8 @@
-import { gradientOf, hexOf, parseColor, rgb, splitTop } from "../core/css";
+import { blendModeOf, blurOf, gradientOf, hexOf, parseColor, rgb, splitTop } from "../core/css";
 import {
   filled,
   iconKey,
+  isSimpleIcon,
   runKey,
   strokeWidth,
   svgColor,
@@ -36,7 +37,7 @@ const covers = (a: El, b: El) =>
   a.box[0] + a.box[2] >= b.box[0] + b.box[2] &&
   a.box[1] + a.box[3] >= b.box[1] + b.box[3];
 
-function createVariables(owner: string, theme: Theme) {
+function createVariables(owner: string, theme: Theme, warnings: Set<string>) {
   const colorCol = own(figma.variables.createVariableCollection("Color"), owner);
   const light = colorCol.modes[0].modeId;
   colorCol.renameMode(light, "Light");
@@ -51,7 +52,26 @@ function createVariables(owner: string, theme: Theme) {
     const v = figma.variables.createVariable(name, colorCol, "COLOR");
     const target = theme.colorAliases[name];
     v.setValueForMode(light, target ? figma.variables.createVariableAlias(color[target]) : { ...rgb(hex), a: 1 });
+    const cssName = theme.cssNames[name];
+
+    if (cssName) v.setVariableCodeSyntax("WEB", `var(--${cssName})`);
     color[name] = v;
+  }
+
+  // A new mode starts with the first mode's values, so it sets only the colors it changes.
+  for (const [mode, values] of Object.entries(theme.colorModes)) {
+    let modeId: string;
+
+    try {
+      modeId = colorCol.addMode(mode);
+    } catch (e) {
+      warnings.add(
+        `The page's ${mode} theme was left out: Figma could not add a "${mode}" mode to the Color collection: ${e instanceof Error ? e.message : String(e)} Figma's Starter plan allows one mode per collection.`,
+      );
+      continue;
+    }
+
+    for (const [name, hex] of Object.entries(values)) color[name]?.setValueForMode(modeId, { ...rgb(hex), a: 1 });
   }
 
   let dimCol: VariableCollection | undefined;
@@ -91,7 +111,7 @@ function createTextStyles(owner: string, theme: Theme, textStyleNames: Map<strin
   for (const [name, t] of Object.entries(theme.textStyles)) {
     const s = own(figma.createTextStyle(), owner);
     s.name = name;
-    s.fontName = { family: theme.font, style: t.style };
+    s.fontName = { family: t.family ?? theme.font, style: t.style };
     s.fontSize = t.size;
     s.lineHeight = { unit: "PIXELS", value: t.line };
     s.letterSpacing = { unit: "PERCENT", value: t.tracking ?? 0 };
@@ -112,19 +132,22 @@ function createElevations(owner: string, theme: Theme) {
   for (const [key, e] of Object.entries(theme.elevations)) {
     const s = own(figma.createEffectStyle(), owner);
     s.name = e.name;
-    const base = "token" in e.color ? rgb(theme.colors[e.color.token]) : e.color;
-    s.effects = [
-      {
-        type: "DROP_SHADOW",
-        color: { ...base, a: e.alpha },
-        offset: { x: 0, y: e.y },
-        radius: e.radius,
-        spread: 0,
+    s.effects = e.shadows.map((l): Effect => {
+      const base = "token" in l.color ? rgb(theme.colors[l.color.token]) : l.color;
+
+      const shadow = {
+        color: { ...base, a: l.alpha },
+        offset: { x: l.x, y: l.y },
+        radius: l.radius,
+        spread: l.spread,
         visible: true,
         blendMode: "NORMAL",
-        showShadowBehindNode: false,
-      },
-    ];
+      } as const;
+
+      return l.type === "DROP_SHADOW"
+        ? { ...shadow, type: "DROP_SHADOW", showShadowBehindNode: false }
+        : { ...shadow, type: "INNER_SHADOW" };
+    });
     elevation[key] = s;
   }
 
@@ -187,7 +210,7 @@ export function createKit(
 ) {
   const { theme, tokenFor, guessedAmong, textStyleNames, iconNames } = foundations;
   const owner = spec.name;
-  const { color, spaceByValue, radiusByValue } = createVariables(owner, theme);
+  const { color, spaceByValue, radiusByValue } = createVariables(owner, theme, warnings);
   const { textStyles, textStyleIds } = createTextStyles(owner, theme, textStyleNames);
   const elevation = createElevations(owner, theme);
 
@@ -297,6 +320,8 @@ export function createKit(
     let url = 0;
 
     const layers = splitTop(s.bgImage).map((layer, i) => {
+      if (layer === "none") return;
+
       if (layer.startsWith("url(") && el.kind === "frame")
         return imageFill(el.bgImages[url++], sizes[i] ?? sizes[0], positions[i] ?? positions[0], w, h);
       const paint = gradientOf(layer, w, h);
@@ -337,17 +362,24 @@ export function createKit(
     [n.topLeftRadius, n.topRightRadius, n.bottomRightRadius, n.bottomLeftRadius] = el.style.radius;
     bindRadius(n);
     n.opacity = el.style.opacity;
-    const blur = el.style.backdrop.match(/blur\(([\d.]+)px\)/);
+    n.blendMode = blendModeOf(el.style.mixBlendMode) ?? (n.type === "RECTANGLE" ? "NORMAL" : "PASS_THROUGH");
+
+    const backdrop = blurOf(el.style.backdrop),
+      layer = blurOf(el.style.filter);
+
+    const blurs: Effect[] = [
+      ...(backdrop === undefined
+        ? []
+        : [{ type: "BACKGROUND_BLUR", blurType: "NORMAL", radius: 2 * backdrop, visible: true } as const]),
+      ...(layer === undefined
+        ? []
+        : [{ type: "LAYER_BLUR", blurType: "NORMAL", radius: 2 * layer, visible: true } as const]),
+    ];
+
     const style = elevation[el.style.shadow];
 
-    if (style && !blur) await n.setEffectStyleIdAsync(style.id);
-    else
-      n.effects = blur
-        ? [
-            ...(style?.effects ?? []),
-            { type: "BACKGROUND_BLUR", blurType: "NORMAL", radius: 2 * parseFloat(blur[1]), visible: true },
-          ]
-        : [];
+    if (style && !blurs.length) await n.setEffectStyleIdAsync(style.id);
+    else n.effects = [...(style?.effects ?? []), ...blurs];
   }
 
   async function styleRuns(t: TextNode, el: TextEl) {
@@ -358,7 +390,8 @@ export function createKit(
       await t.setRangeTextStyleIdAsync(from, to, textStyleIds.get(typeKey(r))!);
       const fill = solidOf(r.color, el, "text");
       t.setRangeFills(from, to, fill ? [fill] : []);
-      t.setRangeTextDecoration(from, to, r.underline ? "UNDERLINE" : "NONE");
+      t.setRangeTextDecoration(from, to, r.underline ? "UNDERLINE" : r.strike ? "STRIKETHROUGH" : "NONE");
+      t.setRangeHyperlink(from, to, r.href && /^https?:/.test(r.href) ? { type: "URL", value: r.href } : null);
       from = to;
     }
   }
@@ -406,6 +439,12 @@ export function createKit(
       f.primaryAxisAlignItems = c.main;
       f.counterAxisAlignItems = c.mode === "VERTICAL" && c.cross === "BASELINE" ? "MIN" : c.cross;
       f.layoutWrap = c.wrap ? "WRAP" : "NO_WRAP";
+
+      // Figma spaces wrapped lines only once the frame wraps.
+      if (c.wrap && c.rowGap !== undefined) {
+        f.counterAxisSpacing = c.rowGap;
+        bindSpace(f, "counterAxisSpacing", c.rowGap);
+      }
     }
   }
 
@@ -419,13 +458,31 @@ export function createKit(
 
         if (top?.type === "SOLID" && (top.opacity ?? 1) >= 0.5) return top;
 
-        if (top?.type === "GRADIENT_LINEAR" && top.gradientStops[0].color.a >= 0.5) {
+        if (top && "gradientStops" in top && top.gradientStops[0].color.a >= 0.5) {
           const { r, g, b } = top.gradientStops[0].color;
 
           return { type: "SOLID", color: { r, g, b } };
         }
       }
     }
+  }
+
+  /** An SVG that is no icon, such as a logo or a chart, as a vector frame in its own colors, bound to tokens where they match. */
+  function buildComplexSvg(el: SvgEl) {
+    const f = figma.createNodeFromSvg(el.svg);
+    f.resize(Math.max(el.box[2], 0.01), Math.max(el.box[3], 0.01));
+    f.fills = [];
+
+    const bind = (paints: readonly Paint[], use: PaintUse) =>
+      paints.map((p) => (p.type === "SOLID" && (p.opacity ?? 1) === 1 ? (solidOf(hexOf(p.color), el, use) ?? p) : p));
+
+    for (const n of f.findAll()) {
+      if ("fills" in n && n.fills !== figma.mixed) n.fills = bind(n.fills, "fill");
+
+      if ("strokes" in n) n.strokes = bind(n.strokes, "stroke");
+    }
+
+    return f;
   }
 
   function flushGuessWarnings() {
@@ -442,7 +499,8 @@ export function createKit(
   return {
     iconSet,
     iconComps,
-    iconComponent: (el: SvgEl) => iconComps.get(iconKey(el))!,
+    iconComponent: (el: SvgEl) => (isSimpleIcon(el) ? iconComps.get(iconKey(el)) : undefined),
+    buildComplexSvg,
     solidOf,
     applyBox,
     styleRuns,

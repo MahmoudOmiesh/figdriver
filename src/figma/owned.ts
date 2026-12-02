@@ -1,5 +1,14 @@
 export const NS = "figwright";
-export const KEYS = { owner: "owner", anchor: "anchor", box: "box", fingerprint: "fingerprint", flow: "flow" } as const;
+
+export const KEYS = {
+  owner: "owner",
+  anchor: "anchor",
+  box: "box",
+  bg: "bg",
+  fingerprint: "fingerprint",
+  layers: "layerFingerprints",
+  flow: "flow",
+} as const;
 
 type Holder = Pick<BaseNode, "getSharedPluginData" | "setSharedPluginData">;
 

@@ -1,9 +1,11 @@
-import { hexOf, parseColor, shadowOf, type RGB } from "./css";
+import { hexOf, parseColor, shadowsOf, type RGB } from "./css";
 import { textRole, titleCase } from "./naming";
 import { walk, type El, type Run, type SvgEl } from "./snapshot";
 import type { ImportSpec } from "./spec";
 
 export type TextStyleSpec = {
+  /** The family, when a run sets one other than the page's main family, which takes the spec's `font`. */
+  family?: string;
   size: number;
   line: number;
   style: string;
@@ -13,7 +15,18 @@ export type TextStyleSpec = {
 
 export type ColorRef = { token: string } | RGB;
 
-export type ElevationSpec = { name: string; color: ColorRef; alpha: number; y: number; radius: number };
+export type ShadowLayer = {
+  type: "DROP_SHADOW" | "INNER_SHADOW";
+  color: ColorRef;
+  alpha: number;
+  x: number;
+  y: number;
+  radius: number;
+  spread: number;
+};
+
+/** One effect style: every layer of a `box-shadow`, outer and inset, in CSS order. */
+export type ElevationSpec = { name: string; shadows: ShadowLayer[] };
 
 export type IconSpec = { svg: string; filled: boolean };
 
@@ -21,6 +34,10 @@ export type Theme = {
   font: string;
   colors: Record<string, string>;
   colorAliases: Record<string, string>;
+  /** The `--name` each color variable came from, for its WEB code syntax. */
+  cssNames: Record<string, string>;
+  /** Color values by mode name, for the variables a mode changes, from the snapshot's `themes`. */
+  colorModes: Record<string, Record<string, string>>;
   spacing: Record<string, number>;
   radii: Record<string, number>;
   textStyles: Record<string, TextStyleSpec>;
@@ -47,9 +64,10 @@ const WEIGHTS = new Map([
 export const fontStyle = (r: Run) =>
   r.italic ? `${r.weight === 400 ? "" : `${WEIGHTS.get(r.weight)} `}Italic` : (WEIGHTS.get(r.weight) ?? "Regular");
 
-export const typeKey = (r: Run) => [r.weight, r.size, r.lineHeight, r.letterSpacing, r.upper, r.italic].join("|");
+export const typeKey = (r: Run) =>
+  [r.weight, r.size, r.lineHeight, r.letterSpacing, r.upper, r.italic, r.fontFamily ?? ""].join("|");
 
-export const runKey = (r: Run) => `${typeKey(r)}|${r.color}|${r.underline}`;
+export const runKey = (r: Run) => `${typeKey(r)}|${r.color}|${r.underline}|${!!r.strike}|${r.href ?? ""}`;
 
 export const svgInner = (svg: string) => svg.replace(/^<svg[^>]*>|<\/svg>$/g, "");
 
@@ -62,17 +80,49 @@ export const svgColor = (el: SvgEl) =>
 
 export const viewBox = (el: SvgEl) => el.svg.match(/viewBox="([^"]+)"/)?.[1] ?? `0 0 ${el.box[2]} ${el.box[3]}`;
 
+const PAINT = / (?:fill|stroke)="([^"]*)"/g;
+
+/**
+ * A small one-color drawing, which becomes a recolorable icon component. Anything else, such as a logo, a chart or an illustration,
+ * keeps its own colors as a vector frame.
+ */
+export function isSimpleIcon(el: SvgEl) {
+  if (el.box[2] > 64 || el.box[3] > 64 || /<(defs|linearGradient|radialGradient|text|image|filter)\b/.test(el.svg))
+    return false;
+  const paints = new Set<string>();
+
+  for (const [, value] of el.svg.matchAll(PAINT)) {
+    if (value === "none" || value === "transparent") continue;
+    const c = parseColor(value);
+
+    if (!c) return false;
+
+    if (c.a > 0) paints.add(`${hexOf(c)} ${c.a}`);
+  }
+
+  return paints.size <= 1;
+}
+
 export const filled = (el: SvgEl) => !/stroke="(rgb|#)/.test(el.svg);
 export const strokeWidth = (el: SvgEl) => parseFloat(el.svg.match(/stroke-width="([\d.]+)"/)?.[1] ?? "2");
 
 export type PaintUse = "fill" | "text" | "stroke";
 
-export function colorTokens(tokens: Record<string, string>) {
-  const targetOf = (name: string, seen = new Set<string>()): string => {
-    const ref = tokens[name]?.match(/^var\(--([\w-]+)\)$/)?.[1];
+/** The token a `var(--name)` chain ends at, or `name` itself when it holds a value. A loop or a missing token ends the chain. */
+function targetIn(tokens: Record<string, string>, name: string, seen = new Set<string>()): string {
+  const ref = tokens[name]?.match(/^var\(--([\w-]+)\)$/)?.[1];
 
-    return ref && ref in tokens && !seen.has(ref) ? targetOf(ref, seen.add(name)) : name;
-  };
+  return ref && ref in tokens && !seen.has(ref) ? targetIn(tokens, ref, seen.add(name)) : name;
+}
+
+const opaqueHex = (css: string | undefined) => {
+  const c = css === undefined ? undefined : parseColor(css);
+
+  return c && c.a === 1 ? hexOf(c) : undefined;
+};
+
+export function colorTokens(tokens: Record<string, string>) {
+  const targetOf = (name: string) => targetIn(tokens, name);
 
   const aliased = new Set(
     Object.keys(tokens)
@@ -83,12 +133,14 @@ export function colorTokens(tokens: Record<string, string>) {
   const varName = (name: string) => (aliased.has(name) ? `palette/${name}` : name);
   const colors: Record<string, string> = {};
   const colorAliases: Record<string, string> = {};
+  const cssNames: Record<string, string> = {};
 
   for (const name of Object.keys(tokens)) {
-    const c = parseColor(tokens[targetOf(name)]);
+    const hex = opaqueHex(tokens[targetOf(name)]);
 
-    if (!c || c.a !== 1) continue;
-    colors[varName(name)] = hexOf(c);
+    if (!hex) continue;
+    colors[varName(name)] = hex;
+    cssNames[varName(name)] = name;
 
     if (targetOf(name) !== name) colorAliases[name] = varName(targetOf(name));
   }
@@ -121,13 +173,77 @@ export function colorTokens(tokens: Record<string, string>) {
     return names.length > 1 && !declaredFor(hex, declared) ? names : [];
   };
 
-  return { colors, colorAliases, tokenFor, guessedAmong };
+  return { colors, colorAliases, cssNames, tokenFor, guessedAmong };
+}
+
+/**
+ * Each mode's color values, for the variables it changes. A mode that changes an alias's target the same way leaves the alias alone,
+ * since the alias follows its target into the mode.
+ */
+export function colorModesOf(
+  tokens: Record<string, string>,
+  themes: Record<string, Record<string, string>>,
+  { colors, colorAliases, cssNames }: Pick<ReturnType<typeof colorTokens>, "colors" | "colorAliases" | "cssNames">,
+) {
+  const modes: Record<string, Record<string, string>> = {};
+
+  for (const [mode, overrides] of Object.entries(themes)) {
+    const merged = { ...tokens, ...overrides };
+    const hexIn = (name: string) => opaqueHex(merged[targetIn(merged, name)]);
+    const values: Record<string, string> = {};
+
+    for (const [v, css] of Object.entries(cssNames)) {
+      const hex = hexIn(css);
+      const target = colorAliases[v];
+
+      if (!hex || hex === colors[v] || (target && hexIn(cssNames[target]) === hex)) continue;
+      values[v] = hex;
+    }
+
+    if (Object.keys(values).length) modes[mode] = values;
+  }
+
+  return modes;
+}
+
+/** The family most of the page's text is set in, by characters. The spec's `font` takes its place. */
+function mainFamily(root: El) {
+  const chars = new Map<string, number>();
+  walk(root, (el) => {
+    if (el.kind === "text")
+      for (const r of el.runs)
+        if (r.fontFamily) chars.set(r.fontFamily, (chars.get(r.fontFamily) ?? 0) + r.text.length);
+  });
+
+  return [...chars].sort((a, b) => b[1] - a[1])[0]?.[0];
 }
 
 const ROLE_ORDER = ["Heading", "Body", "Eyebrow", "Label", "Button", "Link", "Text"];
 
-export function foundationsOf(spec: ImportSpec, root: El, font: string, styleOf: (r: Run) => string) {
-  const { colors, colorAliases, tokenFor, guessedAmong } = colorTokens(spec.snapshot.tokens);
+/**
+ * `styleOf` names a run's weight and slant in a family's own style names. `available` says whether Figma has a family; a run in one it
+ * lacks is set in `font`, and the family is listed in `missingFamilies`.
+ */
+export function foundationsOf(
+  spec: ImportSpec,
+  root: El,
+  font: string,
+  styleOf: (r: Run, family: string) => string,
+  available: (family: string) => boolean = () => true,
+) {
+  const tokens = colorTokens(spec.snapshot.tokens);
+  const { colors, colorAliases, cssNames, tokenFor, guessedAmong } = tokens;
+  const main = mainFamily(root);
+  const missingFamilies = new Set<string>();
+
+  const familyOf = (r: Run) => {
+    if (!r.fontFamily || r.fontFamily === main || r.fontFamily === font) return font;
+
+    if (available(r.fontFamily)) return r.fontFamily;
+    missingFamilies.add(r.fontFamily);
+
+    return font;
+  };
 
   const typeRuns = new Map<string, { run: Run; roles: Map<string, number> }>();
   const shadows = new Map<string, ElevationSpec>();
@@ -143,21 +259,20 @@ export function foundationsOf(spec: ImportSpec, root: El, font: string, styleOf:
       }
     }
 
-    const shadow = shadowOf(el.style.shadow);
+    const layers = shadows.has(el.style.shadow) ? [] : shadowsOf(el.style.shadow);
 
-    if (shadow && !shadows.has(el.style.shadow)) {
-      const { color: c, y, radius } = shadow;
-      const token = tokenFor(hexOf(c));
+    if (layers.length) {
       shadows.set(el.style.shadow, {
         name: "",
-        color: token === undefined ? { r: c.r, g: c.g, b: c.b } : { token },
-        alpha: c.a,
-        y,
-        radius,
+        shadows: layers.map(({ color: c, ...layer }) => {
+          const token = tokenFor(hexOf(c));
+
+          return { ...layer, color: token === undefined ? { r: c.r, g: c.g, b: c.b } : { token }, alpha: c.a };
+        }),
       });
     }
 
-    if (el.kind === "svg" && !icons.has(iconKey(el))) {
+    if (el.kind === "svg" && isSimpleIcon(el) && !icons.has(iconKey(el))) {
       const key = iconKey(el);
 
       const base =
@@ -189,14 +304,17 @@ export function foundationsOf(spec: ImportSpec, root: El, font: string, styleOf:
   const textStyleNames = new Map<string, string>();
 
   for (const { run, role } of typeEntries) {
-    const base = `${role}/${+run.size.toFixed(2)} ${styleOf(run)}`;
+    const family = familyOf(run);
+    const style = styleOf(run, family);
+    const base = `${role}/${+run.size.toFixed(2)} ${family === font ? "" : `${family} `}${style}`;
     let name = base;
 
     for (let i = 2; name in textStyles; i++) name = `${base} ${i}`;
     textStyles[name] = {
+      family: family === font ? undefined : family,
       size: run.size,
       line: run.lineHeight,
-      style: styleOf(run),
+      style,
       tracking: (run.letterSpacing / run.size) * 100,
       case: run.upper ? "UPPER" : undefined,
     };
@@ -204,8 +322,9 @@ export function foundationsOf(spec: ImportSpec, root: El, font: string, styleOf:
   }
 
   const elevations: Record<string, ElevationSpec> = {};
+  const blurOf = (e: ElevationSpec) => Math.max(...e.shadows.map((s) => s.radius));
   [...shadows.entries()]
-    .sort((a, b) => a[1].radius - b[1].radius)
+    .sort((a, b) => blurOf(a[1]) - blurOf(b[1]))
     .forEach(([css, e], i) => {
       e.name = `Elevation/${i + 1}`;
       elevations[css] = e;
@@ -238,6 +357,8 @@ export function foundationsOf(spec: ImportSpec, root: El, font: string, styleOf:
     font,
     colors,
     colorAliases,
+    cssNames,
+    colorModes: colorModesOf(spec.snapshot.tokens, spec.snapshot.themes ?? {}, tokens),
     spacing: spec.spacing ?? {},
     radii: spec.radii ?? {},
     textStyles,
@@ -254,6 +375,7 @@ export function foundationsOf(spec: ImportSpec, root: El, font: string, styleOf:
     tokenFor,
     guessedAmong,
     textStyleNames,
+    missingFamilies: [...missingFamilies],
     iconNames: new Map([...icons].map(([key, { name }]) => [key, name])),
   };
 }

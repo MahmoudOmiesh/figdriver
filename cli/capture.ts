@@ -4,7 +4,8 @@ import type { AddressInfo } from "node:net";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { PNG } from "pngjs";
-import { parseColor, shadowOf } from "../src/core/css";
+import { parseColor, shadowsOf } from "../src/core/css";
+import { isSimpleIcon } from "../src/core/foundations";
 import { gridCellCollisions } from "../src/core/layout";
 import { nameOf, titleCase } from "../src/core/naming";
 import { selectorOf, truncateList, walk, type Capture, type El, type Snapshot } from "../src/core/snapshot";
@@ -92,7 +93,10 @@ export async function serve(source: string) {
 
 export function lint(snapshot: Snapshot) {
   const found = new Map<string, Set<string>>();
-  const note = (issue: string, el: El) => found.set(issue, (found.get(issue) ?? new Set()).add(selectorOf(el)));
+
+  const note = (issue: string, el: El, where = selectorOf(el)) =>
+    found.set(issue, (found.get(issue) ?? new Set()).add(where));
+
   walk(snapshot.root, (el) => {
     if (el.style.margin.some((m) => m < 0))
       note(
@@ -107,8 +111,29 @@ export function lint(snapshot: Snapshot) {
           el,
         );
 
-    if (el.style.shadow !== "none" && !shadowOf(el.style.shadow))
-      note("Shadow with several layers, or an inset one. It is dropped. Use a single outer shadow", el);
+    if (el.style.shadow !== "none" && !shadowsOf(el.style.shadow).length)
+      note(
+        "Shadow the importer cannot read, so it is dropped. Give each layer a color and px offsets, blur and spread",
+        el,
+      );
+
+    if (el.kind === "svg" && !isSimpleIcon(el))
+      note(
+        "SVG with several colors, gradients or text, or larger than 64px. It is imported as a vector frame in its own colors, not as a recolorable icon component",
+        el,
+      );
+
+    if (el.kind === "svg" && /<(text|filter)\b/.test(el.svg))
+      note("SVG text or filter. Figma turns SVG text into outlines and can drop SVG filters", el);
+
+    if (el.kind === "frame")
+      for (const p of el.pseudos)
+        if (p.style.margin.some((m) => m < 0))
+          note(
+            "Negative margin on a pseudo-element. It is placed where the browser drew it, but auto layout cannot hold the overlap. Position it absolutely in the page",
+            el,
+            `${selectorOf(el)}::${p.which}`,
+          );
 
     if (el.kind === "frame" && gridCellCollisions(el).size > 0)
       note(
@@ -141,16 +166,23 @@ export function starter(name: string, snapshot: Snapshot) {
   const all =
     snapshot.root.kind === "frame" && snapshot.root.children.length ? snapshot.root.children : [snapshot.root];
 
+  // A class no sibling shares tells siblings apart, such as .screen--settings beside .screen--home, where .screen would match both.
+  const keyOf = (el: El) => el.cls.find((c) => all.every((o) => o === el || !o.cls.includes(c))) ?? el.cls[0];
   // One rule per class: a second rule for the same class would match nothing.
-  const top = all.filter((el, i) => !el.cls.length || all.findIndex((o) => o.cls[0] === el.cls[0]) === i);
-  const names = top.map(nameOf);
+  const top = all.filter((el, i) => !el.cls.length || all.findIndex((o) => keyOf(o) === keyOf(el)) === i);
+
+  const names = top.map((el) => {
+    const key = keyOf(el);
+
+    return key?.includes("--") && !key.includes("__") ? titleCase(key.split("--").pop()!) : nameOf(el);
+  });
 
   const unique = names.map((n, i) =>
     names.indexOf(n) === i ? n : `${n} ${names.slice(0, i + 1).filter((m) => m === n).length}`,
   );
 
   const rule = (el: El) =>
-    el.cls.length ? `has(${JSON.stringify(el.cls[0])})` : `at(${JSON.stringify(el.tag)}, ${JSON.stringify(el.box)})`;
+    el.cls.length ? `has(${JSON.stringify(keyOf(el))})` : `at(${JSON.stringify(el.tag)}, ${JSON.stringify(el.box)})`;
 
   const helpers = [
     top.some((el) => el.cls.length) && "const has = (cls: string): Match => (el) => el.cls.includes(cls);\n",

@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { PNG } from "pngjs";
+import { parseColor } from "../src/core/css";
 import type { SectionShot } from "../src/core/protocol";
 import type { BuiltDesign, FileRef, PageRef, ParityResult, ParitySection } from "./result";
 import { Problem, slug } from "./shared";
@@ -9,7 +10,8 @@ const FUZZ = 0.1 * 255;
 const HIGHLIGHT = [241, 0, 30];
 const LOWLIGHT = [255, 255, 255];
 
-function region(png: PNG, x: number, y: number, w: number, h: number, canvasW = w, canvasH = h) {
+/** A region of `png` on a canvas, its clear pixels composited over `under`, an RGB triple. */
+function region(png: PNG, [x, y, w, h]: number[], [canvasW, canvasH]: number[], under = LOWLIGHT) {
   const out = new PNG({ width: canvasW, height: canvasH });
   out.data.fill(255);
   const maxJ = Math.min(h, canvasH, png.height - y);
@@ -20,14 +22,17 @@ function region(png: PNG, x: number, y: number, w: number, h: number, canvasW = 
       const [p, o] = [4 * ((y + j) * png.width + x + i), 4 * (j * canvasW + i)];
       const alpha = png.data[p + 3] / 255;
 
-      for (let c = 0; c < 3; c++) out.data[o + c] = Math.round(alpha * png.data[p + c] + (1 - alpha) * 255);
+      for (let c = 0; c < 3; c++) out.data[o + c] = Math.round(alpha * png.data[p + c] + (1 - alpha) * under[c]);
     }
   }
 
   return out;
 }
 
-export function compareSection(page: PNG, [x, y, w, h]: number[], rebuilt: PNG) {
+/** `bg` is the hex color the section sat on in the page, which the rebuild's clear parts are composited over. White by default. */
+export function compareSection(page: PNG, [x, y, w, h]: number[], rebuilt: PNG, bg?: string) {
+  const c = bg ? parseColor(bg) : undefined;
+  const under = c ? [c.r, c.g, c.b].map((v) => Math.round(v * 255)) : LOWLIGHT;
   const [cw, ch] = [Math.max(w, rebuilt.width), Math.max(h, rebuilt.height)];
 
   if (cw === 0 || ch === 0) {
@@ -38,7 +43,11 @@ export function compareSection(page: PNG, [x, y, w, h]: number[], rebuilt: PNG) 
     };
   }
 
-  const [a, b] = [region(page, x, y, w, h, cw, ch), region(rebuilt, 0, 0, rebuilt.width, rebuilt.height, cw, ch)];
+  const [a, b] = [
+    region(page, [x, y, w, h], [cw, ch]),
+    region(rebuilt, [0, 0, rebuilt.width, rebuilt.height], [cw, ch], under),
+  ];
+
   const diff = new PNG({ width: cw, height: ch });
   let differing = 0;
 
@@ -96,7 +105,7 @@ export async function runParity(
   const sections: ParitySection[] = found.map((section, i) => {
     const box = section.box.map(Math.round);
     const rebuilt = PNG.sync.read(Buffer.from(section.png, "base64"));
-    const { sheet, mismatch, compared } = compareSection(source, box, rebuilt);
+    const { sheet, mismatch, compared } = compareSection(source, box, rebuilt, section.bg);
     const path = `${out}/${i + 1}-${slug(section.name.replace(/^Section\//, ""))}.png`;
     writeFileSync(path, sheet);
 

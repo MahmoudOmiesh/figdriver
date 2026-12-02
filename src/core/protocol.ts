@@ -11,6 +11,12 @@ export type Audit = {
     textsWithoutStyle: string[];
     detachedInstances: string[];
     rawPaintsOnTokenColors: string[];
+    /** Auto layout frames with a negative gap. */
+    negativeSpacing: string[];
+    /** Auto layout children that cover a sibling by more than 2px. */
+    overlappingSiblings: string[];
+    /** Prototype links to layers that no longer exist. */
+    brokenLinks: string[];
   };
   rawPaints: { translucentTokenColors: number; offToken: number; offTokenColors: string[] };
 };
@@ -157,7 +163,17 @@ export type PageFrames = { page: { name: string; id: string }; shots: ScreenShot
 
 export type PageLayers = { page: { name: string; id: string }; layers: Layer[] };
 
-export type SectionShot = { name: string; id: string; box: [number, number, number, number]; png: string };
+export type SectionShot = {
+  name: string;
+  id: string;
+  box: [number, number, number, number];
+  /** The color the section sat on in the page, as hex, so a section with transparent parts compares against it instead of white. */
+  bg?: string;
+  png: string;
+};
+
+/** `run` audits figwright's own output. `authored` audits a person's file: no auto layout demands, and library instances are fine. */
+export type AuditRules = "run" | "authored";
 
 export type DesignTree = {
   variables: readonly object[];
@@ -170,7 +186,7 @@ export type DesignTree = {
 
 export type InspectApi = {
   status(page?: string | null, missing?: boolean): Promise<TabStatus>;
-  audit(design: string | null): Promise<OwnedAudit>;
+  audit(design: string | null, rules?: AuditRules): Promise<OwnedAudit>;
   screens(design: string | null, scale: number): Promise<ScreenShot[]>;
   pageFrames(page: string | null, scale: number): Promise<PageFrames>;
   nodes(ids: string[], scale: number, selection?: boolean): Promise<ScreenShot[]>;

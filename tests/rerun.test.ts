@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { HookKey } from "../src/core/protocol";
-import { blockers, cleanup, decide, transact, type Observed, type Step } from "../src/core/rerun";
+import { blockers, cleanup, decide, renamer, transact, why, type Observed, type Step } from "../src/core/rerun";
 
 const state = (o: Partial<Observed>): Observed => ({
   edited: false,
@@ -68,6 +68,35 @@ describe("blockers", () => {
       blockers(shared, ["screen:Home", "component:Card"], ["screen:Home", "screen:Home", "component:Card"]),
     ).toEqual({ inUse: [], ambiguous: ["Page 2 › Card uses screen:Home"] });
   });
+});
+
+describe("renames", () => {
+  const renames = { "component:Button/Style=Primary": "Button/Style=Main", "Color/accent": "Color/brand" };
+
+  test("map a part's old key to its new one, named by key or by bare name, and back again", () => {
+    const forward = renamer(renames);
+    expect(forward("component:Button/Style=Primary")).toBe("component:Button/Style=Main");
+    expect(forward("variable:Color/accent")).toBe("variable:Color/brand");
+    expect(forward("component:Card")).toBe("component:Card");
+    expect(renamer(renames, true)("component:Button/Style=Main")).toBe("component:Button/Style=Primary");
+    expect(renamer(renames, true)("variable:Color/brand")).toBe("variable:Color/accent");
+  });
+
+  test("let a use of a renamed part through, which would otherwise block the rerun", () => {
+    const uses = [{ what: "Button", where: "Page 2 › Card", key: "component:Button/Style=Primary" }];
+    const fresh = ["component:Button/Style=Main"];
+    expect(blockers(uses, fresh, ["component:Button/Style=Primary"]).inUse).toHaveLength(1);
+    expect(blockers(uses, fresh, ["component:Button/Style=Primary"], renamer(renames))).toEqual({
+      inUse: [],
+      ambiguous: [],
+    });
+  });
+});
+
+test("a refusal for edits names the edited layers, in one sentence each", () => {
+  const message = why("refuse-edited", "Shop", { inUse: [], ambiguous: [], edits: ["Pricing › Title", "Hero › CTA"] });
+  expect(message).toContain("changed since figwright built it (edited: Pricing › Title; Hero › CTA).");
+  expect(message).not.toContain("..");
 });
 
 describe("cleanup", () => {

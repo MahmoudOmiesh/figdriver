@@ -1,18 +1,24 @@
 // A captured page as an indented tree of tags and classes: what a spec's `match` rules and `icons` keys are written against.
-import { iconKey } from "../src/core/foundations";
-import { selectorOf, textOf, type El, type Snapshot } from "../src/core/snapshot";
+import { iconKey, isSimpleIcon } from "../src/core/foundations";
+import { selectorOf, textOf, walk, type El, type Snapshot, type SvgEl } from "../src/core/snapshot";
 
 const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}…` : s);
 
-/** Siblings with the same signature print once. Text is left out of the signature, so cards that differ only in copy collapse. Icons are kept in, so every icon prints. */
+/**
+ * Siblings with the same signature print once. The copy is left out of a text's signature, but not its tag and classes, so cards that
+ * differ only in copy collapse and a heading never folds into the paragraph after it. Icons are kept in, so every icon prints.
+ */
 const signature = (el: El): string =>
   el.kind === "frame"
     ? `${selectorOf(el)}(${el.children.map(signature).join(",")})`
     : el.kind === "text"
-      ? "text"
+      ? `text:${selectorOf(el)}`
       : el.kind === "svg"
         ? iconKey(el)
         : selectorOf(el);
+
+/** What a spec's `icons` keys match: a fragment of an icon's normalized markup, its first path where it has one. */
+const iconFragment = (el: SvgEl) => clip(iconKey(el).match(/ d="([^"]*)"/)?.[1] ?? iconKey(el), 28);
 
 function detail(el: El) {
   if (el.kind === "text")
@@ -21,7 +27,7 @@ function detail(el: El) {
   if (el.kind === "image") return `image=${el.image}`;
 
   if (el.kind === "svg")
-    return `icon=${JSON.stringify(clip(iconKey(el).match(/ d="([^"]*)"/)?.[1] ?? iconKey(el), 28))}`;
+    return isSimpleIcon(el) ? `icon=${JSON.stringify(iconFragment(el))}` : "vector, imported in its own colors";
 
   return "";
 }
@@ -59,6 +65,14 @@ export function outline(snapshot: Snapshot, maxDepth = Infinity) {
 
   visit(snapshot.root, 0);
   const tokens = Object.entries(snapshot.tokens).map(([name, value]) => `  --${name}: ${value}`);
+  // Every distinct icon, however deep, so a spec's `icons` can be written without a deeper outline.
+  const icons = new Map<string, { fragment: string; count: number }>();
+  walk(snapshot.root, (el) => {
+    if (el.kind !== "svg" || !isSimpleIcon(el)) return;
+    const seen = icons.get(iconKey(el)) ?? { fragment: iconFragment(el), count: 0 };
+    seen.count++;
+    icons.set(iconKey(el), seen);
+  });
 
   return [
     `${snapshot.url}  ${snapshot.viewport.join("×")}`,
@@ -67,5 +81,12 @@ export function outline(snapshot: Snapshot, maxDepth = Infinity) {
     "",
     `tokens (${tokens.length})`,
     ...tokens,
+    ...(icons.size
+      ? [
+          "",
+          `icons (${icons.size})`,
+          ...[...icons.values()].map(({ fragment, count }) => `  icon=${JSON.stringify(fragment)}  × ${count}`),
+        ]
+      : []),
   ].join("\n");
 }

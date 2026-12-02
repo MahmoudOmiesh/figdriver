@@ -272,6 +272,7 @@ export async function migrate(
   fresh: Items,
   skip: PageNode[],
   kinds: string[],
+  rename: (key: string) => string = (key) => key,
   moved?: () => void | Promise<void>,
 ) {
   const to = new Map(await partsOf(fresh));
@@ -286,9 +287,9 @@ export async function migrate(
         kinds.includes(kind) &&
         (kind === "component") === components &&
         !m.node?.removed &&
-        to.has(m.key)
+        to.has(rename(m.key))
       ) {
-        await m.apply(to.get(m.key)!);
+        await m.apply(to.get(rename(m.key))!);
         await moved?.();
       }
     }

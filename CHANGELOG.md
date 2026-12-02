@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Imported multi-layer, inset, and spread `box-shadow`s as effect styles, `radial-gradient` and `conic-gradient` backgrounds, `filter: blur()` as a layer blur, and `mix-blend-mode` as Figma blend modes, and stopped warning about `background: none` layers.
+- Captured each text run's font family, strikethrough, and link, building per-family text styles (with a fallback warning when Figma lacks a family), `STRIKETHROUGH` decorations, and hyperlinks, and captured `[data-theme]`, `.dark`, and `prefers-color-scheme: dark` token overrides as color variable modes, with a warning on plans limited to one mode. Color variables carry `var(--token)` WEB code syntax.
+- Imported multi-color, large, gradient, or text SVGs as vector frames in their own colors instead of flattening them into one-color icon components, and listed every distinct icon in an `outline` footer.
+- Fixed wrapped flex rows inferring a negative gap across line breaks (and splitting into stacks), set the row gap of wrapped auto layout, kept the `z-index` of children wrapped for margins or shifts, and ordered every grid child by paint order, so raised grid items paint above their neighbors.
+- Added `booleans`, `renames`, `annotations`, and `slides` to the spec, named the exact difference in component fallbacks, named the edited layers when a rerun refuses, recorded each section's backdrop so `parity` composites clear areas over it, and added negative gap and overlapping auto layout children to the audit.
+- Fixed `outline` folding a heading into the paragraph after it, `capture`'s starter spec merging siblings that share their first class, and lint warnings for valid multi-layer shadows, and added lint warnings for complex SVGs and negative margins on pseudo-elements.
+
 ## 0.2.0
 
 - Scoped plain JavaScript `eval` (`file.js`, stdin `-`, and `-e`) in an isolated async function parsed with `acorn`, so top-level declarations never leak across runs while top-level `await`, `return`, bare object literals, and trailing expressions work natively.

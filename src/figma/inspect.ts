@@ -1,6 +1,7 @@
 import type {
   ActiveUserRef,
   InspectApi,
+  AuditRules,
   OwnedAudit,
   PageFrames,
   PageLayers,
@@ -85,10 +86,10 @@ async function status(page: string | null = null, missing = false): Promise<TabS
   };
 }
 
-async function audit(design: string | null): Promise<OwnedAudit> {
+async function audit(design: string | null, rules: AuditRules = "run"): Promise<OwnedAudit> {
   const roots = await ownedRoots(design);
 
-  return { owners: [...new Set(roots.map(ownerOf))], ...(await auditOf(roots)) };
+  return { owners: [...new Set(roots.map(ownerOf))], ...(await auditOf(roots, rules)) };
 }
 
 async function screens(design: string | null, scale: number): Promise<ScreenShot[]> {
@@ -162,7 +163,13 @@ async function sections(ids: string[]): Promise<SectionShot[]> {
       throw new Error(`The build has no node ${id} any more: a later run or a person removed it.`);
 
     for (const n of root.findAll((d) => d.type === "INSTANCE" && !!read(d, "box"))) {
-      out.push({ name: n.name, id: n.id, box: JSON.parse(read(n, "box")), png: await png(n, 1) });
+      out.push({
+        name: n.name,
+        id: n.id,
+        box: JSON.parse(read(n, "box")),
+        bg: read(n, "bg") || undefined,
+        png: await png(n, 1),
+      });
     }
   }
 

@@ -1,16 +1,24 @@
 import { describe, expect, test } from "bun:test";
-import { colorTokens, fontStyle, foundationsOf } from "../src/core/foundations";
-import type { El } from "../src/core/snapshot";
+import { colorModesOf, colorTokens, fontStyle, foundationsOf, isSimpleIcon } from "../src/core/foundations";
+import type { El, SvgEl } from "../src/core/snapshot";
 import type { ImportSpec } from "../src/core/spec";
 import { block, icon, page, words } from "./fixture";
 
-const derive = (root: El, spec: Partial<ImportSpec> = {}, tokens: Record<string, string> = {}) =>
+const derive = (
+  root: El,
+  spec: Partial<ImportSpec> = {},
+  tokens: Record<string, string> = {},
+  available = (_family: string) => true,
+) =>
   foundationsOf(
     { name: "Test", snapshot: page(root, tokens), images: {}, sections: [], components: [], ...spec },
     root,
     "Inter",
     fontStyle,
+    available,
   );
+
+const svg = (markup: string, px = 24): SvgEl => ({ ...icon("M0 0"), box: [0, 0, px, px], svg: markup });
 
 describe("colorTokens", () => {
   const { colors, colorAliases, tokenFor } = colorTokens({
@@ -139,13 +147,104 @@ test("shadows become elevations numbered from the tightest blur, colored by toke
   const { elevations } = derive(root, {}, { foreground: "#0b1b2b" }).theme;
   expect(elevations[tight]).toEqual({
     name: "Elevation/1",
-    color: { token: "foreground" },
-    alpha: 0.2,
-    y: 1,
-    radius: 2,
+    shadows: [{ type: "DROP_SHADOW", color: { token: "foreground" }, alpha: 0.2, x: 0, y: 1, radius: 2, spread: 0 }],
   });
-  expect(elevations[soft]).toMatchObject({ name: "Elevation/2", color: { r: 0, g: 0, b: 0 }, alpha: 0.1 });
+  expect(elevations[soft]).toMatchObject({
+    name: "Elevation/2",
+    shadows: [{ color: { r: 0, g: 0, b: 0 }, alpha: 0.1 }],
+  });
   expect(Object.keys(elevations)).toHaveLength(2);
+});
+
+test("a shadow of several layers, outer and inset, becomes one elevation holding every layer", () => {
+  const css = "rgba(0, 0, 0, 0.1) 0px 1px 2px 0px, rgba(0, 0, 0, 0.05) 0px 0px 0px 1px inset";
+  const { elevations } = derive(block("main", [block("div.card", [], { shadow: css })])).theme;
+  expect(elevations[css].shadows.map((s) => [s.type, s.spread])).toEqual([
+    ["DROP_SHADOW", 0],
+    ["INNER_SHADOW", 1],
+  ]);
+});
+
+describe("isSimpleIcon", () => {
+  test("is a small drawing in one color", () => {
+    expect(isSimpleIcon(icon("M5 12h14"))).toBe(true);
+    expect(
+      isSimpleIcon(
+        svg(
+          `<svg><path d="M0 0" fill="rgb(255, 0, 0)" stroke="none"></path><path d="M1 1" fill="#ff0000"></path></svg>`,
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  test("is not a drawing in two colors, a large one, or one with gradients or text", () => {
+    expect(isSimpleIcon(svg(`<svg><path fill="rgb(255, 0, 0)"></path><path fill="rgb(0, 0, 255)"></path></svg>`))).toBe(
+      false,
+    );
+    expect(isSimpleIcon(svg(`<svg><path fill="rgb(255, 0, 0)"></path></svg>`, 120))).toBe(false);
+    expect(
+      isSimpleIcon(svg(`<svg><defs><linearGradient id="g"></linearGradient></defs><path fill="url(#g)"></path></svg>`)),
+    ).toBe(false);
+    expect(isSimpleIcon(svg(`<svg><text fill="rgb(0, 0, 0)">A</text></svg>`))).toBe(false);
+  });
+
+  test("a logo in several colors stays out of the icon library, so it is not flattened into one color", () => {
+    const logo = svg(`<svg><path fill="rgb(255, 0, 0)"></path><path fill="rgb(0, 0, 255)"></path></svg>`);
+    const { theme, iconNames } = derive(block("nav", [logo, icon("M5 12h14")]));
+    expect(Object.keys(theme.icons)).toEqual(["Icon"]);
+    expect(iconNames.size).toBe(1);
+  });
+});
+
+describe("font families", () => {
+  test("the page's main family takes the spec's font, and another family gets text styles of its own", () => {
+    const root = block("main", [
+      words("h1", "Title", { size: 32, weight: 700, fontFamily: "Playfair Display" }),
+      words("p", "Body copy that is longer than the title", { fontFamily: "Geist" }),
+    ]);
+
+    const { theme } = derive(root);
+    expect(theme.textStyles["Body/16 Regular"].family).toBeUndefined();
+    expect(theme.textStyles["Heading/32 Playfair Display Bold"]).toMatchObject({ family: "Playfair Display" });
+  });
+
+  test("a family Figma lacks falls back to the spec's font and is reported", () => {
+    const root = block("main", [
+      words("h1", "Title", { size: 32, weight: 700, fontFamily: "Nope Sans" }),
+      words("p", "Body copy that is longer than the title", { fontFamily: "Geist" }),
+    ]);
+
+    const { theme, missingFamilies } = derive(root, {}, {}, (family) => family !== "Nope Sans");
+    expect(Object.keys(theme.textStyles)).toContain("Heading/32 Bold");
+    expect(missingFamilies).toEqual(["Nope Sans"]);
+  });
+});
+
+describe("color modes", () => {
+  const tokens = { navy: "#0b1b2b", ink: "var(--navy)", background: "#ffffff", accent: "#4f46e5" };
+
+  test("each variable keeps its CSS name, for its code syntax", () => {
+    expect(colorTokens(tokens).cssNames).toMatchObject({
+      "palette/navy": "navy",
+      ink: "ink",
+      background: "background",
+    });
+  });
+
+  test("a mode holds the variables it changes, and an alias whose target changes the same way follows it", () => {
+    const base = colorTokens(tokens);
+    expect(colorModesOf(tokens, { Dark: { navy: "#e2e8f0", background: "#000000" } }, base)).toEqual({
+      Dark: { "palette/navy": "#e2e8f0", background: "#000000" },
+    });
+    expect(colorModesOf(tokens, { Dark: { ink: "#ff0000" } }, base)).toEqual({ Dark: { ink: "#ff0000" } });
+    expect(colorModesOf(tokens, { Dark: { accent: "#4f46e5", missing: "#000000" } }, base)).toEqual({});
+  });
+
+  test("the theme carries the snapshot's modes", () => {
+    const snapshotThemes = { Dark: { background: "#000000" } };
+    const { theme } = derive(block("main"), { snapshot: { ...page(block("main"), tokens), themes: snapshotThemes } });
+    expect(theme.colorModes).toEqual({ Dark: { background: "#000000" } });
+  });
 });
 
 test("a reference to a token the page never declares, or two tokens that point at each other, get no variable, and the rest still do", () => {

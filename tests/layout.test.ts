@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { gridCellCollisions, isAbsolute, layoutOf, normalize, paintOrder, type Parent } from "../src/core/layout";
+import {
+  gridCellCollisions,
+  isAbsolute,
+  layerOrder,
+  layoutOf,
+  normalize,
+  paintOrder,
+  type Parent,
+} from "../src/core/layout";
 import type { Box, El, FrameEl, Pseudo } from "../src/core/snapshot";
 import { frame, STYLE, words } from "./fixture";
 
@@ -317,6 +325,66 @@ test("paint order puts positioned boxes above static ones, then orders by z-inde
   expect(paintOrder(staticZ3, true)).toBe(3);
   expect(paintOrder(staticZ3, true)).toBeGreaterThan(paintOrder(staticZ1, true));
   expect(paintOrder(staticZ3, false)).toBe(-0.5);
+});
+
+describe("a wrapped flex row", () => {
+  // Two lines of two 40px items, 10px apart both ways, in a 100px row.
+  const wrapped = () =>
+    frame("row", [0, 0, 100, 70], { display: "flex", flexWrap: "wrap", gap: [10, 10] }, [
+      frame("a", [0, 0, 40, 30]),
+      frame("b", [50, 0, 40, 30]),
+      frame("c", [0, 40, 40, 30]),
+      frame("d", [50, 40, 40, 30]),
+    ]);
+
+  test("measures its gap between neighbors on one line, never across the line break, and spaces lines by the row gap", () => {
+    expect(layoutOf(wrapped()).container).toMatchObject({ mode: "HORIZONTAL", wrap: true, gap: 10, rowGap: 10 });
+  });
+
+  test("falls back to the CSS gap when every item sits on a line of its own", () => {
+    const column = frame("row", [0, 0, 100, 70], { display: "flex", flexWrap: "wrap", gap: [10, 12] }, [
+      frame("a", [0, 0, 100, 30]),
+      frame("b", [0, 40, 100, 30]),
+    ]);
+
+    expect(layoutOf(column).container).toMatchObject({ gap: 12, rowGap: 10 });
+  });
+
+  test("keeps its items as they are, without splitting them into stacks at the line break", () => {
+    expect(tags(normalize(wrapped()))).toEqual(["a", "b", "c", "d"]);
+  });
+});
+
+describe("layer order", () => {
+  test("in a grid every child moves, so an earlier child with a higher z-index paints above a later one", () => {
+    const children = [frame("overlay", [0, 0, 10, 10], { zIndex: "2" }), frame("tile", [0, 0, 10, 10])];
+    expect(layerOrder(children, () => true, true).map((i) => children[i].tag)).toEqual(["tile", "overlay"]);
+  });
+
+  test("in a stack only absolute children move, above or below the flow by their z-index", () => {
+    const children = [
+      frame("below", [0, 0, 10, 10], { position: "absolute", zIndex: "-1" }),
+      frame("a", [0, 0, 10, 10]),
+      frame("b", [0, 0, 10, 10]),
+      frame("badge", [0, 0, 10, 10], { position: "absolute" }),
+    ];
+
+    const order = layerOrder(children, (i) => isAbsolute(children[i]), true);
+    expect(order.map((i) => children[i].tag)).toEqual(["below", "a", "b", "badge"]);
+  });
+
+  test("a wrapper made for a child's margin or shift paints where the child did, so its z-index survives", () => {
+    const raised = frame("raised", [0, 10, 100, 40], { margin: [10, 0, 0, 0], zIndex: "2" });
+
+    const grid = frame("grid", [0, 0, 200, 50], { display: "grid", gridCols: "100px 100px", gridRows: "50px" }, [
+      raised,
+      frame("tile", [100, 0, 100, 50]),
+    ]);
+
+    const wrapper = childAt(normalize(grid), 0);
+    expect(wrapper.tag).toBe("offset");
+    expect(paintOrder(wrapper, true)).toBe(2);
+  });
 });
 
 test("rotation comes from a matrix transform, counterclockwise positive", () => {

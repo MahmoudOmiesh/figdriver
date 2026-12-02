@@ -1,12 +1,13 @@
 import type { Audit, HookKey, Imported, ImportSummary } from "../core/protocol";
-import { blockers, cleanup, decide, drafted, transact, why, type Outcome, type Step } from "../core/rerun";
+import { blockers, cleanup, decide, drafted, renamer, transact, why, type Outcome, type Step } from "../core/rerun";
 import { migrate, partsOf, usesOf } from "./migrate";
 import { hasAncestor, ownedBy, ownedItems, outputOf, read, write } from "./owned";
-import { auditOf, fingerprintOf } from "./review";
+import { auditOf, editedLayers, fingerprintOf, recordLayers } from "./review";
 
 export type Hook = (key: HookKey, summary?: ImportSummary) => void | Promise<void>;
 
-export type Options = { force: boolean; page?: string; hook?: Hook };
+/** `renames` maps old part names to new ones, from the spec, so a rerun moves what used a renamed part. */
+export type Options = { force: boolean; page?: string; hook?: Hook; renames?: Record<string, string> };
 
 type Draw = (others: SceneNode[], kept?: Vector) => Promise<{ summary: ImportSummary; source?: SceneNode }>;
 
@@ -30,9 +31,20 @@ const NO_AUDIT: Audit = {
   frames: 0,
   texts: 0,
   instances: 0,
-  problems: { framesWithoutAutoLayout: [], textsWithoutStyle: [], detachedInstances: [], rawPaintsOnTokenColors: [] },
+  problems: {
+    framesWithoutAutoLayout: [],
+    textsWithoutStyle: [],
+    detachedInstances: [],
+    rawPaintsOnTokenColors: [],
+    negativeSpacing: [],
+    overlappingSiblings: [],
+    brokenLinks: [],
+  },
   rawPaints: { translucentTokenColors: 0, offToken: 0, offTokenColors: [] },
 };
+
+/** An error's message without its closing period, to sit inside a sentence of ours. */
+const clause = (message: string) => message.replace(/[.\s]+$/, "");
 
 function addPage(name: string) {
   const count = figma.root.children.length;
@@ -44,7 +56,7 @@ function addPage(name: string) {
     return page;
   } catch (e) {
     throw new Error(
-      `Figma could not add a page: ${e instanceof Error ? e.message : e}. A run builds on a page of its own, so it needs one page more than the ` +
+      `Figma could not add a page: ${clause(e instanceof Error ? e.message : String(e))}. A run builds on a page of its own, so it needs one page more than the ` +
         `${count} this file has, and Figma's Starter plan allows 3. Delete a page you no longer need, or build in another file, and run again.`,
     );
   }
@@ -80,7 +92,11 @@ async function draftsOf(owner: string) {
   return { drafts, parts, used };
 }
 
-export async function run(name: string, { force, page, hook = () => {} }: Options, draw: Draw): Promise<Imported> {
+export async function run(
+  name: string,
+  { force, page, hook = () => {}, renames }: Options,
+  draw: Draw,
+): Promise<Imported> {
   const draftName = drafted(name);
   const start = figma.currentPage;
   const home = page === undefined ? start : undefined;
@@ -142,6 +158,7 @@ export async function run(name: string, { force, page, hook = () => {} }: Option
     const fingerprint = await fingerprintOf(output, draftName);
 
     for (const n of output) write(n, "fingerprint", fingerprint);
+    await recordLayers(output);
   };
 
   try {
@@ -187,9 +204,20 @@ export async function run(name: string, { force, page, hook = () => {} }: Option
 
     const roots = home?.children.filter(outputOf(name)) ?? [];
     const edited = roots.length > 0 && !(await unedited(roots, name, new Set(fresh.map((x) => x.id))));
+    const edits = edited ? await editedLayers(roots) : [];
     const uses = previous.length ? await usesOf(previous, [build]) : [];
     const keys = async (items: typeof fresh) => (await partsOf(items)).map(([key]) => key);
-    const observed = { otherPage, edited, ...blockers(uses, await keys(fresh), await keys(previous)), clean, force };
+    const [forward, back] = [renamer(renames), renamer(renames, true)];
+
+    const observed = {
+      otherPage,
+      edited,
+      edits,
+      ...blockers(uses, await keys(fresh), await keys(previous), forward),
+      clean,
+      force,
+    };
+
     const decided = decide(observed);
 
     if (decided !== "replace") {
@@ -210,8 +238,8 @@ export async function run(name: string, { force, page, hook = () => {} }: Option
       previous.length > 0 && {
         key: "migrate",
         done: "moved the layers, variables and styles that used the old output to the new one",
-        run: () => migrate(previous, fresh, [build], parts, () => hook("moved")),
-        undo: () => migrate(fresh, previous, [build], parts),
+        run: () => migrate(previous, fresh, [build], parts, forward, () => hook("moved")),
+        undo: () => migrate(fresh, previous, [build], parts, back),
       },
       !home && {
         key: "place",
@@ -237,8 +265,8 @@ export async function run(name: string, { force, page, hook = () => {} }: Option
         previous.length > 0 && {
           key: "links",
           done: "moved the prototype links and flows that led to the old screens to the new ones",
-          run: () => migrate(previous, fresh, [build], ["screen"]),
-          undo: () => migrate(fresh, previous, [build], ["screen"]),
+          run: () => migrate(previous, fresh, [build], ["screen"], forward),
+          undo: () => migrate(fresh, previous, [build], ["screen"], back),
         },
       home && {
         key: "flows",
@@ -286,6 +314,7 @@ export async function run(name: string, { force, page, hook = () => {} }: Option
         const fingerprint = await fingerprintOf(output, name, ids);
 
         for (const n of output) write(n, "fingerprint", fingerprint);
+        await recordLayers(output);
         await hook("remove");
       },
     );
@@ -316,7 +345,7 @@ export async function run(name: string, { force, page, hook = () => {} }: Option
 
     return result("replace", undefined, null);
   } catch (e) {
-    const failure = e instanceof Error ? e.message : String(e);
+    const failure = clause(e instanceof Error ? e.message : String(e));
 
     const recover = async () => {
       await figma.setCurrentPageAsync(landed && !home && stage ? stage : start);

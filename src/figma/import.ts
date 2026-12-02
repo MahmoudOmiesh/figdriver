@@ -1,9 +1,20 @@
-import { fontStyle, foundationsOf, runKey, strokeWidth, svgColor } from "../core/foundations";
-import { layoutOf, normalize, paintOrder, type Layout, type Parent, type Place } from "../core/layout";
+import { approximations, hexOf } from "../core/css";
+import { fontStyle, foundationsOf, runKey, strokeWidth, svgColor, typeKey } from "../core/foundations";
+import { layerOrder, layoutOf, normalize, type Layout, type Parent, type Place } from "../core/layout";
 import { nameOf, textName } from "../core/naming";
 import type { Imported, ImportSummary } from "../core/protocol";
-import { reuseGap } from "../core/reuse";
-import { textOf, walk, type El, type FrameEl, type ImageEl, type Run, type SvgEl, type TextEl } from "../core/snapshot";
+import { counterpart, optionalIn, reuseGap } from "../core/reuse";
+import {
+  selectorOf,
+  textOf,
+  walk,
+  type El,
+  type FrameEl,
+  type ImageEl,
+  type Run,
+  type SvgEl,
+  type TextEl,
+} from "../core/snapshot";
 import { assignRules, droppedContent, type Assigned, type ComponentRule, type ImportSpec } from "../core/spec";
 import { createKit, type Kit } from "./kit";
 import { own, write } from "./owned";
@@ -52,6 +63,8 @@ const boxKey = ({ style: s, ...el }: El) =>
     s.opacity,
     s.shadow,
     s.backdrop,
+    s.filter,
+    s.mixBlendMode,
     el.vars,
   ]);
 
@@ -102,28 +115,14 @@ function place(node: Built, el: El, layout: Layout) {
   if (layout.rotation && "rotation" in node) node.rotation = layout.rotation;
 }
 
-// Only absolute children can move in the layer list without reflowing their siblings.
-function reorderAbsoluteChildren(f: FrameNode | ComponentNode, children: El[]) {
-  const nodes = [...f.children];
-  const isAbs = (i: number) => "layoutPositioning" in nodes[i] && nodes[i].layoutPositioning === "ABSOLUTE";
+// Absolute children move in the layer list without reflowing their siblings, and so does every child of a grid, which stays in its cell.
+// `nodes` are the children built for `children`, in the same order, whatever order the frame lists them in.
+function reorderChildren(f: FrameNode | ComponentNode, children: El[], nodes: SceneNode[]) {
+  const grid = f.layoutMode === "GRID";
+  const movable = (i: number) => grid || ("layoutPositioning" in nodes[i] && nodes[i].layoutPositioning === "ABSOLUTE");
 
-  if (!children.some((_, i) => isAbs(i))) return;
-  const order = children.flatMap((_, i) => (isAbs(i) ? [] : [i]));
-
-  const flexOrGrid = f.layoutMode !== "NONE";
-
-  const above = (a: number, b: number) =>
-    paintOrder(children[a], flexOrGrid) > paintOrder(children[b], flexOrGrid) ||
-    (paintOrder(children[a], flexOrGrid) === paintOrder(children[b], flexOrGrid) && a > b);
-
-  for (const i of children.flatMap((_, idx) => (isAbs(idx) ? [idx] : []))) {
-    let pos = order.length;
-
-    while (pos > 0 && above(order[pos - 1], i)) pos--;
-    order.splice(pos, 0, i);
-  }
-
-  order.forEach((i, pos) => f.insertChild(pos, nodes[i]));
+  if (!children.some((_, i) => movable(i))) return;
+  layerOrder(children, movable, f.layoutMode !== "NONE").forEach((i, pos) => f.insertChild(pos, nodes[i]));
 }
 
 function layoutComponentsPage(parent: BaseNode & ChildrenMixin, groups: Record<string, SceneNode[]>) {
@@ -174,6 +173,7 @@ function exposeProperties(
   iconComps: Map<string, ComponentNode>,
   iconOf: Map<string, ComponentNode>,
   unknownTextProperties: string[],
+  elOf: (n: SceneNode) => { el: El; parent?: El } | undefined,
 ) {
   const text = rule.text ?? {};
   const keys = new Map<string, string>();
@@ -223,6 +223,8 @@ function exposeProperties(
     }
   }
 
+  exposeBooleans(rule, owner, comps, elOf);
+
   const textLayers = new Set(layers.flatMap((l) => (l.n.type === "TEXT" ? [l.name] : [])));
 
   for (const name of Object.keys(text)) {
@@ -230,6 +232,28 @@ function exposeProperties(
       unknownTextProperties.push(
         `${rule.name} has no text layer "${name}". Its text layers: ${[...textLayers].join(", ")}`,
       );
+  }
+}
+
+/** A BOOLEAN property per `booleans` entry, wired to the visibility of every layer of the mains it matches. */
+function exposeBooleans(
+  rule: ComponentRule,
+  owner: ComponentNode | ComponentSetNode,
+  comps: ComponentNode[],
+  elOf: (n: SceneNode) => { el: El; parent?: El } | undefined,
+) {
+  for (const [name, match] of Object.entries(rule.booleans ?? {})) {
+    let key: string | undefined;
+
+    for (const comp of comps) {
+      for (const n of comp.findAll((d) => !insideInstance(d))) {
+        const at = elOf(n);
+
+        if (!at?.parent || !match(at.el, at.parent)) continue;
+        key ??= owner.addComponentProperty(name, "BOOLEAN", true);
+        n.componentPropertyReferences = { ...n.componentPropertyReferences, visible: key };
+      }
+    }
   }
 }
 
@@ -440,14 +464,19 @@ function buildImportSummary(
   };
 }
 
-async function loadFontMatcher(font: string) {
-  const fontStyles = (await figma.listAvailableFontsAsync())
-    .filter((f) => f.fontName.family === font)
-    .map((f) => f.fontName.style);
+async function loadFontMatcher() {
+  const styles = new Map<string, string[]>();
+
+  for (const { fontName } of await figma.listAvailableFontsAsync())
+    styles.set(fontName.family, [...(styles.get(fontName.family) ?? []), fontName.style]);
 
   const squash = (s: string) => s.replace(/\s/g, "").toLowerCase();
 
-  return (r: Run) => fontStyles.find((s) => squash(s) === squash(fontStyle(r))) ?? fontStyle(r);
+  return {
+    styleOf: (r: Run, family: string) =>
+      styles.get(family)?.find((s) => squash(s) === squash(fontStyle(r))) ?? fontStyle(r),
+    available: (family: string) => styles.has(family),
+  };
 }
 
 async function importInto(
@@ -461,14 +490,22 @@ async function importInto(
   const { libraryRules, sectionRules, assignments } = rules;
   const warnings = new Set(rules.warnings);
   const font = spec.font ?? "Inter";
-  const styleOf = await loadFontMatcher(font);
+  const fonts = await loadFontMatcher();
+  const foundations = foundationsOf(spec, root, font, fonts.styleOf, fonts.available);
 
-  const foundations = foundationsOf(spec, root, font, styleOf);
+  const fontNames = Object.values(foundations.theme.textStyles).map((t) => ({
+    family: t.family ?? font,
+    style: t.style,
+  }));
+
   await Promise.all(
-    [...new Set(Object.values(foundations.theme.textStyles).map((t) => t.style))].map((style) =>
-      figma.loadFontAsync({ family: font, style }),
-    ),
+    [...new Map(fontNames.map((f) => [`${f.family}|${f.style}`, f])).values()].map((f) => figma.loadFontAsync(f)),
   );
+
+  if (foundations.missingFamilies.length)
+    warnings.add(
+      `Figma has no font ${foundations.missingFamilies.map((f) => `"${f}"`).join(", ")}, so text the page sets in ${foundations.missingFamilies.length > 1 ? "them" : "it"} is set in ${font}. Install the font, or pick an available one with the spec's font.`,
+    );
 
   const parentOf = new Map<El, FrameEl>();
   walk(root, (el, parent) => parent?.kind === "frame" && parentOf.set(el, parent));
@@ -490,7 +527,9 @@ async function importInto(
 
   async function textNode(el: TextEl, parent: El | undefined, scope: Scope) {
     const t = figma.createText();
-    t.fontName = { family: font, style: styleOf(el.runs[0]) };
+    // Set in the first run's text style font, which is loaded, before the runs take their styles.
+    const first = foundations.theme.textStyles[foundations.textStyleNames.get(typeKey(el.runs[0]))!];
+    t.fontName = { family: first.family ?? font, style: first.style };
     t.characters = textOf(el);
     await kit.styleRuns(t, el);
     t.textAlignHorizontal = TEXT_ALIGN.get(el.style.textAlign) ?? "LEFT";
@@ -499,8 +538,16 @@ async function importInto(
     return t;
   }
 
-  function iconNode(el: SvgEl) {
+  function svgNode(el: SvgEl) {
     const comp = kit.iconComponent(el);
+
+    if (!comp) {
+      const f = kit.buildComplexSvg(el);
+      f.name = nameOf(el);
+
+      return f;
+    }
+
     const inst = comp.createInstance();
     inst.name = "Icon";
     inst.resize(el.box[2], el.box[3]);
@@ -531,9 +578,11 @@ async function importInto(
     // Children may FILL, which a hugging parent would refuse. The caller sets the final sizing.
     size(f, el, "FIXED", "FIXED");
     const self: Parent = { el, container, w: layout.place.w, h: layout.place.h };
+    const nodes: SceneNode[] = [];
 
     for (const [i, c] of el.children.entries()) {
       const child = await build(c, self, [...path, i], scope);
+      nodes.push(child.node);
       const cell = child.layout.place.positioning === "AUTO" ? child.layout.place.cell : undefined;
       const gridRows = f.layoutMode === "GRID" && !cell ? f.gridRowCount : undefined;
 
@@ -544,7 +593,7 @@ async function importInto(
       if (gridRows !== undefined && f.gridRowCount > gridRows) f.gridRowCount = gridRows;
     }
 
-    reorderAbsoluteChildren(f, el.children);
+    reorderChildren(f, el.children, nodes);
 
     return f;
   }
@@ -564,14 +613,28 @@ async function importInto(
       : el.kind === "text"
         ? await textNode(el, parent?.el, scope)
         : el.kind === "svg"
-          ? iconNode(el)
+          ? svgNode(el)
           : el.kind === "image"
             ? await imageNode(el)
             : await frameNode(el, layout, path, scope);
 
     scope.paths.set(node.id, path);
 
+    if (spec.annotations && !assigned) annotate(node, el);
+
     return { node, layout };
+  }
+
+  // Dev Mode shows a layer's annotations, so a developer sees where it came from and what Figma could not draw.
+  function annotate(node: Built, el: El) {
+    if (!("annotations" in node) || el.tag.startsWith("#")) return;
+    const label = [`From \`${selectorOf(el)}\``, ...approximations(el).map((n) => `- ${n}`)].join("\n");
+
+    try {
+      node.annotations = [{ labelMarkdown: label }];
+    } catch (e) {
+      warnings.add(`Dev Mode annotations were left out: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
 
   async function buildMain(el: El, scope: Scope): Promise<ComponentNode> {
@@ -612,7 +675,16 @@ async function importInto(
 
     if (!rule.variant && rule.description) node.description = rule.description;
 
-    if (library) exposeProperties(rule, node, comps, kit.iconComps, iconOf, unknownTextProperties);
+    // The element a layer of a main was built from, and its parent, for the rule's boolean matches.
+    const elOf = (n: SceneNode) => {
+      const v = [...variants.values()].find((x) => x.paths.has(n.id));
+      const path = v?.paths.get(n.id);
+
+      return v && path?.length ? { el: at(v.el, path), parent: at(v.el, path.slice(0, -1)) } : undefined;
+    };
+
+    if (library) exposeProperties(rule, node, comps, kit.iconComps, iconOf, unknownTextProperties, elOf);
+    else exposeBooleans(rule, node, comps, elOf);
 
     return { node, variants };
   }
@@ -646,8 +718,9 @@ async function importInto(
 
     if (s === w) return;
 
-    if (n.type === "INSTANCE" && s.kind === "svg" && w.kind === "svg") {
-      const comp = kit.iconComponent(w);
+    const comp = s.kind === "svg" && w.kind === "svg" ? kit.iconComponent(w) : undefined;
+
+    if (n.type === "INSTANCE" && comp && s.kind === "svg" && w.kind === "svg") {
       // Against the node, for the same reason as text: a shared INSTANCE_SWAP property resets every variant's icon.
       const swap = (await n.getMainComponentAsync())?.id !== comp.id;
 
@@ -683,11 +756,23 @@ async function importInto(
   async function override(inst: InstanceNode, shown: El, want: El, paths: Map<string, number[]>) {
     // A frame main is the instance itself. Other mains wrap their element, which the walk below reaches at path [].
     if (shown.kind === "frame") await restyle(inst, shown, want);
+    const optional = optionalIn(assignments.get(want)?.rule);
 
     const visit = async (n: SceneNode): Promise<void> => {
       const path = paths.get(mainIdOf(n.id));
+      const w = path && counterpart(shown, want, path, optional);
 
-      if (path) await diff(inst, n, at(shown, path), at(want, path));
+      // An optional layer this occurrence leaves out is hidden, through its BOOLEAN property when it has one.
+      if (path && !w) {
+        const key = n.componentPropertyReferences?.visible;
+
+        if (key) inst.setProperties({ [key]: false });
+        else n.visible = false;
+
+        return;
+      }
+
+      if (path && w) await diff(inst, n, at(shown, path), w);
 
       if (n.type !== "INSTANCE" && "children" in n) for (const c of n.children) await visit(c);
     };
@@ -746,6 +831,10 @@ async function importInto(
       });
 
       write(node, "box", JSON.stringify(el.box));
+      // Parity composites the section's clear parts over this color, the one the section sat on in the page.
+      const under = kit.backdropOf(el) ?? background.find((p): p is SolidPaint => p.type === "SOLID");
+
+      if (under) write(node, "bg", hexOf(under.color));
       page.appendChild(node);
       node.layoutSizingHorizontal = "FILL";
     }
@@ -775,6 +864,30 @@ async function importInto(
   if (!spec.screens) pages.push(await frameOf("Landing Page", sectionEls, spec.snapshot.viewport[0]));
   else for (const s of sectionEls) pages.push(await frameOf(s.rule.name.slice("Section/".length), [s], s.el.box[2]));
 
+  if (spec.slides) await slidesOf(sectionEls);
+
+  // Figma Slides holds slides in its own grid, outside the canvas a rerun replaces, so a rerun adds a fresh set.
+  async function slidesOf(els: typeof sectionEls) {
+    if (figma.editorType !== "slides" || !("createSlide" in figma)) {
+      warnings.add("The spec asks for slides, but this is not a Figma Slides file, so no slides were made.");
+
+      return;
+    }
+
+    for (const { el } of els) {
+      const slide = tag(figma.createSlide());
+      slide.name = nameOf(el);
+      const v = await variantOf(assignments.get(el)!);
+      const inst = v.comp.createInstance();
+      slide.appendChild(inst);
+      inst.x = inst.y = 0;
+    }
+
+    warnings.add(
+      `Made ${els.length} slides. A rerun adds a fresh set and leaves these, so delete them before you run again.`,
+    );
+  }
+
   const { ours, source } = arrangeCanvas(spec, kit, pages, sectionEls, libraryRules, resolved, others, kept, warnings);
 
   if (spec.links) await linkScreens(spec.name, spec.links, pages, sectionRules, resolved);
@@ -797,7 +910,9 @@ export function importDesign(spec: ImportSpec) {
     const root = normalize(spec.snapshot.root);
     const rules = assignRules(spec, root);
 
-    return run(spec.name, options, (others, kept) => importInto(spec, root, rules, others, kept));
+    return run(spec.name, { ...options, renames: spec.renames }, (others, kept) =>
+      importInto(spec, root, rules, others, kept),
+    );
   };
 
   if (slot) {

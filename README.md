@@ -66,7 +66,9 @@ npx figwright parity ./landing
 
 `capture` launches an ephemeral headless Chromium when `figwright browser` is not running. Running `capture` with no URL or file reads a Figma Make embed from the open file.
 
-A rerun replaces earlier output only when the new build is clean, prior output is on the same page and unedited, and every external reference migrates cleanly. Otherwise, the build stays on a draft page.
+The rebuild carries multi-layer and inset shadows, linear, radial, and conic gradients, layer blurs, blend modes, per-run font families, strikethrough, links, and `Dark`-style color modes from `[data-theme]`, `.dark`, or `prefers-color-scheme` tokens. Small one-color SVGs become icon components; logos and charts keep their own colors as vector frames. Specs can add optional children as `BOOLEAN` properties (`booleans`), Dev Mode annotations (`annotations`), and Figma Slides output (`slides`).
+
+A rerun replaces earlier output only when the new build is clean, prior output is on the same page and unedited, and every external reference migrates cleanly. Map renamed components, variables, or styles in the spec's `renames` so their references migrate. Otherwise, the build stays on a draft page, and a refusal for edits names the edited layers.
 
 ## Commands
 
