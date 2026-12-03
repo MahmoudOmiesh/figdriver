@@ -1,24 +1,18 @@
 # Edit recipes
 
-Locate ids with `npx figwright find` or `npx figwright inspect`, then run edits via `npx figwright eval <file.js>` or `npx figwright eval -` (for `.ts` or `--bundle` files, wrap in `export default async function () { ... }`).
+`eval --help` lists every `fw` helper signature. Each node or variable argument takes a live object or an id string. Wrap `.ts` and `--bundle` scripts in `export default async function () { ... }`.
 
-## `fw` helpers (preferred)
+## `fw` helpers
 
-Every `eval` script gets a global `fw` object that handles font loading, leaf guards, async main-component lookups, and variable-binding traps automatically. Every node or variable argument accepts a live object or its id string.
+Prefer `fw` over raw Plugin API calls. The helpers load fonts, skip leaf nodes, and avoid the paint-binding traps in [figma-api.md](figma-api.md).
 
-| Helper                                         | Purpose                                                                                                                                 |
-| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `fw.page`                                      | Target `PageNode` (`--page` or current page)                                                                                            |
-| `await fw.find(root, pred)`                    | Safe recursive search under `root` (`null` = `fw.page`); skips leaves                                                                   |
-| `await fw.mainOf(inst)`                        | Calls `getMainComponentAsync()` without deprecation warnings                                                                            |
-| `await fw.replaceText(text, next, opts?)`      | Loads all range fonts; replaces `{ replace: "old" \| /re/ }`, `{ range: [s, e] }`, or all text while preserving surrounding mixed spans |
-| `await fw.setProps(inst, props)`               | Applies `setProperties(props)` and returns updated property values                                                                      |
-| `await fw.setSlot(inst, slotName, fn \| null)` | Clears and populates a `SLOT` child (`null` resets the slot)                                                                            |
-| `await fw.placeInstance(comp, parent, opts?)`  | Appends instance (or set's default variant) before applying `{ index, fillX, fillY, props }`                                            |
-| `await fw.bindColor(node, varId, opts?)`       | Binds opaque solid `{ field: "fills" \| "strokes", index }` with resolved RGB; refuses translucent tints unless `force: true`           |
+- `fw.replaceText` keeps the styles of spans around the replaced text. Assigning `characters` flattens them.
+- `fw.setProps` takes the exact `Name#id` keys that `find` prints.
+- If `inspect` shows `references.characters` on a text node inside an instance, call `fw.setProps` on the parent instance in place of editing `characters`.
+- `fw.placeInstance` places a component set's default variant. It appends before it applies `fillX` and `fillY`.
+- `fw.bindColor` refuses translucent paints unless you pass `force: true`.
 
 ```js
-// Mixed-style text edit, instance placement, variant swap, and color binding
 const [summary] = await fw.find(null, (n) => n.type === "TEXT" && n.name === "Summary");
 await fw.replaceText(summary, "Annual billing saves 20%", { replace: "Monthly billing" });
 
@@ -32,25 +26,21 @@ await fw.bindColor(card, "VariableID:1:6251");
 return card.id;
 ```
 
-If `inspect` shows `references.characters` on a text node inside an instance, update the component property with `fw.setProps` on its parent instance instead of editing `characters`.
-
-## Record top-level bounds before editing
+## Record top-level bounds before an edit
 
 ```bash
 npx figwright eval --read-only -e 'fw.page.children.map((n) => [n.id, n.type, n.name, n.x, n.y, n.width, n.height, n.visible])'
 ```
 
-## Token export and import rules
+## Token rules
 
-`npx figwright tokens export <file> [--format css|tailwind|dtcg] [--collection <name|id>] [--strict]`:
+- `tokens export` names a variable by its WEB `codeSyntax` when set. Otherwise it lowercases the name and turns each run of other characters into `-`. A duplicate name keeps the first variable and warns. `--strict` fails instead.
+- The default mode exports under `:root`, or `@theme` for `tailwind` with `--color-`, `--radius-`, `--spacing-`, and `--text-` prefixes. Other modes export under `[data-theme="<slug>"]`.
+- An alias to an unexported local variable inlines its value. An alias to a library variable warns and drops.
+- Numbers get `px` unless their only scope is `FONT_WEIGHT` or `OPACITY`.
+- `tokens import` reads DTCG `color`, `dimension`, and `number` tokens with `{path}` aliases. It converts CSS `rem` at 16px and matches existing variables by name or CSS property. Run it with `--dry-run` first.
 
-- Uses a variable's WEB `codeSyntax` (`var(--brand)` or `--brand`) when set; otherwise lowercases and collapses non-alphanumeric runs to `-`. Duplicate slugs keep the first and warn (`--strict` fails).
-- Default mode exports under `:root` (or `@theme` in `tailwind`, with `--color-`, `--radius-`, `--spacing-`, `--text-` prefixes); other modes export under `[data-theme="<slug>"]`.
-- Aliases resolve by variable ID so cross-collection name collisions never mix types. Unexported local targets inline their value; external library aliases warn and skip.
-- Numbers get `px` unless scoped exclusively to `FONT_WEIGHT` or `OPACITY`.
-- `tokens import <file> --collection <name>` reads CSS (`:root`/`@theme`/`[data-theme]`, converting `rem` at 16px) or DTCG JSON (`color`/`dimension`/`number` with `{path}` aliases), matching existing variables by name or CSS property. Run with `--dry-run` first.
-
-## Build a screen from existing components and variables
+## Build a screen from components and variables
 
 ```js
 const [navbarId, cardId, bgId] = ["1:6300", "1:6294", "VariableID:1:6251"];
