@@ -1,3 +1,4 @@
+import { rgb } from "./css";
 import type { TokenImportVariable } from "./protocol";
 
 /** A variable name as a CSS custom property name: lowercase, with every run of other characters than letters, digits, `-` and `_` as `-`. */
@@ -33,9 +34,4 @@ export function matchVariable<T extends { name: string; web?: string }>(planned:
 }
 
 /** #rrggbb or #rrggbbaa as Figma's 0–1 channels. */
-export const rgbaOf = (hex: string) => ({
-  r: parseInt(hex.slice(1, 3), 16) / 255,
-  g: parseInt(hex.slice(3, 5), 16) / 255,
-  b: parseInt(hex.slice(5, 7), 16) / 255,
-  a: hex.length === 9 ? parseInt(hex.slice(7, 9), 16) / 255 : 1,
-});
+export const rgbaOf = (hex: string) => ({ ...rgb(hex), a: hex.length === 9 ? parseInt(hex.slice(7, 9), 16) / 255 : 1 });

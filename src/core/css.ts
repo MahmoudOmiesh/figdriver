@@ -190,6 +190,13 @@ const lengthIn = (v: string, length: number) => {
   if (m) return m[2] === "%" ? parseFloat(m[1]) / 100 : parseFloat(m[1]) / length;
 };
 
+/** A px or % length in px, a % taken of `size`. */
+const pxIn = (v: string, size: number) => {
+  const f = lengthIn(v, 1);
+
+  return f !== undefined && v.endsWith("%") ? f * size : f;
+};
+
 function linearOf(body: string, w: number, h: number): LinearGradient | undefined {
   const args = splitTop(body);
   const direction = angleOf(args[0], w, h);
@@ -225,21 +232,13 @@ function centerOf(position: string | undefined, w: number, h: number): [number, 
 
   if (words.length > 2) return;
 
-  // One keyword names its own axis, and the other axis centers.
-  const [x = "center", y = "center"] =
-    words.length === 1 && /^(top|bottom)$/.test(words[0])
-      ? ["center", words[0]]
-      : words[0] && /^(top|bottom)$/.test(words[0])
-        ? [words[1], words[0]]
-        : words;
+  // A leading `top` or `bottom` names the y axis first. A lone keyword names its own axis, and the other axis centers.
+  const [x = "center", y = "center"] = /^(top|bottom)$/.test(words[0] ?? "") ? [words[1], words[0]] : words;
 
   const along = (v: string, size: number) => {
     const k = KEYWORD_AT.get(v);
 
-    if (k !== undefined) return k * size;
-    const f = lengthIn(v, 1);
-
-    return f === undefined ? undefined : v.endsWith("%") ? f * size : f;
+    return k === undefined ? pxIn(v, size) : k * size;
   };
 
   const cx = along(x, w),
@@ -258,9 +257,7 @@ function radiiOf(size: string, [cx, cy]: [number, number], w: number, h: number)
   if (words.some((v) => !/\d/.test(v) && !/^(circle|ellipse|(closest|farthest)-(side|corner))$/.test(v))) return;
 
   if (lengths.length) {
-    const [rx, ry = rx] = lengths.map((v, i) =>
-      v.endsWith("%") ? (parseFloat(v) / 100) * (i ? h : w) : lengthIn(v, 1),
-    );
+    const [rx, ry = rx] = lengths.map((v, i) => pxIn(v, i ? h : w));
 
     return rx === undefined || ry === undefined || (circle && lengths.length > 1) ? undefined : [rx, ry];
   }

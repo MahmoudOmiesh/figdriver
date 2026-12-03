@@ -8,21 +8,23 @@ npx figwright run ./landing
 npx figwright parity ./landing
 ```
 
-1. `capture` renders a URL or local HTML file at `1440x900` into `snapshot.json`, images, `ref/page.png` (automatically tiled above 8,192px), and a starter `index.ts` when none exists. The starter tells top-level siblings apart by the class they do not share, such as `screen--home` beside `screen--settings`. The snapshot also records each text run's font family, strikethrough, and link, and the token overrides of `[data-theme]`, `.dark`, and `prefers-color-scheme: dark` rules as color modes. It launches an ephemeral headless Chromium when `figwright browser` is not open. Lines starting with `!` report CSS features the importer drops or falls back on.
-   - **Several viewports:** `--viewport 1440x900,768x900,390x844` captures the first size into `./landing` and each other one into its own runnable folder, such as `./landing/390x844/`, listed in `--json` as `viewports`.
-   - **Figma Make embed:** Omit the source argument to capture the open file's Make embed (`CODE_INSTANCE`). When the page holds several, name one with `--embed <node-id>` so the rebuild takes its place. Export `ref/page.png` for `parity` **before** the first `run` hides the embed:
+1. `capture` renders a URL or local HTML file at `1440x900` into `snapshot.json`, images (`assets/` + `assets.gen.ts`), `ref/page.png` (tiled above 8,192px), and a starter `index.ts` (when missing). It runs headless when `figwright browser` is not open, captures `[data-theme]`/`.dark`/`prefers-color-scheme: dark` overrides as color modes, and prints `!` lint warnings for dropped or approximated CSS.
+   - **Multiple viewports:** `--viewport 1440x900,768x900,390x844` writes the first size to `./landing` and extra sizes to `./landing/<w>x<h>/`.
+   - **Figma Make embed:** omit the source to capture the open file's `CODE_INSTANCE` (`--embed <node-id>` selects one when several exist). Export `ref/page.png` **before** the first `run` hides it:
      ```bash
-     npx figwright eval --read-only -e 'figma.currentPage.findOne((n) => n.type === "CODE_INSTANCE").id'
+     npx figwright find --type CODE_INSTANCE
      npx figwright shot ./landing/ref/page.png <id>
      ```
-2. `outline` prints the captured tree of tags, classes, icon path prefixes, and color tokens, then an `icons` list of every distinct icon's `icon="..."` fragment and how often it appears, at any depth. SVGs that print `vector, imported in its own colors` are not icons and take no `icons` entry.
-3. Edit `./landing/index.ts` to declare sections, components, variants, and icons.
-4. `run` builds the design in Figma, audits it, and exports screens to `./landing/out/screens/`. Pass `--page <name|id>` to target a specific page. Exits 0 only when the build is clean and replaces prior output cleanly. Use `audit ./landing` to re-check a built design (its draft, when the last run kept one) and `build` to emit an offline development plugin (marked for Figma Slides when the spec sets `slides: true`).
-5. `parity` diffs each rebuilt section, exported at its layout bounds so shadows never count, against `ref/page.png` and writes triptychs to `./landing/out/parity/`. Open every PNG because low mismatch percentages can hide a shifted block. Text-heavy sections typically bottom out at 1–2% due to Figma glyph metrics. Pass `--max-mismatch <pct>` to fail when any section differs by more; a section whose size differs from the source is listed in `warnings`.
+2. `outline` prints the tree of tags, classes, tokens, and an `icons` footer listing every distinct simple icon's `icon="..."` fragment. SVGs tagged `vector, imported in its own colors` import as multi-color vector frames and need no `icons` entry.
+3. Edit `./landing/index.ts` to define sections, components, variants, booleans, and icons.
+4. `run` builds on a temporary page, places three sections (`Screens`, `Sections`, `Components`) on `--page <name|id>` (or current page), runs `audit`, and exports screens to `<dir>/out/screens/`. When editing post-import, edit instances inside `Screens` (or main components inside `Components`/`Sections`). Use `audit ./landing` to re-check a build (including drafts) and `build` for an offline plugin (`slides: true` targets Figma Slides too).
+5. `parity` exports rebuilt sections at layout bounds, composites transparent areas over their ancestor backdrop, and writes triptychs to `<dir>/out/parity/`. Open every PNG (text-heavy sections typically bottom out at 1–2% from glyph metrics). Pass `--max-mismatch <pct>` to fail above a threshold.
 
-To create a new design from scratch, author an HTML page following [Authoring rules](#authoring-rules) and capture it locally with `npx figwright capture ./new ./new.html`.
+To design from scratch, author local HTML following [Authoring rules](#authoring-rules) and capture with `npx figwright capture ./new ./new.html`.
 
 ## Spec format
+
+Match predicates receive `(el: El, parent?: El) => boolean`, where `el` has `{ kind: "frame" | "text" | "image" | "svg", tag: string, cls: string[], box: [x, y, w, h], style, label? }`. Because `el.cls` is a `string[]`, `el.cls.includes("hero")` matches exact class names, not substrings.
 
 ```ts
 import { importDesign, type Match } from "figwright";
@@ -50,55 +52,51 @@ importDesign({
       variant: { property: "Style", value: (el) => (el.cls.includes("button--ghost") ? "Ghost" : "Primary") },
     },
     { name: "Pricing Card", match: has("plan"), booleans: { Badge: has("plan__badge") } },
-    { name: "Feature Card", match: has("feature") },
   ],
   icons: { "M5 12h14": "Arrow Right" },
 });
 ```
 
-- `name`: non-empty string owning the output on reruns. Give every section and component a unique name.
-- `sections`: top-level parts in order. Set `screens: true` to emit each section as a side-by-side frame.
-- `components`: matched elements become instances. Elements sharing a variant value may differ in text, icons, colors, borders, corners, and shadows, and must share structure and fixed layer sizes. Structural mismatches fall back to plain frames reported by `run` with the exact difference, such as `has other children: the main has 2 (h3.card__title, p.card__body), this has 1 (h3.card__title)`; split into variants or narrow `match`.
-- `booleans`: on a component rule, `Record<string, Match>` of optional children. Each becomes a `BOOLEAN` property toggling the matched layer's visibility, and an occurrence that leaves the child out stays an instance with it hidden. The first occurrence of each variant, which becomes the main, must hold the optional child.
-- `text`: placeholder defaults for component `TEXT` properties (derived from BEM element names, e.g., `card__title` → `Title`) so instance labels stay independent of the main component.
-- `icons`: maps a substring of SVG path data from `outline` to an icon name. Only small one-color SVGs (64px or less, no gradients, text, or images) become icon components; other SVGs, such as logos and charts, import as vector frames in their own colors, bound to color variables where a color matches a token.
-- `font`: font family available in Figma (including Google Fonts) for the page's main family. Defaults to `Inter`. Text the page sets in another family keeps that family and gets text styles of its own; `run` warns and falls back to `font` when Figma lacks it.
-- `spacing` / `radii`: `Record<string, number>` of dimension variables; matching paddings/gaps bind to `spacing` and corner radii bind to `radii`.
-- `grid`: `{ count: number; gutter: number; margin: number }` column layout grid on each rebuilt page or screen.
-- `links`: `Record<string, string>` prototype links mapping a CSS class to a destination screen name (requires `screens: true`).
-- `replace`: boolean; places the rebuild over the captured Figma Make embed and hides the embed (defaults to `true` for Make captures).
-- `renames`: `Record<string, string>` mapping an old part name to its new one, so a rerun moves layers, bindings, and links from the old part to the renamed one instead of refusing. Name a part by key (`component:Button/Style=Primary`, `variable:Color/accent`, `style:TEXT/Heading/32 Bold`) or by bare name (`Button/Style=Primary`).
-- `annotations`: boolean; adds a Dev Mode annotation to each rebuilt layer naming its source selector and any CSS Figma dropped or approximated.
-- `slides`: boolean; in a Figma Slides file, also places an instance of each section on its own slide. Slides sit outside the canvas a rerun replaces, so delete them before running again.
+- `name`: unique owner string for reruns. Give every section and component a unique name.
+- `sections`: top-level parts in order. `screens: true` emits side-by-side frames (`<name>.png`); otherwise one stacked `Landing Page` (`landing-page.png`).
+- `components`: elements sharing a variant value may differ in text, swapped icon, colors, borders, corners, and shadows, and must share child structure and fixed sizes (an icon present on one element and absent on another requires `booleans` or separate variants). Mismatches fall back to plain frames with the exact child/layout difference.
+- `booleans`: `Record<string, Match>` of optional children toggled by a `BOOLEAN` component property. The first occurrence of each variant (the main) must contain the optional child.
+- `text`: placeholder defaults for `TEXT` properties (derived from BEM element names, e.g., `card__title` → `Title`).
+- `icons`: substring of SVG markup from `outline` → icon name. Applies to small single-color SVGs (≤64px, no gradients/text/images); complex SVGs stay full-color vector frames.
+- `font`: primary Figma font family (default `Inter`); secondary families (e.g. monospace `<code>`) keep their own text styles and warn if unavailable in Figma.
+- `spacing` / `radii`: `Record<string, number>` dimension variables bound by equal value.
+- `grid`: `{ count, gutter, margin }` column layout grid per page/screen.
+- `links`: `Record<string, string>` CSS class → destination screen name (requires `screens: true`).
+- `replace`: replaces/hides captured Make embed (default `true` for Make captures).
+- `renames`: `Record<string, string>` old part key or name → new name so reruns migrate external references without refusing.
+- `annotations`: attaches Dev Mode annotations with source selector and dropped/approximated CSS.
+- `slides`: in Figma Slides, also places each section on its own slide.
 
 ## Authoring rules
 
 - Use BEM class names (`card__media`, `button--ghost`) for layer naming and variant rules.
-- Declare colors as `:root` custom properties and apply them with `var(--token)` so opaque colors become Figma color variables. Apply tokens to inline SVGs with `style="fill: var(--token)"` or `style="stroke: var(--token)"` rather than hex attributes.
-- Load the same font family as `font` in your source HTML so `ref/page.png` and Figma render matching glyphs.
-- Use flex and grid for layout. Use padding or absolute positioning in place of negative margins. Avoid overlapping CSS Grid items in the same cell (they fall back to absolute positioning).
-- Put text in real elements rather than `::before`/`::after` `content`, which is dropped, and avoid painted inline backgrounds inside wrapped paragraphs (Figma text runs cannot carry background fills).
-- Leave multi-line text containers auto-height rather than tight fixed heights so Figma's slightly wider glyph metrics do not overflow adjacent rows.
-- Shadows may have several layers, inset or outer, with spread. Each distinct `box-shadow` becomes one effect style.
-- Give each prototype link target its own element when using `links`.
-- Lay out multiple screens side by side and enable `screens: true`.
+- Declare colors in `:root` custom properties and apply with `var(--token)` (including inline SVGs via `style="fill: var(--token)"`).
+- Load the same font family as `font` so `ref/page.png` and Figma metrics match.
+- Use flex and grid for layout; use padding or absolute positioning instead of negative margins. Avoid overlapping grid cells and `::before`/`::after` text `content`.
+- Avoid painted inline backgrounds inside wrapped paragraphs (Figma text runs have no background fills), and leave multi-line text containers auto-height.
+- Multi-layer, inset, and spread `box-shadow`s are supported; each distinct shadow becomes an effect style.
+- Give each `links` target its own element; lay multiple screens side by side with `screens: true`.
 
 ## Reruns
 
-Each `run` builds on a temporary page first, then compares against existing output of the same `name`:
+Each `run` stages on a temporary page first, then compares against existing output of the same `name`:
 
-- **Replace**: clean build, unedited prior output on the same page, and every external instance, variable binding, style binding, and prototype link migrates unambiguously.
-- **Refuse**: prior output exists on another page, was edited by a human (the message names the edited layers), or holds an external reference that cannot migrate. Map renamed parts in `renames` so their references migrate. The new build stays on `<name> (figwright draft)` and exits 1. `--force` overrides refusals after user approval, and never overrides a build with audit or fallback problems.
-- **Draft**: any build with fallbacks, dropped blocks, lost content, or audit issues (frames without auto layout, unstyled text, detached instances, raw token colors, negative gaps, overlapping auto layout children) stays on `<name> (figwright draft)` and leaves prior output untouched.
+- **Replace**: clean build, unedited prior output on the same page, and every external instance, variable, style, and prototype link migrates unambiguously (including via `renames`).
+- **Refuse**: prior output is on another page, human-edited (message lists edited layers), or has an unmigratable reference. New build stays on `<name> (figwright draft)` and exits 1. `--force` overrides refusals after user approval, never audit/fallback problems.
+- **Draft**: any fallback, dropped/lost content, or audit problem (including negative gaps or overlapping auto-layout children) stays on `<name> (figwright draft)`.
 
-Earlier unedited, unused drafts of the same `name` are removed before building. Edited or referenced drafts are renamed to `<name> (edited draft)` and disowned. Failures before old-output removal roll back automatically.
+Unedited unused drafts of the same `name` are cleaned before building; edited/referenced drafts become `<name> (edited draft)` and are disowned. Failures roll back automatically.
 
 ## Limits
 
-- Supports `translateY` and rotation transforms only; approximates `backdrop-filter` and `filter` blur as background and layer blurs, and maps `mix-blend-mode` to Figma blend modes.
-- Draws `linear-`, `radial-`, and `conic-gradient` backgrounds; drops `repeating-*` gradients.
-- Adds a color mode per captured theme, such as `Dark`, to the `Color` collection. Figma's Starter plan allows one mode, so there `run` warns and keeps only the light values.
-- Converts SVG, WebP, AVIF, and GIF images to PNG.
-- Drops `lab()`, `lch()`, and `color()` values; clips out-of-gamut colors to sRGB.
-- Translucent color tokens stay raw paints because Figma renders variable-bound solid paints at 100% opacity inside instances.
+- Transforms: `translateY` and rotation only. Approximates `backdrop-filter`/`filter` blur and maps `mix-blend-mode`.
+- Gradients: `linear-`, `radial-`, and `conic-gradient` (`repeating-*` dropped).
+- Color modes: adds one mode per captured theme (`Dark`, etc.); Starter plan allows 1 mode so `run` warns and keeps light values.
+- Rasterizes SVG/WebP/AVIF/GIF `<img>` assets to PNG; drops `lab()`/`lch()`/`color()` and clips out-of-gamut colors to sRGB.
+- Translucent color tokens stay raw paints (Figma renders variable-bound solid paints at 100% opacity inside instances).
 - Under Yarn Plug'n'Play, specs may import only `figwright` and relative files.

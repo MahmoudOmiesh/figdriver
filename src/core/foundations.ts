@@ -322,9 +322,9 @@ export function foundationsOf(
   }
 
   const elevations: Record<string, ElevationSpec> = {};
-  const blurOf = (e: ElevationSpec) => Math.max(...e.shadows.map((s) => s.radius));
+  const widest = (e: ElevationSpec) => Math.max(...e.shadows.map((s) => s.radius));
   [...shadows.entries()]
-    .sort((a, b) => blurOf(a[1]) - blurOf(b[1]))
+    .sort((a, b) => widest(a[1]) - widest(b[1]))
     .forEach(([css, e], i) => {
       e.name = `Elevation/${i + 1}`;
       elevations[css] = e;

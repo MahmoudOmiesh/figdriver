@@ -1,119 +1,60 @@
 # Edit recipes
 
-Replace ids at the top of each snippet with ids from `npx figwright inspect`, then run via `npx figwright eval <file.js>` or `npx figwright eval -` (for `.ts` or `--bundle` files, wrap the snippet in `export default async function () { ... }`; see `npx figwright --help` for flags).
+Locate ids with `npx figwright find` or `npx figwright inspect`, then run edits via `npx figwright eval <file.js>` or `npx figwright eval -` (for `.ts` or `--bundle` files, wrap in `export default async function () { ... }`).
 
-## fw helpers
+## `fw` helpers (preferred)
 
-`eval` scripts get a global `fw` with the edits below done safely. Each takes a node or its id.
+Every `eval` script gets a global `fw` object that handles font loading, leaf guards, async main-component lookups, and variable-binding traps automatically. Every node or variable argument accepts a live object or its id string.
 
-- `await fw.find(root, (n) => ...)` lists every descendant of `root` (a node, an id, or `null` for `fw.page`) the predicate accepts, skipping leaves instead of calling `findAll` on them.
-- `fw.page` is the page `eval` runs on: `--page`'s, or the current one.
-- `await fw.mainOf(instance)` reads the main component without the deprecated `mainComponent` getter.
-- `await fw.replaceText(text, next, { replace: "old" | /old/, range: [start, end] })` loads every font of the node, then replaces the first match, the range, or (with neither) all of it, keeping every other styled span. Returns the new `characters`.
-- `await fw.setProps(instance, { Style: "Ghost", "Label#1:304": "Watch" })` sets properties and returns each property's value.
-- `await fw.setSlot(instance, "Content", (slot) => [nodeA, nodeB])` clears the slot and fills it with what the callback returns or appends; `null` instead of a callback resets the slot. `setProperties` cannot set `SLOT` properties.
-- `await fw.placeInstance(component, parent, { index, fillX, fillY, props })` places an instance (a set's default variant) into `parent` before setting `FILL` sizing and properties, and returns it.
-- `await fw.bindColor(node, variable, { field: "fills" | "strokes", index, force })` binds a paint to a color variable using its resolved color, keeping opacity, visibility, and blend mode, and refuses translucent or non-solid paints unless `force` is set.
+| Helper                                         | Purpose                                                                                                                                 |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `fw.page`                                      | Target `PageNode` (`--page` or current page)                                                                                            |
+| `await fw.find(root, pred)`                    | Safe recursive search under `root` (`null` = `fw.page`); skips leaves                                                                   |
+| `await fw.mainOf(inst)`                        | Calls `getMainComponentAsync()` without deprecation warnings                                                                            |
+| `await fw.replaceText(text, next, opts?)`      | Loads all range fonts; replaces `{ replace: "old" \| /re/ }`, `{ range: [s, e] }`, or all text while preserving surrounding mixed spans |
+| `await fw.setProps(inst, props)`               | Applies `setProperties(props)` and returns updated property values                                                                      |
+| `await fw.setSlot(inst, slotName, fn \| null)` | Clears and populates a `SLOT` child (`null` resets the slot)                                                                            |
+| `await fw.placeInstance(comp, parent, opts?)`  | Appends instance (or set's default variant) before applying `{ index, fillX, fillY, props }`                                            |
+| `await fw.bindColor(node, varId, opts?)`       | Binds opaque solid `{ field: "fills" \| "strokes", index }` with resolved RGB; refuses translucent tints unless `force: true`           |
 
 ```js
-const card = await fw.placeInstance("1:6294", "1:6341", { index: 2, fillX: true, props: { "Title#1:308": "Growth" } });
-const [title] = await fw.find(card, (n) => n.type === "TEXT" && n.name === "Title");
-await fw.replaceText(title, "Scale", { replace: "Growth" });
+// Mixed-style text edit, instance placement, variant swap, and color binding
+const [summary] = await fw.find(null, (n) => n.type === "TEXT" && n.name === "Summary");
+await fw.replaceText(summary, "Annual billing saves 20%", { replace: "Monthly billing" });
+
+const card = await fw.placeInstance("1:6294", "1:6341", {
+  index: 2,
+  fillX: true,
+  props: { "Plan#1:308": "Enterprise", "Price#1:309": "$299" },
+});
+await fw.setProps("I1:6351;1:6313", { Variant: "Secondary", "Show icon#1:305": false, "Label#1:304": "Contact Sales" });
 await fw.bindColor(card, "VariableID:1:6251");
 return card.id;
 ```
 
+If `inspect` shows `references.characters` on a text node inside an instance, update the component property with `fw.setProps` on its parent instance instead of editing `characters`.
+
 ## Record top-level bounds before editing
 
 ```bash
-npx figwright eval --read-only -e 'figma.currentPage.children.map((n) => [n.id, n.type, n.name, n.x, n.y, n.width, n.height, n.visible])'
+npx figwright eval --read-only -e 'fw.page.children.map((n) => [n.id, n.type, n.name, n.x, n.y, n.width, n.height, n.visible])'
 ```
 
-## Export variables as CSS custom properties
+## Token export and import rules
 
-`npx figwright inspect --css tokens.css` (or `npx figwright tokens export tokens.css`) exports color and number variables:
+`npx figwright tokens export <file> [--format css|tailwind|dtcg] [--collection <name|id>] [--strict]` (or `inspect --css <file>`):
 
-- A variable whose WEB code syntax names a custom property (`var(--brand)` or `--brand`) exports as that property. Other names lowercase and collapse non-alphanumeric runs (other than `-` and `_`) into `-` (`palette/Primary 500` becomes `--palette-primary-500`). When two variables export as one property, the first keeps it and the other is left out with a warning.
-- Default mode exports under `:root`; other modes export under `[data-theme="<slugged-mode>"]`.
-- Aliases follow the target's id, so variables sharing a name in different collections never swap. They emit `var(--...)` when the target is exported, inline the value of a target left out (such as one in a collection `--collection` skips), and skip external library aliases with a warning. `--strict` fails instead of leaving any variable out.
-- Number variables receive `px` unless scoped exclusively to `FONT_WEIGHT` or `OPACITY`.
-- `tokens export --format tailwind` writes the default mode under `@theme`, prefixing colors with `--color-` and single-scope numbers with their Tailwind namespace (`--radius-`, `--spacing-`, `--text-`). `--format dtcg` writes a group per collection, with each mode and the variable id under `$extensions["com.figwright"]`.
-- `tokens import` reads `:root`/`@theme` as the default mode and `[data-theme="<mode>"]` as other modes (matched to existing modes case-insensitively), or DTCG `color`, `dimension`, and `number` tokens with `{path}` aliases. It updates variables of the same name or the same CSS property, so a CSS export imports back onto its variables, and converts `rem` at 16px.
-
-## Change text while preserving mixed styles
-
-If `inspect` shows `references.characters` on the text node, update the component property on its parent instance instead.
-
-```js
-const id = "I1:6351;1:6310";
-const text = "Ship calmer releases";
-const node = await figma.getNodeByIdAsync(id);
-await Promise.all(node.getRangeAllFontNames(0, node.characters.length).map((font) => figma.loadFontAsync(font)));
-const old = node.characters.length;
-node.insertCharacters(0, text, "AFTER");
-node.deleteCharacters(text.length, text.length + old);
-return node.characters;
-```
-
-## Swap a variant and set instance properties
-
-Read property keys from the instance's `properties` field in `figwright inspect`. Variant keys use plain names; other properties end in `#<id>`.
-
-```js
-const id = "I1:6351;1:6313";
-const props = { Style: "Ghost", "Label#1:304": "Watch the tour" };
-const instance = await figma.getNodeByIdAsync(id);
-instance.setProperties(props);
-return Object.fromEntries(Object.entries(instance.componentProperties).map(([key, p]) => [key, p.value]));
-```
-
-## Bind a fill to a variable
-
-Read variable ids from `collections` in `figwright inspect`. Strokes follow the same pattern via `node.strokes`. Skip translucent paints (`(p.opacity ?? 1) < 1`) when binding to opaque color variables so tints do not turn solid.
-
-```js
-const nodeId = "1:6351";
-const variableId = "VariableID:1:6251";
-const node = await figma.getNodeByIdAsync(nodeId);
-const variable = await figma.variables.getVariableByIdAsync(variableId);
-const raw = Object.values(variable.valuesByMode)[0];
-const color = raw && "r" in raw ? { r: raw.r, g: raw.g, b: raw.b } : { r: 0, g: 0, b: 0 };
-const existing = Array.isArray(node.fills) && node.fills[0]?.type === "SOLID" ? node.fills[0] : null;
-if (existing && (existing.opacity ?? 1) < 1) throw new Error("Skipping translucent paint; keep translucent tints raw.");
-const base = existing ? { ...existing, color } : { type: "SOLID", color };
-node.fills = [figma.variables.setBoundVariableForPaint(base, "color", variable)];
-return node.fills.map((p) => p.boundVariables?.color?.id);
-```
-
-## Place an instance inside an auto-layout frame
-
-Read component ids from `components` in `figwright inspect`. Target frame must sit outside an instance.
-
-```js
-const componentId = "1:6293";
-const frameId = "1:6341";
-const index = 2;
-const component = await figma.getNodeByIdAsync(componentId);
-const frame = await figma.getNodeByIdAsync(frameId);
-const instance = (component.type === "COMPONENT_SET" ? component.defaultVariant : component).createInstance();
-frame.insertChild(index, instance);
-instance.layoutSizingHorizontal = "FILL";
-return instance.id;
-```
+- Uses a variable's WEB `codeSyntax` (`var(--brand)` or `--brand`) when set; otherwise lowercases and collapses non-alphanumeric runs to `-`. Duplicate slugs keep the first and warn (`--strict` fails).
+- Default mode exports under `:root` (or `@theme` in `tailwind`, with `--color-`, `--radius-`, `--spacing-`, `--text-` prefixes); other modes export under `[data-theme="<slug>"]`.
+- Aliases resolve by variable ID so cross-collection name collisions never mix types. Unexported local targets inline their value; external library aliases warn and skip.
+- Numbers get `px` unless scoped exclusively to `FONT_WEIGHT` or `OPACITY`.
+- `tokens import <file> --collection <name>` reads CSS (`:root`/`@theme`/`[data-theme]`, converting `rem` at 16px) or DTCG JSON (`color`/`dimension`/`number` with `{path}` aliases), matching existing variables by name or CSS property. Run with `--dry-run` first.
 
 ## Build a screen from existing components and variables
 
 ```js
-const navbarId = "1:6300";
-const cardId = "1:6294";
-const backgroundId = "VariableID:1:6251";
-const titleKey = "Title#1:308";
-const bodyKey = "Body#1:309";
-const [navbar, card] = await Promise.all([navbarId, cardId].map((id) => figma.getNodeByIdAsync(id)));
-const background = await figma.variables.getVariableByIdAsync(backgroundId);
-const bgRaw = Object.values(background.valuesByMode)[0];
-const bgColor = bgRaw && "r" in bgRaw ? { r: bgRaw.r, g: bgRaw.g, b: bgRaw.b } : { r: 1, g: 1, b: 1 };
-const right = Math.max(0, ...figma.currentPage.children.map((n) => n.x + n.width));
+const [navbarId, cardId, bgId] = ["1:6300", "1:6294", "VariableID:1:6251"];
+const right = Math.max(0, ...fw.page.children.map((n) => n.x + n.width));
 
 const screen = figma.createFrame();
 screen.name = "Pricing";
@@ -123,11 +64,9 @@ screen.counterAxisSizingMode = "FIXED";
 screen.resize(1440, screen.height);
 screen.x = right + 200;
 screen.y = 0;
-screen.fills = [figma.variables.setBoundVariableForPaint({ type: "SOLID", color: bgColor }, "color", background)];
+await fw.bindColor(screen, bgId);
 
-const nav = navbar.createInstance();
-screen.appendChild(nav);
-nav.layoutSizingHorizontal = "FILL";
+await fw.placeInstance(navbarId, screen, { fillX: true });
 
 const row = figma.createFrame();
 row.name = "Plans";
@@ -139,15 +78,13 @@ row.fills = [];
 screen.appendChild(row);
 row.layoutSizingHorizontal = "FILL";
 row.layoutSizingVertical = "HUG";
+
 for (const [title, body] of [
   ["Starter", "For one team shipping weekly."],
   ["Growth", "For several teams and services."],
   ["Scale", "For an engineering org."],
 ]) {
-  const plan = card.createInstance();
-  row.appendChild(plan);
-  plan.layoutSizingHorizontal = "FILL";
-  plan.setProperties({ [titleKey]: title, [bodyKey]: body });
+  await fw.placeInstance(cardId, row, { fillX: true, props: { "Title#1:308": title, "Body#1:309": body } });
 }
 return screen.id;
 ```
@@ -155,5 +92,5 @@ return screen.id;
 ## Remove one import's nodes from the current page
 
 ```bash
-npx figwright eval -e 'for (const n of figma.currentPage.children) if (n.type !== "INSTANCE" && n.getSharedPluginData("figwright", "owner") === "Acme") n.remove();'
+npx figwright eval -e 'for (const n of fw.page.children) if (n.type !== "INSTANCE" && n.getSharedPluginData("figwright", "owner") === "Acme") n.remove();'
 ```

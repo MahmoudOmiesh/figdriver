@@ -1,4 +1,5 @@
 import { textSpan, type TextTarget } from "../core/text";
+import { propertyValues } from "./read";
 
 // `fw` in `figwright eval` scripts: the Plugin API edits that are easy to get subtly wrong, done the way figma-api.md says.
 
@@ -32,9 +33,9 @@ async function nodeOfType<T extends NodeType>(ref: BaseNode | string, ...types: 
   return n;
 }
 
-/** Every descendant of `root` (the current page by default) that `predicate` accepts. Leaves are skipped, never called with findAll. */
+/** Every descendant of `root` (the current page by default) that `predicate` accepts, in document order. */
 async function find(root: SceneNode | PageNode | string | null | undefined, predicate: (n: SceneNode) => boolean) {
-  const start = root === null || root === undefined ? figma.currentPage : await nodeOf(root);
+  const start = await nodeOf(root ?? figma.currentPage);
 
   if (start.type === "DOCUMENT") throw new Error("Pass a page or a layer to search, not the document.");
 
@@ -89,7 +90,7 @@ async function setProps(ref: InstanceNode | string, props: Record<string, string
   const instance = await nodeOfType(ref, "INSTANCE");
   instance.setProperties(props);
 
-  return Object.fromEntries(Object.entries(instance.componentProperties).map(([key, p]) => [key, p.value]));
+  return propertyValues(instance);
 }
 
 /**

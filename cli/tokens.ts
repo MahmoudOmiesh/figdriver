@@ -7,10 +7,12 @@ import type {
   TokenImportVariable,
   Value,
 } from "../src/core/protocol";
+import { messageOf } from "../src/core/snapshot";
 import { cssProperty, cssSlug, matchVariable, modeKey } from "../src/core/tokens";
+import type { TokensResult } from "./result";
 import { Problem } from "./shared";
 
-export type TokenFormat = "css" | "tailwind" | "dtcg";
+export type TokenFormat = TokensResult["format"];
 
 /** `collection` keeps one collection, by name or id; `strict` throws instead of leaving a variable out. */
 export type TokenOptions = { collection?: string; strict?: boolean };
@@ -47,6 +49,8 @@ function resolver(collections: Collection[]) {
   const byId = new Map(collections.flatMap((c) => c.variables.map((v) => [v.id, { v, collection: c }] as const)));
   const all = [...byId.values()];
 
+  const valueIn = (e: Entry, mode: string) => e.v.values[mode] ?? e.v.values[e.collection.modes[0]];
+
   const targetOf = (alias: Alias, from: Entry) => {
     if (alias.id !== undefined) return byId.get(alias.id);
     const named = all.filter((e) => e.v.name === alias.alias && e.v.type === from.v.type);
@@ -65,7 +69,7 @@ function resolver(collections: Collection[]) {
     literal: (v: Variable, value: string | number | boolean) => string | number,
     seen = new Set<string>(),
   ): string | number | undefined {
-    const value = e.v.values[mode] ?? e.v.values[e.collection.modes[0]];
+    const value = valueIn(e, mode);
 
     if (!(value instanceof Object)) return value === undefined ? undefined : literal(e.v, value);
     const target = targetOf(value, e);
@@ -86,7 +90,7 @@ function resolver(collections: Collection[]) {
 
   /** Why `e` has no value in `mode`, for its warning. */
   function why(e: Entry, mode: string) {
-    const value = e.v.values[mode] ?? e.v.values[e.collection.modes[0]];
+    const value = valueIn(e, mode);
 
     if (!(value instanceof Object)) return "it has no value in this mode";
     const target = targetOf(value, e);
@@ -120,6 +124,8 @@ function tailwindProperty(v: Variable, property: string) {
   return !namespace || property.startsWith(`--${namespace}-`) ? property : `--${namespace}-${property.slice(2)}`;
 }
 
+const selectorOf = (mode: string | null, root = ":root") => (mode === null ? root : `[data-theme="${mode}"]`);
+
 /** One block per mode: the default modes under `null`, each other mode under its slug. */
 function declarations(collections: Collection[], options: TokenOptions, tailwind: boolean) {
   const selected = pick(collections, options.collection);
@@ -130,7 +136,6 @@ function declarations(collections: Collection[], options: TokenOptions, tailwind
 
   const owners = new Map<string, string>();
   const warnings: string[] = [];
-  const selectorOf = (mode: string | null) => (mode === null ? ":root" : `[data-theme="${mode}"]`);
   const keyOf = (c: Collection, i: number) => (i === 0 ? null : cssSlug(c.modes[i]));
 
   for (const c of selected) {
@@ -180,9 +185,7 @@ const ruleOf = (selector: string, block: Map<string, string>) =>
   `${selector} {\n${[...block].map(([p, v]) => `  ${p}: ${v};`).join("\n")}\n}\n`;
 
 function render(blocks: Map<string | null, Map<string, string>>, root: string) {
-  return [...blocks]
-    .flatMap(([mode, block]) => (block.size ? [ruleOf(mode === null ? root : `[data-theme="${mode}"]`, block)] : []))
-    .join("\n");
+  return [...blocks].flatMap(([mode, block]) => (block.size ? [ruleOf(selectorOf(mode, root), block)] : [])).join("\n");
 }
 
 /**
@@ -294,15 +297,19 @@ type Parsed = string | number | { alias: string };
 
 type Draft = { values: Map<string, Parsed>; type?: TokenImportVariable["type"]; scopes?: string[]; web?: string };
 
+/** #rrggbb with `alpha` appended as a byte when it is below 1. */
+function withAlpha(hex: string, alpha: number) {
+  const byte = Math.round(alpha * 255);
+
+  return byte < 255 ? hex + byte.toString(16).padStart(2, "0") : hex;
+}
+
 /** A CSS color as #rrggbb, or #rrggbbaa when translucent. */
 function colorHex(css: string) {
   if (/^#[0-9a-f]{8}$/i.test(css)) return css.toLowerCase();
   const c = parseColor(css.toLowerCase());
 
-  if (!c) return;
-  const alpha = Math.round(c.a * 255);
-
-  return hexOf(c) + (alpha < 255 ? alpha.toString(16).padStart(2, "0") : "");
+  return c && withAlpha(hexOf(c), c.a);
 }
 
 /** A length in px: px or unitless as is, rem and em at 16px. */
@@ -417,7 +424,7 @@ function parseDtcg(content: string, collection: string | undefined) {
   try {
     root = JSON.parse(content);
   } catch (e) {
-    throw new Problem(`The tokens file is not JSON: ${e instanceof Error ? e.message : String(e)}`);
+    throw new Problem(`The tokens file is not JSON: ${messageOf(e)}`);
   }
 
   if (!isGroup(root)) throw new Problem("The tokens file holds no DTCG group at its top level.");
@@ -426,7 +433,7 @@ function parseDtcg(content: string, collection: string | undefined) {
     isGroup(g) && textsOf(extensionOf(g)?.modes) ? [name] : [],
   );
 
-  if (collections.length && collection === undefined && collections.length > 1)
+  if (collection === undefined && collections.length > 1)
     throw new Problem(
       `The tokens file holds several collections. Name one with --collection: ${collections.join(", ")}.`,
     );
@@ -436,7 +443,7 @@ function parseDtcg(content: string, collection: string | undefined) {
       `The tokens file holds no collection "${collection}". Its collections: ${collections.join(", ")}.`,
     );
 
-  const name = collections.length ? (collection ?? collections[0]) : (collection ?? "Tokens");
+  const name = collection ?? collections[0] ?? "Tokens";
   const tokens = collections.length ? root[name] : root;
   const found: { path: string[]; token: Group; type?: string }[] = [];
 
@@ -508,12 +515,7 @@ function dtcgValue(
     const alpha = isGroup(raw) ? numberOf(raw.alpha) : undefined;
     const color = hex === undefined ? undefined : colorHex(hex);
 
-    return color && alpha !== undefined && alpha < 1
-      ? color.slice(0, 7) +
-          Math.round(alpha * 255)
-            .toString(16)
-            .padStart(2, "0")
-      : color;
+    return color && alpha !== undefined && alpha < 1 ? withAlpha(color.slice(0, 7), alpha) : color;
   }
 
   if (isGroup(raw)) {

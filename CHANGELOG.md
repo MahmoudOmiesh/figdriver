@@ -2,23 +2,30 @@
 
 ## Unreleased
 
-- Added a global `fw` to `eval` scripts: `find`, `mainOf`, `replaceText` (by substring, pattern, or range, keeping other styled spans), `setProps`, `setSlot`, `placeInstance`, `bindColor`, and `page`. Errors thrown by bundled `.ts` scripts now name the `.ts` file, line, and column.
-- Added `--format png|svg|pdf|jpg` and `--bounds render|layout` to `shot` and `export`, and `shot --page`. `export --page` exports a Slides file's slides in grid order and FigJam sections without frames. `parity` exports sections at layout bounds, so drop shadows no longer count as differences.
-- Added `parity --node <id> --reference <png>` to diff any node against any image, `--max-mismatch <pct>` to fail past a threshold, and size-mismatch warnings. Added `audit --page <name|id>` and `--ruleset run|authored`; `audit <dir>` audits the draft when the last run kept one.
-- Added comma-separated `capture --viewport` sizes, each into its own folder, `capture --embed <node-id>` for pages with several Make embeds, and `browser`/`open --new-window`. The offline plugin from `build` runs in Figma Slides when the spec sets `slides: true`.
+## 0.3.0
 
-- Fixed `inspect --css` swapping aliases between variables that share a name across collections (a color aliasing a number of the same name), and pointing `var()` at a variable another one already exported as: aliases now follow the target's id. Variables export as the property their WEB code syntax names, and `--css` takes `--collection` and `--strict`.
-- Added `tokens export` (CSS, Tailwind v4 `@theme`, or W3C DTCG JSON) and `tokens import` (CSS or DTCG, with `--dry-run`), which upserts variables into a collection, adds modes, and binds aliases.
-- Added `find`, listing layers by name, type, text, or instance main component on the current page, a named page, every page, or under a node.
-- Added `inspect --include prototype,handoff,variables,text-runs,grids,vectors|all` and `--expand-instances`, FigJam sticky, connector, shape, and table and Slides grid fields, variable code syntax, page prototype flows, and instance-swap preferred values. Read commands no longer load every page to list figwright output; only `doctor` does.
-- Accepted `/buzz/` and `/site/` file URLs, and made `doctor` report the page count, what the editor can do (`capabilities`), and a warning when a Figma file has no spare page for `run` on the Starter plan.
+### Inspect, search, tokens, and multi-product support
 
-- Imported multi-layer, inset, and spread `box-shadow`s as effect styles, `radial-gradient` and `conic-gradient` backgrounds, `filter: blur()` as a layer blur, and `mix-blend-mode` as Figma blend modes, and stopped warning about `background: none` layers.
-- Captured each text run's font family, strikethrough, and link, building per-family text styles (with a fallback warning when Figma lacks a family), `STRIKETHROUGH` decorations, and hyperlinks, and captured `[data-theme]`, `.dark`, and `prefers-color-scheme: dark` token overrides as color variable modes, with a warning on plans limited to one mode. Color variables carry `var(--token)` WEB code syntax.
-- Imported multi-color, large, gradient, or text SVGs as vector frames in their own colors instead of flattening them into one-color icon components, and listed every distinct icon in an `outline` footer.
-- Fixed wrapped flex rows inferring a negative gap across line breaks (and splitting into stacks), set the row gap of wrapped auto layout, kept the `z-index` of children wrapped for margins or shifts, and ordered every grid child by paint order, so raised grid items paint above their neighbors.
-- Added `booleans`, `renames`, `annotations`, and `slides` to the spec, named the exact difference in component fallbacks, named the edited layers when a rerun refuses, recorded each section's backdrop so `parity` composites clear areas over it, and added negative gap and overlapping auto layout children to the audit.
-- Fixed `outline` folding a heading into the paragraph after it, `capture`'s starter spec merging siblings that share their first class, and lint warnings for valid multi-layer shadows, and added lint warnings for complex SVGs and negative margins on pseudo-elements.
+- Added `find` to search layers by `--name`, `--type`, `--text`, or `--component` across the current page, a named page, all pages, or a node subtree.
+- Added `inspect --include prototype,handoff,variables,text-runs,grids,vectors|all` and `--expand-instances`, surfacing prototype reactions and flows, Dev Mode `devStatus`/annotations/dev resources/`codeSyntax`, explicit variable modes, styled text runs, layout grids, constraints, vector paths, FigJam stickies/connectors/diagrams/tables, and Slides grids. Routine read commands no longer scan every page for owned roots.
+- Fixed `inspect --css` variable alias resolution by tracking target variable IDs instead of names (preventing cross-collection type collisions), honored WEB `codeSyntax` custom property names, and added `--collection` and `--strict`.
+- Added `tokens export` (CSS custom properties, Tailwind v4 `@theme`, and W3C DTCG JSON) and `tokens import` (CSS and DTCG with `--dry-run`, mode creation, and alias binding).
+- Accepted `/buzz/` and `/site/` file URLs, updated `doctor` to report `pageCount` and editor `capabilities`, and updated `export --page` / `shot --page` for Figma Slides grid order and FigJam sections.
+
+### Eval, export, parity, audit, and browser ops
+
+- Added global `fw` helpers in `eval` (`find`, `mainOf`, `replaceText`, `setProps`, `setSlot`, `placeInstance`, `bindColor`, `page`) and mapped bundled `.ts` error stack traces back to original `.ts` files and lines.
+- Added `--format png|svg|pdf|jpg` and `--bounds render|layout` to `shot` and `export`, plus `shot --page`.
+- Upgraded `parity` to export sections at layout bounds, composite transparent areas over ancestor backdrops, warn on size mismatches, fail past `--max-mismatch <pct>`, and diff any node against any PNG via `parity --node <id> --reference <png>`.
+- Added `audit --page <name|id>` and `--ruleset run|authored`, made `audit <dir>` inspect draft builds consistently with `parity`, and added negative spacing, overlapping auto-layout sibling, and broken prototype link checks.
+- Added comma-separated multi-viewport `capture --viewport`, explicit `capture --embed <node-id>` matching, and `browser`/`open --new-window`.
+
+### Web-to-Figma import engine
+
+- Preserved multi-color, gradient, text, and large SVGs as full-color vector frames instead of flattening them into monochrome icons, and added an `icons` summary footer to `outline`.
+- Added radial and conic gradients, multi-layer/inset/spread `box-shadow` effect styles, `filter: blur()` layer blurs, `mix-blend-mode`, per-run font families, strikethrough, hyperlinks, and multi-mode color variables from `[data-theme]`, `.dark`, and `prefers-color-scheme: dark`.
+- Fixed wrapped flex-row negative gap inference (setting `counterAxisSpacing` and preventing false line-break stacks), preserved `z-index` on grid wrapper frames and manual grid layer ordering, fixed `outline` heading/paragraph folding, fixed starter specs sharing `cls[0]`, and removed spurious `"background none"` warnings.
+- Added `booleans`, `renames`, Dev Mode `annotations`, and Figma `slides` to `ImportSpec`, made component fallback diagnostics name exact child differences, and made edit-refused reruns list specific edited layers.
 
 ## 0.2.0
 

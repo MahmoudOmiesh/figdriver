@@ -1,7 +1,6 @@
 import type { TokenImportPlan, TokenImportSummary } from "../core/protocol";
+import { messageOf } from "../core/snapshot";
 import { matchVariable, modeKey, rgbaOf } from "../core/tokens";
-
-const reason = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
 /** Each plan mode's id in the collection, adding the modes it lacks. The plan's first mode is always the default mode. */
 function modesFor(collection: VariableCollection, plan: TokenImportPlan, warnings: string[]) {
@@ -19,7 +18,7 @@ function modesFor(collection: VariableCollection, plan: TokenImportPlan, warning
       ids.set(mode, collection.addMode(mode));
     } catch (e) {
       warnings.push(
-        `The ${mode} values were left out: Figma could not add a "${mode}" mode to ${collection.name}: ${reason(e)} Figma's Starter plan allows one mode per collection.`,
+        `The ${mode} values were left out: Figma could not add a "${mode}" mode to ${collection.name}: ${messageOf(e)} Figma's Starter plan allows one mode per collection.`,
       );
     }
   }
@@ -68,7 +67,7 @@ export async function importTokens(plan: TokenImportPlan): Promise<TokenImportSu
         // SAFETY: Figma checks each scope as it sets them, and a scope it does not know lands in the catch below.
         v.scopes = planned.scopes as VariableScope[];
       } catch (e) {
-        warnings.push(`${planned.name} keeps its scopes: ${reason(e)}`);
+        warnings.push(`${planned.name} keeps its scopes: ${messageOf(e)}`);
       }
     }
 
@@ -101,7 +100,7 @@ export async function importTokens(plan: TokenImportPlan): Promise<TokenImportSu
               );
           } else v.setValueForMode(modeId, Number(value) === value ? value : rgbaOf(String(value)));
         } catch (e) {
-          warnings.push(`${planned.name} keeps its ${mode} value: ${reason(e)}`);
+          warnings.push(`${planned.name} keeps its ${mode} value: ${messageOf(e)}`);
         }
       }
     }

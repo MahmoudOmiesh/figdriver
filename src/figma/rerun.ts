@@ -1,5 +1,6 @@
 import type { Audit, HookKey, Imported, ImportSummary } from "../core/protocol";
 import { blockers, cleanup, decide, drafted, renamer, transact, why, type Outcome, type Step } from "../core/rerun";
+import { messageOf } from "../core/snapshot";
 import { migrate, partsOf, usesOf } from "./migrate";
 import { hasAncestor, ownedBy, ownedItems, outputOf, read, write } from "./owned";
 import { auditOf, editedLayers, fingerprintOf, recordLayers } from "./review";
@@ -56,7 +57,7 @@ function addPage(name: string) {
     return page;
   } catch (e) {
     throw new Error(
-      `Figma could not add a page: ${clause(e instanceof Error ? e.message : String(e))}. A run builds on a page of its own, so it needs one page more than the ` +
+      `Figma could not add a page: ${clause(messageOf(e))}. A run builds on a page of its own, so it needs one page more than the ` +
         `${count} this file has, and Figma's Starter plan allows 3. Delete a page you no longer need, or build in another file, and run again.`,
     );
   }
@@ -345,7 +346,7 @@ export async function run(
 
     return result("replace", undefined, null);
   } catch (e) {
-    const failure = clause(e instanceof Error ? e.message : String(e));
+    const failure = clause(messageOf(e));
 
     const recover = async () => {
       await figma.setCurrentPageAsync(landed && !home && stage ? stage : start);

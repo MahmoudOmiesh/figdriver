@@ -5,8 +5,24 @@ import { fileOf, inspect, pageTabs, target, waitLog, type CommonFlags } from "..
 import { Problem } from "../shared";
 import { fileKeyOf, isFigmaFile } from "../target";
 
-const SHARED_TAB = (key: string) =>
-  `${key} is already open in a tab, so it stays there: write commands refuse a file open in two tabs. Close that tab first to give the file a window of its own.`;
+/** Says what opening `url` did, and returns the warning for a file that --new-window left in the tab it was already open in. */
+function reportOpened(url: string, reused: boolean, newWindow: boolean, say: (line: string) => void) {
+  const fileKey = fileKeyOf(url) ?? null;
+  say(
+    `${reused ? "Focused existing tab" : `Opened${newWindow ? " in a new window" : ""}`} ${url}${fileKey ? ` (${fileKey})` : ""}`,
+  );
+
+  const warnings =
+    reused && newWindow && fileKey
+      ? [
+          `${fileKey} is already open in a tab, so it stays there: write commands refuse a file open in two tabs. Close that tab first to give the file a window of its own.`,
+        ]
+      : [];
+
+  for (const w of warnings) say(`! ${w}`);
+
+  return { fileKey, warnings };
+}
 
 export async function runBrowser(
   arg: string | undefined,
@@ -36,13 +52,7 @@ export async function runBrowser(
     if (arg) {
       const { reused } = await openTab(arg, newWindow);
       const tabs = await pageTabs();
-      const fileKey = fileKeyOf(arg) ?? null;
-      say(
-        `${reused ? "Focused existing tab" : `Opened${newWindow ? " in a new window" : ""}`} ${arg}${fileKey ? ` (${fileKey})` : ""}`,
-      );
-      const warnings = reused && newWindow && fileKey ? [SHARED_TAB(fileKey)] : [];
-
-      for (const w of warnings) say(`! ${w}`);
+      const { fileKey, warnings } = reportOpened(arg, reused, newWindow, say);
 
       return {
         command: "browser",
@@ -125,13 +135,7 @@ export async function runOpen(
     s.close();
   }
 
-  const fileKey = fileKeyOf(url) ?? null;
-  say(
-    `${reused ? "Focused existing tab" : `Opened${newWindow ? " in a new window" : ""}`} ${url}${fileKey ? ` (${fileKey})` : ""}`,
-  );
-  const warnings = reused && newWindow && fileKey ? [SHARED_TAB(fileKey)] : [];
-
-  for (const w of warnings) say(`! ${w}`);
+  const { fileKey, warnings } = reportOpened(url, reused, newWindow, say);
 
   return { command: "open", ok: true, url, fileKey, reused, warnings, files: [] };
 }

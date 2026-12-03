@@ -126,9 +126,7 @@ async function audit(design: string | null, rules: AuditRules = "run"): Promise<
 
 /** A page's top-level layers audited with `rules`: hand-authored pages included, not only what figwright built. */
 async function auditPage(page: string, rules: AuditRules): Promise<PageAudit> {
-  const target = resolvePage(page, false);
-
-  if (!target) throw new Error(`The file has no page "${page}".`);
+  const target = resolvePage(page);
   await target.loadAsync();
   const roots = [...target.children];
 
@@ -173,9 +171,7 @@ function screensOf(page: PageNode): SceneNode[] {
 }
 
 async function pageFrames(page: string | null, options: ExportOptions): Promise<PageFrames> {
-  const target = page === null ? figma.currentPage : resolvePage(page, false);
-
-  if (!target) throw new Error(`The file has no page "${page}".`);
+  const target = page === null ? figma.currentPage : resolvePage(page);
   await target.loadAsync();
   const out: ScreenShot[] = [];
 
@@ -232,9 +228,7 @@ async function sections(ids: string[]): Promise<SectionShot[]> {
 }
 
 async function pageLayers(page: string, depth: number, options?: InspectOptions): Promise<PageLayers> {
-  const target = resolvePage(page, false);
-
-  if (!target) throw new Error(`The file has no page "${page}".`);
+  const target = resolvePage(page);
 
   return { page: { name: target.name, id: target.id }, layers: await layers([target.id], false, depth, options) };
 }

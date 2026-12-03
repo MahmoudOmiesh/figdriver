@@ -81,10 +81,14 @@ export function reuseGap(shown: El, want: El, rules: Rules): string | undefined 
     if (s.kind !== w.kind || s.tag !== w.tag)
       return at(`is ${w.kind} <${w.tag}> where the main has ${s.kind} <${s.tag}>`);
 
-    const pairs = s.kind === "frame" && w.kind === "frame" ? childPairs(s, w, optional) : [];
+    let pairs: (number | undefined)[] = [];
 
-    if (!pairs && s.kind === "frame" && w.kind === "frame")
-      return at(`has other children: the main has ${listed(s.children)}, this has ${listed(w.children)}`);
+    if (s.kind === "frame" && w.kind === "frame") {
+      const found = childPairs(s, w, optional);
+
+      if (!found) return at(`has other children: the main has ${listed(s.children)}, this has ${listed(w.children)}`);
+      pairs = found;
+    }
 
     if (s.kind === "svg" && w.kind === "svg" && s.svg !== w.svg && !(isSimpleIcon(s) && isSimpleIcon(w)))
       return at("draws another SVG, and an instance can swap only icons");
@@ -95,7 +99,7 @@ export function reuseGap(shown: El, want: El, rules: Rules): string | undefined 
     if ((sp || s.kind !== "frame") && placeKey(s, sl) !== placeKey(w, wl)) return at("has another size or position");
 
     // With an optional child hidden, a lone child leaves no gap to measure, and the gap the main has still holds.
-    const lone = pairs?.includes(undefined) && w.kind === "frame" && w.children.length < 2;
+    const lone = pairs.includes(undefined) && w.kind === "frame" && w.children.length < 2;
     const layoutKey = (c: Layout["container"]) => key(lone && c && c.mode !== "GRID" ? { ...c, gap: 0 } : c);
 
     if (layoutKey(sl.container) !== layoutKey(wl.container)) return at("has another auto layout");
@@ -113,7 +117,7 @@ export function reuseGap(shown: El, want: El, rules: Rules): string | undefined 
     const parentOf = (el: typeof s, l: Layout): Parent => ({ el, container: l.container!, w: l.place.w, h: l.place.h });
 
     for (const [i, c] of s.children.entries()) {
-      const j = pairs?.[i];
+      const j = pairs[i];
       const gap = j === undefined ? undefined : compare(c, w.children[j], parentOf(s, sl), parentOf(w, wl));
 
       if (gap) return gap;

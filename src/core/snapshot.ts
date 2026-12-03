@@ -22,6 +22,9 @@ export const BLOCK_LEVEL = /^(block|flex|grid|table|list-item|flow-root)$/;
 export const selectorOf = (el: Pick<El, "tag" | "cls">) => el.tag + el.cls.map((c) => `.${c}`).join("");
 export const textOf = (el: TextEl) => el.runs.map((r) => r.text).join("");
 
+/** A thrown value's message, for a sentence of ours. */
+export const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
+
 export const truncateList = (items: readonly string[], max: number, sep = ", ") =>
   `${items.slice(0, max).join(sep)}${items.length > max ? `${sep}and ${items.length - max} more` : ""}`;
 

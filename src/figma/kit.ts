@@ -12,7 +12,7 @@ import {
   type PaintUse,
 } from "../core/foundations";
 import { isAbsolute, type Container } from "../core/layout";
-import { selectorOf, type El, type FrameEl, type Run, type SvgEl, type TextEl } from "../core/snapshot";
+import { messageOf, selectorOf, type El, type FrameEl, type Run, type SvgEl, type TextEl } from "../core/snapshot";
 import type { ImportSpec } from "../core/spec";
 import { own } from "./owned";
 
@@ -66,7 +66,7 @@ function createVariables(owner: string, theme: Theme, warnings: Set<string>) {
       modeId = colorCol.addMode(mode);
     } catch (e) {
       warnings.add(
-        `The page's ${mode} theme was left out: Figma could not add a "${mode}" mode to the Color collection: ${e instanceof Error ? e.message : String(e)} Figma's Starter plan allows one mode per collection.`,
+        `The page's ${mode} theme was left out: Figma could not add a "${mode}" mode to the Color collection: ${messageOf(e)} Figma's Starter plan allows one mode per collection.`,
       );
       continue;
     }
@@ -364,17 +364,14 @@ export function createKit(
     n.opacity = el.style.opacity;
     n.blendMode = blendModeOf(el.style.mixBlendMode) ?? (n.type === "RECTANGLE" ? "NORMAL" : "PASS_THROUGH");
 
-    const backdrop = blurOf(el.style.backdrop),
-      layer = blurOf(el.style.filter);
-
-    const blurs: Effect[] = [
-      ...(backdrop === undefined
-        ? []
-        : [{ type: "BACKGROUND_BLUR", blurType: "NORMAL", radius: 2 * backdrop, visible: true } as const]),
-      ...(layer === undefined
-        ? []
-        : [{ type: "LAYER_BLUR", blurType: "NORMAL", radius: 2 * layer, visible: true } as const]),
-    ];
+    const blurs = (
+      [
+        ["BACKGROUND_BLUR", blurOf(el.style.backdrop)],
+        ["LAYER_BLUR", blurOf(el.style.filter)],
+      ] as const
+    ).flatMap(([type, px]): Effect[] =>
+      px === undefined ? [] : [{ type, blurType: "NORMAL", radius: 2 * px, visible: true }],
+    );
 
     const style = elevation[el.style.shadow];
 

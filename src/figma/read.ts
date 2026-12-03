@@ -355,8 +355,13 @@ async function details(n: BaseNode, on: Set<Section>, name: Names): Promise<Part
   };
 }
 
-/** The page a node is on, never switching to it: reading must not move the person's view. */
-export function resolvePage(page: string, missing: boolean): PageNode | null {
+/**
+ * The page `page` names, by name or id, never switching to it: reading must not move the person's view. Throws when no page or several
+ * match, except that with `missing` an absent name gives null, for a run to make that page.
+ */
+export function resolvePage(page: string, missing?: false): PageNode;
+export function resolvePage(page: string, missing: boolean): PageNode | null;
+export function resolvePage(page: string, missing = false): PageNode | null {
   const pages = figma.root.children.map((p) => `"${p.name}" (${p.id})`).join(", ");
   const matches = figma.root.children.filter((p) => p.id === page || p.name === page);
 
@@ -543,6 +548,9 @@ const textOf = (n: BaseNode) =>
 const has = (value: string | undefined, part: string | undefined) =>
   part === undefined || (value !== undefined && value.toLowerCase().includes(part.toLowerCase()));
 
+export const propertyValues = (n: InstanceNode) =>
+  Object.fromEntries(Object.entries(n.componentProperties).map(([key, p]) => [key, p.value]));
+
 async function mainName(n: InstanceNode) {
   const main = await n.getMainComponentAsync();
   const set = main?.parent?.type === "COMPONENT_SET" ? main.parent : null;
@@ -568,7 +576,7 @@ export async function findNodes(query: FindQuery): Promise<FindResults> {
       );
     roots.push(n);
   } else if (query.page === "all") roots.push(...figma.root.children);
-  else roots.push(query.page === undefined ? figma.currentPage : resolvePage(query.page, false)!);
+  else roots.push(query.page === undefined ? figma.currentPage : resolvePage(query.page));
 
   const matches = (n: BaseNode) =>
     (!types || types.includes(n.type)) &&
@@ -582,7 +590,8 @@ export async function findNodes(query: FindQuery): Promise<FindResults> {
     if (root.type === "PAGE") await root.loadAsync();
     else if (matches(root)) candidates.push(root);
 
-    if ("findAll" in root) candidates.push(...root.findAll(matches));
+    // A loop, not a spread: a page can hold more matches than a call takes arguments.
+    if ("findAll" in root) for (const n of root.findAll(matches)) candidates.push(n);
   }
 
   const found: FindMatch[] = [];
@@ -606,10 +615,7 @@ export async function findNodes(query: FindQuery): Promise<FindResults> {
       size: "width" in n ? [round(n.width), round(n.height)] : undefined,
       text: text === undefined ? undefined : text.length > 200 ? `${text.slice(0, 200)}…` : text,
       main,
-      properties:
-        n.type === "INSTANCE"
-          ? Object.fromEntries(Object.entries(n.componentProperties).map(([key, p]) => [key, p.value]))
-          : undefined,
+      properties: n.type === "INSTANCE" ? propertyValues(n) : undefined,
     });
   }
 

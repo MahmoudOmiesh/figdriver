@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { PNG } from "pngjs";
 import { parseColor } from "../src/core/css";
 import type { ScreenShot, SectionShot } from "../src/core/protocol";
+import { messageOf } from "../src/core/snapshot";
 import type { BuiltDesign, FileRef, PageRef, ParityResult, ParitySection } from "./result";
 import { Problem, slug } from "./shared";
 
@@ -82,7 +83,7 @@ function readPng(path: string) {
   try {
     return PNG.sync.read(readFileSync(path));
   } catch (e) {
-    throw new Problem(`${path} is not a PNG: ${e instanceof Error ? e.message : e}`);
+    throw new Problem(`${path} is not a PNG: ${messageOf(e)}`);
   }
 }
 

@@ -1,59 +1,52 @@
 # Figma Plugin API reference
 
-Plugin API behaviors that differ from browser or DOM assumptions. Read before writing `figwright eval` scripts.
+Plugin API behaviors that differ from browser or DOM assumptions. Read before writing raw `figwright eval` scripts (prefer `fw` helpers in [recipes.md](recipes.md) when they fit).
 
-## General and serialization
+## General, plan limits, and serialization
 
-- FigJam boards use the same workflow and report `figma.editorType === "figjam"`.
-- Return JSON-serializable values (ids, primitives, plain objects) from `eval`, rather than live Figma node proxies.
-- `figma.mixed` is a Symbol. `figwright eval` serializes it as `"MIXED"` on return, but inside your script interpolating a mixed property (such as `fontSize`, `fontWeight`, `fills`, `cornerRadius`, `strokeWeight`, `textStyleId`) into a template string throws `TypeError: Cannot convert a Symbol value to a string`. Guard with `value === figma.mixed` or `typeof value === "symbol"`.
-- `getPluginData` and `setPluginData` throw under figwright (`Cannot get private plugin data in a plugin without an ID`). Use `getSharedPluginData(namespace, key)` and `setSharedPluginData(namespace, key, value)` instead.
-- Check `"characters" in node` or `node.type === "TEXT"` before reading `characters`, and check `"findAll" in node` before calling `findAll` (leaf nodes like `TEXT`, `VECTOR`, and `RECTANGLE` have no `findAll`).
+- FigJam (`figma.editorType === "figjam"`), Slides (`"slides"`), Buzz (`"buzz"`), and Dev Mode (`"dev"`, read-only) share the same CLI; check `doctor --json` `capabilities` first.
+- Figma's Starter plan allows **3 pages per file** (`run` needs 1 spare staging page) and **1 mode per variable collection** (`addMode` throws `Limited to 1 modes only`).
+- Return JSON-serializable values (ids, primitives, plain objects) from `eval`, never live Figma node proxies.
+- `figma.mixed` is a Symbol. `eval` serializes it as `"MIXED"` on return, but interpolating it in a template string throws `TypeError: Cannot convert a Symbol value to a string`. Guard with `value === figma.mixed`.
+- `getPluginData` / `setPluginData` throw without a plugin ID. Use `getSharedPluginData(namespace, key)` and `setSharedPluginData(namespace, key, value)`.
+- Check `"characters" in node` before reading `characters` and `"findAll" in node` before calling `findAll` (leaf nodes like `TEXT`, `VECTOR`, `RECTANGLE` have no `findAll` — use `fw.find` instead).
 - `node.exportAsync({ format: "JSON_REST_V1" })` omits vector paths; read `vectorNetwork` for vector geometry.
 - `figma.variables.getVariableByIdAsync` still resolves removed variables; confirm existence with `getLocalVariablesAsync()`.
-- `clone()` and canvas duplication copy shared plugin data. `INSTANCE` nodes inherit shared plugin data from their main component; skip `INSTANCE` nodes when searching for figwright-owned output.
-- Before calling `page.remove()`, find local `COMPONENT` nodes on that page and check `await comp.getInstancesAsync()` so you move any component still referenced by instances on other pages.
+- `clone()` and duplication copy shared plugin data, and `INSTANCE` nodes inherit it from their main component; skip `INSTANCE` nodes when searching for figwright-owned output.
+- Before calling `page.remove()`, check `await comp.getInstancesAsync()` on local `COMPONENT` nodes so referenced components move first.
 
 ## Text
 
-- Load fonts before setting `characters` or `fontName`: `await figma.loadFontAsync(node.fontName)`. For mixed-style text, load every font from `node.getRangeAllFontNames(0, node.characters.length)`.
-- Font style names vary by family (`"Semi Bold"` in Inter, `"SemiBold"` in Readex Pro). List a family's styles with:
+- Load fonts before setting `characters` or `fontName`: `await figma.loadFontAsync(node.fontName)`, or every font from `node.getRangeAllFontNames(0, node.characters.length)` for mixed-style text.
+- Style names vary by family (`"Semi Bold"` in Inter, `"SemiBold"` in Readex Pro). List styles with:
   `npx figwright eval --read-only -e '(await figma.listAvailableFontsAsync()).filter((f) => f.fontName.family === "Inter").map((f) => f.fontName.style)'`
-- Assigning `characters` clears mixed styles. Preserve styles by calling `insertCharacters(0, text, "AFTER")` at index `0` (or `"BEFORE"` at `index > 0`), then deleting the old range with `deleteCharacters`.
-- Setting `textTruncation` resets `maxLines` to `1`. Set `textTruncation` before `maxLines`.
-- Figma renders glyphs slightly wider and lines about 1px taller than Chromium. Set `textAutoResize = "WIDTH_AND_HEIGHT"` on single-line text so it does not wrap.
+- Assigning `characters` or replacing from index `0` flattens mixed spans to one style. Use `await fw.replaceText(node, next, { replace: "old" })` (or edit only the changed range with `insertCharacters` + `deleteCharacters`) to keep surrounding styled spans intact.
+- Setting `textTruncation` resets `maxLines` to `1`; set `textTruncation` before `maxLines`.
+- Figma glyphs render slightly wider and ~1px taller than Chromium. Set `textAutoResize = "WIDTH_AND_HEIGHT"` on single-line text so it does not wrap.
 
 ## Layout
 
-- Setting `layoutMode` resets `primaryAxisSizingMode` and `counterAxisSizingMode` to `"AUTO"`. Set sizing modes before calling `resize()`.
-- `layoutSizingHorizontal = "FILL"` throws until the node is inside an auto-layout frame. Append the child first.
-- Grid tracks created while the grid hugs default to `HUG`. Switch columns to `FLEX` after setting grid width.
-- A frame's inside stroke (`strokeAlign = "INSIDE"`) reduces inner width in auto-layout wrapping calculations; subtract stroke weight when computing fixed child widths in wrapped rows.
-- Figma throws on negative padding. Emulate negative offsets with parent padding or absolute positioning.
-- Resize `SECTION` nodes with `resizeWithoutConstraints`.
-- Mirrored nodes report rotation `-180` and a negative transform determinant. Fix them via `relativeTransform`.
+- Setting `layoutMode` resets `primaryAxisSizingMode` and `counterAxisSizingMode` to `"AUTO"`; set sizing modes before `resize()`.
+- `layoutSizingHorizontal = "FILL"` throws until the child is inside an auto-layout frame. Append first (or use `fw.placeInstance`).
+- Grid tracks created while hugging default to `HUG`; switch columns to `FLEX` after setting grid width.
+- Inside strokes (`strokeAlign = "INSIDE"`) reduce inner width in wrapped rows; subtract stroke weight when computing fixed child widths.
+- Negative padding throws; use parent padding or absolute positioning.
+- Resize `SECTION` nodes with `resizeWithoutConstraints`. Mirrored nodes report rotation `-180` and negative determinant; fix via `relativeTransform`.
 
-## Components
+## Components and slots
 
-- An instance whose text equals the component property's default carries no override and follows main-component edits. Give `TEXT` properties a placeholder default so instance labels stay independent.
-- A `TEXT` or `INSTANCE_SWAP` property shared across variants copies the first variant's value to every variant. Compare overrides against the live instance node.
-- Swapping a nested icon via `INSTANCE_SWAP` (`setProperties`) drops icon color overrides and renames the layer. Snapshot and reapply fill or stroke overrides afterward.
-- `instance.rescale()` detaches text styles inside the instance. Use a size variant or an explicit frame instead.
-- Binding a `TEXT` property rewrites the text node in a single style; leave mixed-style text unbound.
-- Use `await instance.getMainComponentAsync()` instead of `instance.mainComponent`, which is deprecated in dynamic-page mode and logs warnings on every access.
-- `isExposedInstance` throws unless the instance is already inside its parent component.
+- An instance whose text equals the property's default carries no override and follows main edits; give `TEXT` properties a placeholder default.
+- A `TEXT` or `INSTANCE_SWAP` property shared across variants copies the first variant's value to every variant; compare overrides against the live instance.
+- Swapping an icon via `INSTANCE_SWAP` (`setProperties`) drops icon color overrides and renames the layer; snapshot and reapply fill/stroke overrides afterward.
+- `SLOT` properties cannot be set via `setProperties`; mutate slot children directly or use `await fw.setSlot(instance, name, callback)`.
+- `instance.rescale()` detaches text styles; use a size variant or explicit frame instead.
+- Binding a `TEXT` property rewrites text in one style; leave mixed-style text unbound.
+- Use `await instance.getMainComponentAsync()` (or `await fw.mainOf(instance)`) instead of deprecated `instance.mainComponent`.
+- `isExposedInstance` throws until the instance is inside its parent component.
 
-## Prototypes
+## Prototypes, paints, and Make embeds
 
-- A page allows one flow starting point per node. Duplicate `nodeId` entries in `flowStartingPoints` throw `"Found duplicate input nodeIds"`.
-- Adding the first reaction to a top-level frame creates a flow starting point automatically; replace that entry instead of appending a duplicate.
-
-## Paints and effects
-
-- Pass the variable's resolved RGB as the base color in `figma.variables.setBoundVariableForPaint`. Passing `{ r: 0, g: 0, b: 0 }` renders black when an instance override binds to the same variable as its main component.
-- Never bind translucent fills or strokes (`(paint.opacity ?? 1) < 1`) to opaque color variables without checking: passing a fresh `{ type: "SOLID", color }` resets `opacity` to `1`, and Figma renders variable-bound solid paints at 100% opacity inside instances regardless of paint opacity. Keep translucent tints as raw paints, and preserve `opacity`, `visible`, and `blendMode` when rebinding opaque paints.
-- A `BACKGROUND_BLUR` effect requires `blurType`.
-
-## Figma Make embeds
-
-- A Make embed is a `CODE_INSTANCE` node. It has no `resize` method and iframe screenshots fail, while `exportAsync` (used by `figwright shot <out.png> <id>`) succeeds. See [import.md](import.md) for capturing and exporting reference screenshots from a Make embed.
+- A page allows one flow starting point per node; replace existing entries in `flowStartingPoints` instead of appending duplicates (adding the first reaction to a top-level frame creates one automatically).
+- Pass the variable's resolved RGB as base color in `setBoundVariableForPaint` (passing black renders black inside instances), and keep translucent paints (`(p.opacity ?? 1) < 1`) raw because Figma renders variable-bound solid paints at 100% opacity inside instances. Use `fw.bindColor` to enforce both automatically.
+- `BACKGROUND_BLUR` requires `blurType`.
+- A Figma Make embed is a `CODE_INSTANCE` node: no `resize` method and iframe screenshots fail, while `exportAsync` (`figwright shot`) succeeds. See [import.md](import.md).

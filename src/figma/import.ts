@@ -5,6 +5,7 @@ import { nameOf, textName } from "../core/naming";
 import type { Imported, ImportSummary } from "../core/protocol";
 import { counterpart, optionalIn, reuseGap } from "../core/reuse";
 import {
+  messageOf,
   selectorOf,
   textOf,
   walk,
@@ -633,7 +634,7 @@ async function importInto(
     try {
       node.annotations = [{ labelMarkdown: label }];
     } catch (e) {
-      warnings.add(`Dev Mode annotations were left out: ${e instanceof Error ? e.message : String(e)}`);
+      warnings.add(`Dev Mode annotations were left out: ${messageOf(e)}`);
     }
   }
 
