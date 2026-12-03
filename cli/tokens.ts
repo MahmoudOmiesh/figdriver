@@ -8,7 +8,7 @@ import type {
   Value,
 } from "../src/core/protocol";
 import { messageOf } from "../src/core/snapshot";
-import { cssProperty, cssSlug, matchVariable, modeKey } from "../src/core/tokens";
+import { aliasTarget, cssProperty, cssSlug, modeKey, unboundAlias, upsertsOf } from "../src/core/tokens";
 import type { TokensResult } from "./result";
 import { Problem } from "./shared";
 
@@ -533,34 +533,27 @@ export function parseTokensFile(content: string, format: "css" | "dtcg", collect
   return format === "css" ? parseCss(content, collection ?? "Tokens") : parseDtcg(content, collection);
 }
 
-/** What `importTokens` would change in a file with this inventory, for `tokens import --dry-run`. */
+/** What `importTokens` would change in a file with this inventory, for `tokens import --dry-run`, assuming Figma adds every mode. */
 export function previewImport(plan: TokenImportPlan, inventory: Inventory): TokenImportSummary {
   const existing = inventory.collections.find((c) => c.name === plan.collection);
   const modes = [...(existing?.modes ?? plan.modes.slice(0, 1))];
-  const warnings: string[] = [];
 
   for (const mode of plan.modes.slice(1)) if (!modes.some((m) => modeKey(m) === modeKey(mode))) modes.push(mode);
-  const current = (existing?.variables ?? []).map((v) => ({ ...v, web: v.codeSyntax?.WEB }));
+  const own = (existing?.variables ?? []).map((v) => ({ ...v, web: v.codeSyntax?.WEB }));
   const local = inventory.collections.flatMap((c) => c.variables);
-  let created = 0;
-  let updated = 0;
+  const { upserts, warnings } = upsertsOf(plan, own);
+  const upserted = new Map(upserts.map(({ planned }) => [planned.name, planned]));
 
-  for (const planned of plan.variables) {
-    const match = matchVariable(planned, current);
+  for (const { planned } of upserts) {
+    for (const mode of plan.modes) {
+      const value = planned.values[mode] ?? planned.values[plan.modes[0]];
 
-    if (!match) created++;
-    else if (match.type === planned.type) updated++;
-    else warnings.push(`${planned.name} is left out: ${plan.collection}/${match.name} is a ${match.type} variable.`);
-
-    for (const [mode, value] of Object.entries(planned.values)) {
-      if (
-        value instanceof Object &&
-        !plan.variables.some((v) => v.name === value.alias) &&
-        !local.some((v) => v.name === value.alias && v.type === planned.type)
-      )
-        warnings.push(`${planned.name} keeps no ${mode} value: it aliases ${value.alias}, which neither file holds.`);
+      if (value instanceof Object && !aliasTarget(value.alias, planned.type, upserted, local))
+        warnings.push(unboundAlias(planned.name, mode, value.alias));
     }
   }
 
-  return { collection: plan.collection, created, updated, modes, warnings };
+  const updated = upserts.filter((u) => u.match).length;
+
+  return { collection: plan.collection, created: upserts.length - updated, updated, modes, warnings };
 }

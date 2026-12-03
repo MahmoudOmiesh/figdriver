@@ -341,8 +341,48 @@ describe("token formats", () => {
       modes: ["Light", "Dark", "contrast"],
       warnings: [
         "space-2 is left out: Brand/space-2 is a COLOR variable.",
-        "link keeps no Default value: it aliases nowhere, which neither file holds.",
+        ...["Default", "dark", "contrast"].map(
+          (mode) =>
+            `link keeps its ${mode} value: it aliases nowhere, which neither the tokens file nor this Figma file holds.`,
+        ),
       ],
     });
+  });
+
+  test("a dry run binds an alias to an upserted or existing variable of its type, never to one left out for a type clash", () => {
+    const existing: Collection = {
+      name: "Brand",
+      id: "c9",
+      modes: ["Default"],
+      variables: [variable("gap", "COLOR", { Default: "#000000" }), variable("ink", "COLOR", { Default: "#000000" })],
+    };
+
+    const other: Collection = {
+      name: "Other",
+      id: "c8",
+      modes: ["Default"],
+      variables: [variable("space", "FLOAT", { Default: 4 })],
+    };
+
+    const summary = previewImport(
+      {
+        collection: "Brand",
+        modes: ["Default"],
+        variables: [
+          { name: "gap", type: "FLOAT", values: { Default: 8 } },
+          { name: "ink", type: "COLOR", values: { Default: "#111111" } },
+          { name: "pad", type: "FLOAT", values: { Default: { alias: "gap" } } },
+          { name: "text", type: "COLOR", values: { Default: { alias: "ink" } } },
+          { name: "inset", type: "FLOAT", values: { Default: { alias: "space" } } },
+        ],
+      },
+      inventoryOf([existing, other]),
+    );
+
+    expect(summary).toMatchObject({ created: 3, updated: 1 });
+    expect(summary.warnings).toEqual([
+      "gap is left out: Brand/gap is a COLOR variable.",
+      "pad keeps its Default value: it aliases gap, which neither the tokens file nor this Figma file holds.",
+    ]);
   });
 });

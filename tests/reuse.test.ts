@@ -53,12 +53,25 @@ describe("reuseGap", () => {
   test("padding that differs from the main is a gap that names the element, a sub-pixel difference is not", () => {
     expect(gaps([btn("button", "Get started"), btn("button", "Learn more", 16)], [button])).toEqual([
       undefined,
-      "a.button has another auto layout",
+      "a.button has another auto layout (padding)",
     ]);
     expect(gaps([btn("button", "Get started"), btn("button", "Learn more", 8.01)], [button])).toEqual([
       undefined,
       undefined,
     ]);
+  });
+
+  test("another auto layout names each property that differs, and only those", () => {
+    const row = (pad: number, justify = "flex-start", flexDirection = "row") =>
+      block("div.card", [words("span", "A"), words("span", "B")], {
+        display: "flex",
+        flexDirection,
+        pad: [pad, pad, pad, pad],
+        justify,
+      });
+
+    expect(gaps([row(8), row(16, "center")], [card])[1]).toBe("div.card has another auto layout (align, padding)");
+    expect(gaps([row(8), row(16, "center", "column")], [card])[1]).toBe("div.card has another auto layout (mode)");
   });
 
   test("a descendant of another fixed size is a gap", () => {
@@ -119,7 +132,10 @@ describe("reuseGap", () => {
       block("div.card", [btn("button.ghost", "Go")]),
     ];
 
-    expect(gaps(occurrences, [card, button], card)).toEqual([undefined, "a.button.ghost has another auto layout"]);
+    expect(gaps(occurrences, [card, button], card)).toEqual([
+      undefined,
+      "a.button.ghost has another auto layout (padding)",
+    ]);
   });
 });
 

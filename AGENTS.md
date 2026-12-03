@@ -1,6 +1,6 @@
 # figwright
 
-Run the CLI locally with `bun cli/main.ts <command>` or `bun run --silent figwright <command>`. Update `README.md` and `skills/figwright/` in the same diff as any command, flag, or behavior change.
+Run the CLI locally with `bun cli/main.ts <command>` or `bun run --silent figwright <command>`. Update `README.md` and `skills/figwright/` in the same diff as any command, flag, or behavior change. Add user-visible changes to `CHANGELOG.md` under `## Unreleased`.
 
 ## Runtime boundaries
 

@@ -64,6 +64,26 @@ export function counterpart(shown: El, want: El, path: number[], optional: (el: 
   return w;
 }
 
+/** The names a reuse gap gives the auto layout fields: `main` and `cross` are both alignment, `cols` and `rows` both tracks. */
+const LAYOUT_NAMES = new Map([
+  ["main", "align"],
+  ["cross", "align"],
+  ["rowGap", "gap"],
+  ["pad", "padding"],
+  ["cols", "tracks"],
+  ["rows", "tracks"],
+]);
+
+/** The auto layout properties `s` and `w` set apart, such as `gap, padding`, or nothing when they match. */
+function layoutChanges(s: Layout["container"], w: Layout["container"]) {
+  if (s?.mode !== w?.mode) return "mode";
+  const sf = new Map(Object.entries(s ?? {}).map(([k, v]) => [k, key(v)]));
+  const wf = new Map(Object.entries(w ?? {}).map(([k, v]) => [k, key(v)]));
+  const changed = [...new Set([...sf.keys(), ...wf.keys()])].filter((k) => sf.get(k) !== wf.get(k));
+
+  return [...new Set(changed.map((k) => LAYOUT_NAMES.get(k) ?? k))].join(", ");
+}
+
 const listed = (els: El[]) => `${els.length} (${truncateList(els.map(selectorOf), 6)})`;
 
 /**
@@ -100,9 +120,10 @@ export function reuseGap(shown: El, want: El, rules: Rules): string | undefined 
 
     // With an optional child hidden, a lone child leaves no gap to measure, and the gap the main has still holds.
     const lone = pairs.includes(undefined) && w.kind === "frame" && w.children.length < 2;
-    const layoutKey = (c: Layout["container"]) => key(lone && c && c.mode !== "GRID" ? { ...c, gap: 0 } : c);
+    const flat = (c: Layout["container"]) => (lone && c && c.mode !== "GRID" ? { ...c, gap: 0 } : c);
+    const changed = layoutChanges(flat(sl.container), flat(wl.container));
 
-    if (layoutKey(sl.container) !== layoutKey(wl.container)) return at("has another auto layout");
+    if (changed) return at(`has another auto layout (${changed})`);
 
     if (sp) {
       const sa = rules.assignments.get(s),

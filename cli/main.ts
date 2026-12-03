@@ -211,6 +211,7 @@ export const COMMANDS = {
     details:
       "Lists matching layers one per line with id, type, path, main component, instance property keys (such as Label#1:23), and text content. " +
       "--name, --text (text, sticky, and shape content), and --component match case-insensitively by substring; --type matches exact Figma node types (comma-separated). " +
+      "--component matches INSTANCE nodes by their main component or set name, never COMPONENT or COMPONENT_SET definitions (find those with --type COMPONENT,COMPONENT_SET --name). " +
       "Searches the current page by default, or scope with --page, --all-pages, or --under <node-id>. Prefer `find` over `inspect --page` on large pages.",
     examples: [
       "figwright find --type INSTANCE --component Button --all-pages",
@@ -284,7 +285,7 @@ export const COMMANDS = {
       "Plain JS runs in an isolated async scope (top-level await, return, and trailing expressions work). .ts files and --bundle modules bundle local imports, call `export default` if it is a function, and map errors back to .ts lines.",
       "--read-only (-r) skips the write lock and --file requirement for read-only queries (it does not sandbox mutations).",
       "",
-      "Global `fw` helpers (accept live nodes or node/variable id strings):",
+      "Global `fw` helpers. Every node or variable argument accepts a live object or its id string:",
       "  fw.page                                          Target PageNode (--page or current page)",
       "  await fw.find(root | null, pred)                 Safe recursive search (skips leaves; null = fw.page)",
       "  await fw.mainOf(inst)                            Async main component lookup (no deprecation warning)",

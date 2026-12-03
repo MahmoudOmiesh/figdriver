@@ -1,6 +1,6 @@
 import type { TokenImportPlan, TokenImportSummary } from "../core/protocol";
 import { messageOf } from "../core/snapshot";
-import { matchVariable, modeKey, rgbaOf } from "../core/tokens";
+import { aliasTarget, modeKey, rgbaOf, unboundAlias, upsertsOf } from "../core/tokens";
 
 /** Each plan mode's id in the collection, adding the modes it lacks. The plan's first mode is always the default mode. */
 function modesFor(collection: VariableCollection, plan: TokenImportPlan, warnings: string[]) {
@@ -39,28 +39,15 @@ export async function importTokens(plan: TokenImportPlan): Promise<TokenImportSu
   if (!found) collection.renameMode(collection.defaultModeId, plan.modes[0]);
   const modeIds = modesFor(collection, plan, warnings);
 
-  const own = local
-    .filter((v) => v.variableCollectionId === collection.id)
-    .map((v) => ({ v, name: v.name, web: v.codeSyntax.WEB }));
+  const typed = local.map((v) => ({ v, name: v.name, type: v.resolvedType, web: v.codeSyntax.WEB }));
+  const own = typed.filter(({ v }) => v.variableCollectionId === collection.id);
+  const { upserts, warnings: skipped } = upsertsOf(plan, own);
 
-  const byName = new Map<string, Variable>();
-  let created = 0;
-  let updated = 0;
+  warnings.push(...skipped);
+  const byName = new Map<string, (typeof typed)[number]>();
 
-  for (const planned of plan.variables) {
-    const match = matchVariable(planned, own)?.v;
-
-    if (match && match.resolvedType !== planned.type) {
-      warnings.push(
-        `${planned.name} is left out: ${collection.name}/${match.name} is a ${match.resolvedType} variable.`,
-      );
-      continue;
-    }
-
-    const v = match ?? figma.variables.createVariable(planned.name, collection, planned.type);
-
-    if (match) updated++;
-    else created++;
+  for (const { planned, match } of upserts) {
+    const v = match?.v ?? figma.variables.createVariable(planned.name, collection, planned.type);
 
     if (planned.scopes) {
       try {
@@ -72,17 +59,12 @@ export async function importTokens(plan: TokenImportPlan): Promise<TokenImportSu
     }
 
     if (planned.codeSyntaxWeb) v.setVariableCodeSyntax("WEB", planned.codeSyntaxWeb);
-    byName.set(planned.name, v);
+    byName.set(planned.name, { v, name: v.name, type: v.resolvedType, web: v.codeSyntax.WEB });
   }
 
-  const targetOf = (name: string, type: VariableResolvedDataType) =>
-    byName.get(name) ?? local.find((v) => v.name === name && v.resolvedType === type);
-
   for (const aliases of [false, true]) {
-    for (const planned of plan.variables) {
-      const v = byName.get(planned.name);
-
-      if (!v) continue;
+    for (const { planned } of upserts) {
+      const { v } = byName.get(planned.name)!;
 
       for (const [mode, modeId] of modeIds) {
         const value = planned.values[mode] ?? planned.values[plan.modes[0]];
@@ -91,13 +73,10 @@ export async function importTokens(plan: TokenImportPlan): Promise<TokenImportSu
 
         try {
           if (value instanceof Object) {
-            const target = targetOf(value.alias, v.resolvedType);
+            const target = aliasTarget(value.alias, v.resolvedType, byName, typed);
 
-            if (target) v.setValueForMode(modeId, figma.variables.createVariableAlias(target));
-            else
-              warnings.push(
-                `${planned.name} keeps its ${mode} value: it aliases ${value.alias}, which neither the tokens file nor this Figma file holds.`,
-              );
+            if (target) v.setValueForMode(modeId, figma.variables.createVariableAlias(target.v));
+            else warnings.push(unboundAlias(planned.name, mode, value.alias));
           } else v.setValueForMode(modeId, Number(value) === value ? value : rgbaOf(String(value)));
         } catch (e) {
           warnings.push(`${planned.name} keeps its ${mode} value: ${messageOf(e)}`);
@@ -106,9 +85,11 @@ export async function importTokens(plan: TokenImportPlan): Promise<TokenImportSu
     }
   }
 
+  const updated = upserts.filter((u) => u.match).length;
+
   return {
     collection: collection.name,
-    created,
+    created: upserts.length - updated,
     updated,
     modes: collection.modes.map((m) => m.name),
     warnings,

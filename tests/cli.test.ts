@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { PNG } from "pngjs";
 import { findPlaywrightChromium, isFigwrightProfile } from "../cli/browser";
 import { bestOverlap, captureScreenshot, lint, starter, viewportsOf } from "../cli/capture";
-import { COMMANDS, usage } from "../cli/main";
+import { COMMANDS, usage, type CommandEntry } from "../cli/main";
 import { outline } from "../cli/outline";
 import { compareSection, runNodeParity, runParity } from "../cli/parity";
 import { screenFiles } from "../cli/shared";
@@ -672,6 +672,50 @@ describe("CLI contract", () => {
       } else {
         expect(usage([cmd])).toContain(`Usage: figwright ${cmd}`);
       }
+    }
+  });
+});
+
+describe("CLI docs and usage parity", () => {
+  const commands = new Map<string, CommandEntry>(Object.entries(COMMANDS));
+
+  test("every command and subcommand the docs and package entrypoints name exists", () => {
+    const root = resolve(import.meta.dirname, "..");
+
+    const skills = readdirSync(join(root, "skills/figwright"), { recursive: true, encoding: "utf8" }).flatMap((f) =>
+      f.endsWith(".md") ? [join("skills/figwright", f)] : [],
+    );
+
+    const missing: string[] = [];
+
+    for (const file of ["README.md", "index.js", "index.d.ts", ...skills]) {
+      const text = readFileSync(join(root, file), "utf8");
+
+      for (const [named, cmd, sub] of text.matchAll(/(?:npx |`)figwright ([a-z][\w-]*)(?: ([a-z][\w-]*))?/g)) {
+        const entry = commands.get(cmd);
+
+        if (!entry || (entry.kind === "group" && sub !== undefined && !(sub in entry.subcommands)))
+          missing.push(`${file}: ${named}`);
+      }
+    }
+
+    expect(missing).toEqual([]);
+  });
+
+  test("every leaf command's usage line names exactly the flags it accepts", () => {
+    const leaves = [...commands].flatMap(([name, entry]) =>
+      entry.kind === "group"
+        ? Object.entries(entry.subcommands).map(([sub, leaf]) => ({ name: `${name} ${sub}`, leaf }))
+        : [{ name, leaf: entry }],
+    );
+
+    for (const { name, leaf } of leaves) {
+      // `-e` is eval's short form of --expression; usage lines spell out every other flag, the shared --file, --wait and --json too.
+      const named = [...leaf.args.matchAll(/(?<![\w-])--?([a-z][\w-]*)/g)].map(([flag, word]) =>
+        flag === "-e" ? "expression" : word,
+      );
+
+      expect({ name, flags: [...new Set(named)].sort() }).toEqual({ name, flags: [...leaf.flags].sort() });
     }
   });
 });
