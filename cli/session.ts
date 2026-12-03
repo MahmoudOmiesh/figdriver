@@ -7,7 +7,7 @@ import { figma, type Session } from "./cdp";
 import { swapIn, write } from "./fs";
 import type { AuditReport, FileRef, PageRef, Screen } from "./result";
 import { Problem, screenFiles } from "./shared";
-import { fileKeyOf } from "./target";
+import { fileKeyOf, type Target } from "./target";
 
 export type CommonFlags = {
   file?: string;
@@ -79,6 +79,8 @@ export async function withFigma<T>(
 }
 
 export type WriteOptions = {
+  /** Pre-resolved target tab, when a caller checks `--file` before doing local work. */
+  tab?: Target;
   /** The page `status` reads, else the file's current one. */
   page?: string;
   /** Lets `page` name a page the write creates, which `status.missing` then names. */
@@ -101,7 +103,7 @@ export async function withWrite<T, R>(
   use: (s: Session, file: FileRef, page: PageRef, result: T) => Promise<R> | R,
 ) {
   const wait = flags.wait === true;
-  const s = await figma(await target(flags, command, !opts.readOnly), wait, timeout, waitLog);
+  const s = await figma(opts.tab ?? (await target(flags, command, !opts.readOnly)), wait, timeout, waitLog);
 
   try {
     let status!: TabStatus;

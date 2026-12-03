@@ -103,6 +103,7 @@ export async function runDesign(
   say: (line: string) => void,
 ): Promise<RunResult> {
   const dir = folderOf(typed);
+  const tab = await target(flags, "import run", true);
   const { out, files } = await buildDesign(dir);
   const pageSource = pageSourceOf(flags.page);
   const warnings: string[] = [];
@@ -129,7 +130,7 @@ export async function runDesign(
     flags,
     "import run",
     Number(flags.timeout ?? DEFAULT_RUN_TIMEOUT),
-    { page: flags.page, creates: true, console: true, prepare },
+    { tab, page: flags.page, creates: true, console: true, prepare },
     START,
     async (s, file, _page, imported: Imported): Promise<RunResult> => {
       const {
