@@ -1,16 +1,37 @@
 import { existsSync, readFileSync } from "node:fs";
-import { buildDesign, bundleEval } from "../bundle";
-import { wrapEval } from "../eval";
-import { write } from "../fs";
-import type { TabStatus } from "../../src/core/protocol";
+import type { AuditRules, TabStatus } from "../../src/core/protocol";
+import type { Snapshot } from "../../src/core/snapshot";
+import { buildDesign } from "../bundle";
+import { runCapture } from "../capture";
 import type { Session } from "../cdp";
-import type { BuiltDesign, EvalResult, Imported, RunResult } from "../result";
-import { explain, exportScreens, folderOf, reportAudit, usersAre, withWrite, type CommonFlags } from "../session";
-import { auditReport, Problem } from "../shared";
-import { fileKeyOf } from "../target";
+import { write } from "../fs";
+import { outline } from "../outline";
+import { runParity } from "../parity";
+import type {
+  AuditResult,
+  BuiltDesign,
+  CaptureResult,
+  Imported,
+  ParityResult,
+  PluginResult,
+  RunResult,
+} from "../result";
+import {
+  exportScreens,
+  inspect,
+  pageSourceLabel,
+  pageSourceOf,
+  reportAudit,
+  target,
+  usersAre,
+  withFigma,
+  withWrite,
+  type CommonFlags,
+} from "../session";
+import { auditReport, maxMismatchOf, Problem } from "../shared";
+import { fileKeyOf, parseNodeId } from "../target";
 
 const DEFAULT_RUN_TIMEOUT = 900;
-const DEFAULT_EVAL_TIMEOUT = 600;
 
 // Starts the single run queued by the spec so a spec calling importDesign zero or multiple times writes nothing.
 const START = `(() => {
@@ -21,9 +42,58 @@ const START = `(() => {
   return slot.calls[0]();
 })()`;
 
-const pageSourceOf = (page: string | undefined) => (page === undefined ? "current" : "flag");
+function folderOf(dir: string | undefined) {
+  if (!dir) throw new Problem("Name the design's folder, such as ./landing");
 
-const pageSourceLabel = (page: string | undefined) => (page === undefined ? "the file's current page" : "--page");
+  return dir;
+}
+
+function builtDesign(dir: string): BuiltDesign {
+  const manifest = `${dir}/out/design.json`;
+
+  if (!existsSync(manifest))
+    throw new Problem(
+      `No ${manifest}, which names the design. Run it first: figwright import run ${dir} --file <Figma URL or key>`,
+    );
+
+  return JSON.parse(readFileSync(manifest, "utf8"));
+}
+
+// Figma's own error for negative padding does not point back to negative margins in the source CSS.
+const explain = (message: string) =>
+  /padding\w* .*expected number to be >= ?0/i.test(message)
+    ? `${message}\nA negative margin in the source page became negative padding. Replace it with padding or absolute positioning, then capture again.`
+    : message;
+
+export function runImportCapture(
+  dir: string | undefined,
+  source: string | undefined,
+  flags: CommonFlags & { viewport?: string; embed?: string },
+  say: (line: string) => void,
+): Promise<CaptureResult> {
+  return runCapture(
+    folderOf(dir),
+    source,
+    flags.viewport ?? "1440x900",
+    flags.embed === undefined ? undefined : parseNodeId(flags.embed),
+    () => target(flags, "import capture", false),
+    say,
+  );
+}
+
+export function runImportOutline(dir: string | undefined, flags: { depth?: string }) {
+  const file = `${folderOf(dir)}/snapshot.json`;
+
+  if (!existsSync(file)) throw new Problem(`No ${file}. Capture the page first: figwright import capture ${dir} <url>`);
+  const snapshot: Snapshot = JSON.parse(readFileSync(file, "utf8"));
+  console.log(outline(snapshot, flags.depth ? Number(flags.depth) : undefined));
+}
+
+export async function runImportPlugin(typed: string | undefined): Promise<PluginResult> {
+  const { dir, files } = await buildDesign(folderOf(typed));
+
+  return { command: "import plugin", ok: true, dir, warnings: [], files };
+}
 
 type RunFlags = CommonFlags & { page?: string; force?: boolean; timeout?: string };
 
@@ -144,67 +214,61 @@ export async function runDesign(
   });
 }
 
-type EvalFlags = CommonFlags & {
-  expression?: string;
-  bundle?: boolean;
-  "read-only"?: boolean;
-  timeout?: string;
-  page?: string;
-  json?: boolean;
-};
+export async function runImportAudit(
+  dir: string | undefined,
+  flags: CommonFlags & { ruleset?: string },
+  say: (line: string) => void,
+): Promise<AuditResult> {
+  const ruleset: AuditRules = flags.ruleset === "authored" ? "authored" : "run";
+  const build = dir === undefined ? null : builtDesign(folderOf(dir));
+  // A run that kept its build on a draft page records the draft's owner: audit that, as `import parity` compares it.
+  const owner = build?.owner ?? null;
 
-/** A script file to bundle, or plain code to run as it is. */
-function sourceOf(path: string | undefined, flags: EvalFlags): { bundle: string } | { code: string } {
-  if (flags.expression !== undefined && path !== undefined)
-    throw new Problem("Pass either a script file (or - for stdin) or -e, not both.");
+  const [file, page, raw] = await withFigma(
+    flags,
+    "import audit",
+    async (s, file, page) => [file, page, await inspect(s, "audit", owner, ruleset)] as const,
+  );
 
-  if (path === "-" && flags.bundle)
-    throw new Problem("--bundle requires a script file path and cannot be used with - (stdin).");
+  const audit = auditReport(raw, owner);
+  reportAudit(audit, say);
 
-  if (flags.bundle && !path) throw new Problem("--bundle requires a script file path.");
-
-  if (path && path !== "-") {
-    if (!existsSync(path)) throw new Problem(`No script file at ${path}.`);
-
-    if (flags.bundle || /\.(?:ts|mts|cts|tsx)$/.test(path)) return { bundle: path };
-  }
-
-  const code = flags.expression ?? (path ? readFileSync(path === "-" ? 0 : path, "utf8") : "");
-
-  if (!code.trim()) throw new Problem("Pass a script file, - to read stdin, or code with -e.");
-
-  return { code };
+  return {
+    command: "import audit",
+    ok: audit.clean,
+    design: build?.name ?? null,
+    ruleset,
+    file,
+    page,
+    audit,
+    warnings: [],
+    files: [],
+  };
 }
 
-export async function runEval(path: string | undefined, flags: EvalFlags): Promise<EvalResult | void> {
-  const source = sourceOf(path, flags);
-  const pageSource = pageSourceOf(flags.page);
+export async function runImportParityCommand(
+  typed: string | undefined,
+  flags: CommonFlags & { "max-mismatch"?: string },
+  say: (line: string) => void,
+): Promise<ParityResult> {
+  const max = maxMismatchOf(flags);
+  const dir = folderOf(typed);
+  const build = builtDesign(dir);
 
-  // A bundled script's stack names the bundle's lines; `mapStack` points them at the .ts files instead.
-  const { code, mapStack = (stack: string) => stack } =
-    "bundle" in source ? await bundleEval(source.bundle) : { code: wrapEval(source.code) };
+  return runParity(
+    dir,
+    build,
+    (nodes) =>
+      withFigma(flags, "import parity", async (s, file, page) => {
+        if (file.key !== build.file) {
+          throw new Problem(
+            `${dir}/out/design.json records a build in the Figma file ${build.file}, but the open file is ${file.name} (${file.key}). Name that file with --file, or run \`figwright import run ${dir}\` here first.`,
+          );
+        }
 
-  const prepare = (s: Session, status: TabStatus) => {
-    if (!flags.json)
-      console.error(
-        `eval in "${status.file}" (${fileKeyOf(s.target.url)}), page "${status.page.name}" (${pageSourceLabel(flags.page)})`,
-      );
-  };
-
-  return withWrite(
-    flags,
-    "eval",
-    Number(flags.timeout ?? DEFAULT_EVAL_TIMEOUT),
-    { page: flags.page, readOnly: flags["read-only"] === true, console: true, prepare },
-    code,
-    (_s, file, page, result: EvalResult["result"]): EvalResult | void => {
-      if (!flags.json) return console.log(JSON.stringify(result, null, 2));
-
-      return { command: "eval", ok: true, file, page, pageSource, result, warnings: [], files: [] };
-    },
-  ).catch((e: Error) => {
-    const mapped = e instanceof Problem ? mapStack(e.message) : e.message;
-
-    throw mapped === e.message ? e : new Problem(mapped);
-  });
+        return [file, page, await inspect(s, "sections", nodes)] as const;
+      }),
+    max,
+    say,
+  );
 }

@@ -1,11 +1,11 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { ExportOptions, InspectApi, ScreenShot, TabStatus } from "../src/core/protocol";
-import { figmaTarget, targets } from "./browser";
+import { figmaTarget } from "./browser";
 import { bundle, SRC } from "./bundle";
 import { figma, type Session } from "./cdp";
 import { swapIn, write } from "./fs";
-import type { AuditReport, BuiltDesign, FileRef, PageRef, Screen, TabInfo } from "./result";
+import type { AuditReport, FileRef, PageRef, Screen } from "./result";
 import { Problem, screenFiles } from "./shared";
 import { fileKeyOf } from "./target";
 
@@ -129,36 +129,13 @@ export async function withWrite<T, R>(
   }
 }
 
+export const pageSourceOf = (page: string | undefined) => (page === undefined ? "current" : "flag");
+
+export const pageSourceLabel = (page: string | undefined) =>
+  page === undefined ? "the file's current page" : "--page";
+
 /** "Ann is" or "Ann, Bo are": who else the file says is in it. */
 export const usersAre = (users: string[]) => `${users.join(", ")} ${users.length === 1 ? "is" : "are"}`;
-
-export function folderOf(dir: string | undefined) {
-  if (!dir) throw new Problem("Name the design's folder, such as ./landing");
-
-  return dir;
-}
-
-export function builtDesign(dir: string): BuiltDesign {
-  const manifest = `${dir}/out/design.json`;
-
-  if (!existsSync(manifest))
-    throw new Problem(
-      `No ${manifest}, which names the design. Run it first: figwright import run ${dir} --file <Figma URL or key>`,
-    );
-
-  return JSON.parse(readFileSync(manifest, "utf8"));
-}
-
-export async function pageTabs(): Promise<TabInfo[]> {
-  const list: TabInfo[] = [];
-
-  for (const t of await targets()) {
-    if (t.type !== "page") continue;
-    list.push({ id: t.id, title: t.title, url: t.url, fileKey: fileKeyOf(t.url) ?? null });
-  }
-
-  return list;
-}
 
 /** `page` names the page a page audit read, which reports every layer on it rather than what figwright built. */
 export function reportAudit(a: AuditReport, say: (line: string) => void, page?: PageRef) {
@@ -227,9 +204,3 @@ export async function exportScreens(
 ): Promise<Screen[]> {
   return writeShotDir(await inspect(s, "screens", design, options), dir, replace, say);
 }
-
-// Figma's own error for negative padding does not point back to negative margins in the source CSS.
-export const explain = (message: string) =>
-  /padding\w* .*expected number to be >= ?0/i.test(message)
-    ? `${message}\nA negative margin in the source page became negative padding. Replace it with padding or absolute positioning, then capture again.`
-    : message;

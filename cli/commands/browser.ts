@@ -1,4 +1,4 @@
-import { closeTabs, launch, openTab, running, stopBrowser } from "../browser";
+import { closeTabs, launch, openTab, running, stopBrowser, targets } from "../browser";
 import { connect, figma, inProgress, type Write } from "../cdp";
 import { write } from "../fs";
 import type {
@@ -8,19 +8,22 @@ import type {
   BrowserStopResult,
   BrowserTabsResult,
   DoctorResult,
+  TabInfo,
 } from "../result";
-import {
-  DEFAULT_WAIT_SECONDS,
-  fileOf,
-  inspect,
-  pageTabs,
-  target,
-  usersAre,
-  waitLog,
-  type CommonFlags,
-} from "../session";
+import { DEFAULT_WAIT_SECONDS, fileOf, inspect, target, usersAre, waitLog, type CommonFlags } from "../session";
 import { Problem } from "../shared";
 import { fileKeyOf, isFigmaFile } from "../target";
+
+async function pageTabs(): Promise<TabInfo[]> {
+  const list: TabInfo[] = [];
+
+  for (const t of await targets()) {
+    if (t.type !== "page") continue;
+    list.push({ id: t.id, title: t.title, url: t.url, fileKey: fileKeyOf(t.url) ?? null });
+  }
+
+  return list;
+}
 
 /** Says what opening `url` did, and returns the warning for a file that `--new-window` left in the tab it was already open in. */
 function reportOpened(url: string, reused: boolean, newWindow: boolean, say: (line: string) => void) {

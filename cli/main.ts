@@ -1,11 +1,9 @@
 #!/usr/bin/env node
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { messageOf, type Snapshot } from "../src/core/snapshot";
-import { buildDesign } from "./bundle";
-import { runCapture } from "./capture";
+import { messageOf } from "../src/core/snapshot";
 import {
   runBrowserClose,
   runBrowserOpen,
@@ -14,23 +12,20 @@ import {
   runBrowserTabs,
   runDoctor,
 } from "./commands/browser";
+import { runEval } from "./commands/edit";
 import {
-  runAuditPage,
-  runExport,
-  runFind,
+  runDesign,
   runImportAudit,
+  runImportCapture,
+  runImportOutline,
   runImportParityCommand,
-  runInspect,
-  runNodeParityCommand,
-  runTree,
-} from "./commands/read";
-import { runDesign, runEval } from "./commands/run";
+  runImportPlugin,
+} from "./commands/import";
+import { runFind, runInspect, runTree } from "./commands/read";
 import { runTokensExport, runTokensImport } from "./commands/tokens";
-import { outline } from "./outline";
-import type { ErrorResult, PluginResult, Result, VersionResult } from "./result";
-import { folderOf, target } from "./session";
+import { runAuditPage, runExport, runNodeParityCommand } from "./commands/verify";
+import type { ErrorResult, Result, VersionResult } from "./result";
 import { Problem } from "./shared";
-import { parseNodeId } from "./target";
 
 const VERSION: string = JSON.parse(readFileSync(resolve(import.meta.dirname, "../package.json"), "utf8")).version;
 
@@ -362,15 +357,7 @@ export const COMMANDS = {
           "figwright import capture ./landing https://example.com",
           "figwright import capture ./landing ./page.html --viewport 1440x900,390x844",
         ],
-        run: ([dir, source], { flags, say }) =>
-          runCapture(
-            folderOf(dir),
-            source,
-            flags.viewport ?? "1440x900",
-            flags.embed === undefined ? undefined : parseNodeId(flags.embed),
-            () => target(flags, "import capture", false),
-            say,
-          ),
+        run: ([dir, source], { flags, say }) => runImportCapture(dir, source, flags, say),
       },
       outline: {
         kind: "leaf",
@@ -381,14 +368,7 @@ export const COMMANDS = {
         details:
           "Prints the captured snapshot in <dir>/snapshot.json as a compact tree of tags, classes, tokens, and distinct icon SVG fragments to write spec match rules against.",
         examples: ["figwright import outline ./landing --depth 4"],
-        async run([dir], { flags }) {
-          const file = `${folderOf(dir)}/snapshot.json`;
-
-          if (!existsSync(file))
-            throw new Problem(`No ${file}. Capture the page first: figwright import capture ${dir} <url>`);
-          const snapshot: Snapshot = JSON.parse(readFileSync(file, "utf8"));
-          console.log(outline(snapshot, flags.depth ? Number(flags.depth) : undefined));
-        },
+        run: async ([dir], { flags }) => runImportOutline(dir, flags),
       },
       run: {
         kind: "leaf",
@@ -433,11 +413,7 @@ export const COMMANDS = {
         summary: "Bundle <dir> to an offline script and Figma development plugin",
         details: "Bundles <dir>/index.ts to <dir>/out/<folder>.js and <dir>/out/plugin/ without executing it locally.",
         examples: ["figwright import plugin ./landing"],
-        async run([typed]): Promise<PluginResult> {
-          const { dir, files } = await buildDesign(folderOf(typed));
-
-          return { command: "import plugin", ok: true, dir, warnings: [], files };
-        },
+        run: ([typed]) => runImportPlugin(typed),
       },
     },
   },

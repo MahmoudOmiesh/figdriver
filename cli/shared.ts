@@ -5,6 +5,9 @@ export class Problem extends Error {}
 /** How many of a command's mutually exclusive flags were passed. */
 export const chosen = (...on: boolean[]) => on.filter(Boolean).length;
 
+export const maxMismatchOf = (flags: { "max-mismatch"?: string }) =>
+  flags["max-mismatch"] === undefined ? undefined : Number(flags["max-mismatch"]);
+
 /** A design named but absent from the file is an error, so an empty audit never reads as a clean one. */
 export function auditReport(audit: Audit, design: string | null, found = audit.owners.length > 0): AuditReport {
   if (design && !audit.owners.length)
