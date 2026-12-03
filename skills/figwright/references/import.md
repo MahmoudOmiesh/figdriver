@@ -2,25 +2,25 @@
 
 ```bash
 export FIGWRIGHT_FILE="<link>"
-npx figwright capture ./landing https://example.com
-npx figwright outline ./landing
-npx figwright run ./landing
-npx figwright parity ./landing
+npx figwright import capture ./landing https://example.com
+npx figwright import outline ./landing
+npx figwright import run ./landing
+npx figwright import parity ./landing
 ```
 
-1. `capture` renders a URL or local HTML file at `1440x900` into `snapshot.json`, images (`assets/` + `assets.gen.ts`), `ref/page.png` (tiled above 8,192px), and a starter `index.ts` (when missing). It runs headless when `figwright browser` is not open, captures `[data-theme]`/`.dark`/`prefers-color-scheme: dark` overrides as color modes, and prints `!` lint warnings for dropped or approximated CSS.
+1. `import capture` renders a URL or local HTML file at `1440x900` into `snapshot.json`, images (`assets/` + `assets.gen.ts`), `ref/page.png` (tiled above 8,192px), and a starter `index.ts` (when missing). It runs headless when the debugging browser is not open, captures `[data-theme]`/`.dark`/`prefers-color-scheme: dark` overrides as color modes, and prints `!` lint warnings for dropped or approximated CSS.
    - **Multiple viewports:** `--viewport 1440x900,768x900,390x844` writes the first size to `./landing` and extra sizes to `./landing/<w>x<h>/`.
-   - **Figma Make embed:** omit the source to capture the open file's `CODE_INSTANCE` (`--embed <node-id>` selects one when several exist). Export `ref/page.png` **before** the first `run` hides it:
+   - **Figma Make embed:** omit the source to capture the open file's `CODE_INSTANCE` (`--embed <node-id>` selects one when several exist). Export `ref/page.png` **before** the first `import run` hides it:
      ```bash
      npx figwright find --type CODE_INSTANCE
-     npx figwright shot ./landing/ref/page.png <id>
+     npx figwright export ./landing/ref/page.png <id>
      ```
-2. `outline` prints the tree of tags, classes, tokens, and an `icons` footer listing every distinct simple icon's `icon="..."` fragment. SVGs tagged `vector, imported in its own colors` import as multi-color vector frames and need no `icons` entry.
+2. `import outline` prints the tree of tags, classes, tokens, and an `icons` footer listing every distinct simple icon's `icon="..."` fragment. SVGs tagged `vector, imported in its own colors` import as multi-color vector frames and need no `icons` entry.
 3. Edit `./landing/index.ts` to define sections, components, variants, booleans, and icons.
-4. `run` builds on a temporary page, places three sections (`Screens`, `Sections`, `Components`) on `--page <name|id>` (or current page), runs `audit`, and exports screens to `<dir>/out/screens/`. When editing post-import, edit instances inside `Screens` (or main components inside `Components`/`Sections`). Use `audit ./landing` to re-check a build (including drafts) and `build` for an offline plugin (`slides: true` targets Figma Slides too).
-5. `parity` exports rebuilt sections at layout bounds, composites transparent areas over their ancestor backdrop, and writes triptychs to `<dir>/out/parity/`. Open every PNG (text-heavy sections typically bottom out at 1–2% from glyph metrics). Pass `--max-mismatch <pct>` to fail above a threshold.
+4. `import run` builds on a temporary page, places three sections (`Screens`, `Sections`, `Components`) on `--page <name|id>` (or current page), runs `import audit`, and exports screens to `<dir>/out/screens/`. When editing post-import, edit instances inside `Screens` (or main components inside `Components`/`Sections`). Use `import audit ./landing` to re-check a build (including drafts) and `import plugin` for an offline plugin (`slides: true` targets Figma Slides too).
+5. `import parity` exports rebuilt sections at layout bounds, composites transparent areas over their ancestor backdrop, and writes triptychs to `<dir>/out/parity/`. Open every PNG (text-heavy sections typically bottom out at 1–2% from glyph metrics). Pass `--max-mismatch <pct>` to fail above a threshold.
 
-To design from scratch, author local HTML following [Authoring rules](#authoring-rules) and capture with `npx figwright capture ./new ./new.html`.
+To design from scratch, author local HTML following [Authoring rules](#authoring-rules) and capture with `npx figwright import capture ./new ./new.html`.
 
 ## Spec format
 

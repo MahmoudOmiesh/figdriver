@@ -22,7 +22,9 @@ for (const design of designs) {
   const name = basename(design);
   await figwright("eval", "scripts/scratch.ts");
   // A run that fails its audit still builds, and that output is what gets recorded.
-  const run = await figwright("run", design).nothrow();
+  const run = await figwright("import", "run", design).nothrow();
   await Bun.write(`${dir}/${name}.json`, (await figwright("tree")).stdout);
-  console.log(`${dir}/${name}.json${run.exitCode ? `  (run exited 1: see \`bun figwright run ${design}\`)` : ""}`);
+  console.log(
+    `${dir}/${name}.json${run.exitCode ? `  (run exited 1: see \`bun figwright import run ${design}\`)` : ""}`,
+  );
 }

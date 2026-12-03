@@ -167,7 +167,7 @@ const state = () =>
     `return { roots: roots().map((n) => n.id), drafts: figma.root.children.filter((p) => p.name === "${DRAFT}" && owner(p) === "${DRAFT}" && p.children.length).map((p) => p.id) };`,
   );
 
-const run = (...flags: string[]) => figwright("run", fixture, "--page", HOME, ...flags);
+const run = (...flags: string[]) => figwright("import", "run", fixture, "--page", HOME, ...flags);
 
 let failed = 0;
 
@@ -372,7 +372,7 @@ try {
   mkdirSync(join(temp, "source"), { recursive: true });
   const sourceHtml = join(temp, "source/index.html");
   writeFileSync(sourceHtml, FIXTURE_HTML);
-  const captured = await figwright("capture", fixture, sourceHtml);
+  const captured = await figwright("import", "capture", fixture, sourceHtml);
 
   if (!captured.ok) throw new Error(`capturing the e2e fixture failed: ${captured.error}`);
   writeFileSync(join(fixture, "index.ts"), FIXTURE_SPEC);
@@ -391,7 +391,7 @@ try {
       const s = figma.createPaintStyle(); s.name = "Untagged"; return [c.id, s.id];`);
 
       const before = await state();
-      const r = await figwright("run", await variant("blank", named("")), "--page", HOME);
+      const r = await figwright("import", "run", await variant("blank", named("")), "--page", HOME);
       const after = await state();
 
       const kept = await tab<boolean>(`
@@ -541,7 +541,7 @@ try {
     const after = await figwright("eval", "-e", "1");
     const idle = await figwright("doctor");
 
-    if (seen?.writing?.command !== "run")
+    if (seen?.writing?.command !== "import run")
       return `doctor did not show the run: ${JSON.stringify(seen?.writing ?? seen?.error)}`;
 
     for (const [what, r] of [
@@ -711,7 +711,7 @@ try {
 
   await check("the same name on another page is refused", async () => {
     const before = await state();
-    const r = await figwright("run", fixture, "--page", "Other");
+    const r = await figwright("import", "run", fixture, "--page", "Other");
     const after = await state();
 
     if (r.outcome !== "refuse-other-page") return `outcome ${r.outcome}`;
@@ -731,9 +731,9 @@ try {
       );
 
       const before = await state();
-      const r = await figwright("run", dir, "--page", HOME);
+      const r = await figwright("import", "run", dir, "--page", HOME);
       const after = await state();
-      const parity = await figwright("parity", dir);
+      const parity = await figwright("import", "parity", dir);
 
       const inDraft = await tab<boolean>(`
       const draft = await node(${JSON.stringify(r.draft?.id)}); const ids = ${JSON.stringify((parity.sections ?? []).map((x) => x.id))};
@@ -816,7 +816,7 @@ try {
       `const made = []; while (figma.root.children.length < 2) { const p = figma.createPage(); p.name = "Other"; made.push(p.id); } return made;`,
     );
 
-    await figwright("run", join(temp, "fallback"), "--page", HOME);
+    await figwright("import", "run", join(temp, "fallback"), "--page", HOME);
     const before = await pages();
     await tab(COUNT_PAGES);
     const r = await run();
@@ -836,7 +836,7 @@ try {
   await check("a run onto a page the file does not have makes its build page into that page", async () => {
     const before = await pages();
     await tab(COUNT_PAGES);
-    const r = await figwright("run", await variant("fresh", named("Fixture Fresh")), "--page", "Fresh");
+    const r = await figwright("import", "run", await variant("fresh", named("Fixture Fresh")), "--page", "Fresh");
     const after = await pages();
 
     const holds =

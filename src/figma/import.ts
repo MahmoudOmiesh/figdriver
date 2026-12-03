@@ -745,8 +745,8 @@ async function importInto(
 
       if (assignments.get(s)?.value !== nested.value) {
         n.swapComponent(v.comp);
-        await override(n, v.el, w, v.paths);
-      } else await override(n, s, w, v.paths);
+        await override(n, v.el, v.el, w, v.paths);
+      } else await override(n, v.el, s, w, v.paths);
 
       return;
     }
@@ -754,14 +754,14 @@ async function importInto(
     if (n.type === "FRAME" || n.type === "RECTANGLE") await restyle(n, s, w);
   }
 
-  async function override(inst: InstanceNode, shown: El, want: El, paths: Map<string, number[]>) {
+  async function override(inst: InstanceNode, main: El, shown: El, want: El, paths: Map<string, number[]>) {
     // A frame main is the instance itself. Other mains wrap their element, which the walk below reaches at path [].
     if (shown.kind === "frame") await restyle(inst, shown, want);
     const optional = optionalIn(assignments.get(want)?.rule);
 
     const visit = async (n: SceneNode): Promise<void> => {
       const path = paths.get(mainIdOf(n.id));
-      const w = path && counterpart(shown, want, path, optional);
+      const w = path && counterpart(main, want, path, optional);
 
       // An optional layer this occurrence leaves out is hidden, through its BOOLEAN property when it has one.
       if (path && !w) {
@@ -773,7 +773,18 @@ async function importInto(
         return;
       }
 
-      if (path && w) await diff(inst, n, at(shown, path), w);
+      if (path && w) {
+        const s = shown === main ? at(main, path) : counterpart(main, shown, path, optional);
+
+        if (!s) {
+          const key = n.componentPropertyReferences?.visible;
+
+          if (key) inst.setProperties({ [key]: true });
+          else n.visible = true;
+        }
+
+        await diff(inst, n, s ?? at(main, path), w);
+      }
 
       if (n.type !== "INSTANCE" && "children" in n) for (const c of n.children) await visit(c);
     };
@@ -799,7 +810,7 @@ async function importInto(
 
     const inst = v.comp.createInstance();
     reached.add(el);
-    await override(inst, v.el, el, v.paths);
+    await override(inst, v.el, v.el, el, v.paths);
 
     return inst;
   }

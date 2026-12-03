@@ -38,7 +38,7 @@ export async function runDesign(
   const dir = folderOf(typed);
   const timeout = Number(flags.timeout ?? 900);
   const wait = flags.wait === true;
-  const tab = await target(flags, "run", true);
+  const tab = await target(flags, "import run", true);
   const { out, files } = await buildDesign(dir);
   const s = await figma(tab, wait, timeout, waitLog);
 
@@ -50,7 +50,7 @@ export async function runDesign(
 
     const imported = await s
       .write<Imported>(
-        "run",
+        "import run",
         async () => {
           status = await inspect(s, "status", flags.page ?? null, true, false);
 
@@ -132,7 +132,7 @@ export async function runDesign(
       ? []
       : await exportScreens(s, `${dir}/out/screens`, owner, {}, true, say).catch((e: Error) => {
           warnings.push(
-            `The screens could not be exported: ${e.message}. The file holds the build as this result says. Retry with figwright export ${dir}/out/screens --file ${file.key}`,
+            `The screens could not be exported: ${e.message}. The file holds the build as this result says. Retry with figwright export ${dir}/out/screens --screens --file ${file.key}`,
           );
 
           return null;
@@ -145,7 +145,7 @@ export async function runDesign(
     if (!screens) say(`✗ ${warnings[warnings.length - 1]}`);
 
     return {
-      command: "run",
+      command: "import run",
       ok: outcome === "replace" && !!screens,
       design: name,
       file,

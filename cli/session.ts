@@ -86,7 +86,7 @@ export function builtDesign(dir: string): BuiltDesign {
 
   if (!existsSync(manifest))
     throw new Problem(
-      `No ${manifest}, which names the design. Run it first: figwright run ${dir} --file <Figma URL or key>`,
+      `No ${manifest}, which names the design. Run it first: figwright import run ${dir} --file <Figma URL or key>`,
     );
 
   return JSON.parse(readFileSync(manifest, "utf8"));

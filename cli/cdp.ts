@@ -382,11 +382,11 @@ const FIGMA_PROBE = `(() => {
 
 const NO_FIGMA_API =
   "The Figma tab has no plugin API: `figma` is undefined. Either the file is still loading, or this account only has view access. " +
-  "If it is view-only, duplicate the file to your drafts (or request edit access) and pass the copy's URL. `figwright shot out/tab.png` shows the tab state.";
+  "If it is view-only, duplicate the file to your drafts (or request edit access) and pass the copy's URL. `figwright browser screenshot out/tab.png` shows the tab state.";
 
 const VIEW_ONLY_ERROR =
   "This Figma file is view-only, so the plugin API (`figma`) is unavailable. " +
-  "Duplicate the file to your drafts (or request edit access) and pass the copy's URL. `figwright shot out/tab.png` can still screenshot the tab.";
+  "Duplicate the file to your drafts (or request edit access) and pass the copy's URL. `figwright browser screenshot out/tab.png` can still screenshot the tab.";
 
 export async function figma(target: Target, wait = false, waitSeconds = 600, onWait?: (line: string) => void) {
   const session = await connect(target);

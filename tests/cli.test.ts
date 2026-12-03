@@ -278,12 +278,16 @@ describe("CLI contract", () => {
       ["__proto__", "--json"],
       ["audit", "--force", "--json"],
       ["audit", "--timeout", "10", "--json"],
-      ["browser", "--force", "--json"],
-      ["capture", "tests/.never", "--viewport", "1440", "--json"],
+      ["browser", "--json"],
+      ["browser", "bogus", "--json"],
+      ["browser", "stop", "--force", "--json"],
+      ["import", "--json"],
+      ["import", "bogus", "--json"],
+      ["import", "capture", "tests/.never", "--viewport", "1440", "--json"],
       ["eval", "-e", "1+1", "--timeout", "0", "--json"],
       ["eval", "-e", "1+1", "--timeout", "-5", "--json"],
       ["eval", "-e", "1+1", "--timeout", "abc", "--json"],
-      ["run", "tests/.never", "--timeout", "Infinity", "--json"],
+      ["import", "run", "tests/.never", "--timeout", "Infinity", "--json"],
     ]) {
       const { stdout, status } = figwright(...args);
       expect(status).toBe(1);
@@ -291,24 +295,41 @@ describe("CLI contract", () => {
     }
 
     const dir = join(import.meta.dirname, ".never");
-    expect(figwright("build", dir, "extra").status).toBe(1);
+    expect(figwright("import", "plugin", dir, "extra").status).toBe(1);
     expect(existsSync(dir)).toBe(false);
   });
 
-  test("supports browser --json and validates eval stdin, node/selection conflicts, and timeout flags", () => {
+  test("supports grouped browser --json, progressive --help, and validates eval/inspect/export flags", () => {
     const stopped = figwright("browser", "stop", "--json");
     expect(stopped.status).toBe(0);
     expect(JSON.parse(stopped.stdout)).toEqual({
-      command: "browser",
+      command: "browser stop",
       ok: true,
       action: "not-running",
-      browser: null,
-      url: null,
-      fileKey: null,
-      tabs: [],
       warnings: [],
       files: [],
     });
+
+    // Progressive help: root help stays concise and per-command help focuses on that leaf/group.
+    const rootHelp = figwright("--help");
+    expect(rootHelp.status).toBe(0);
+    expect(rootHelp.stdout.trim().split(/\s+/).length).toBeLessThanOrEqual(280);
+    expect(rootHelp.stdout).not.toContain("  tree ");
+
+    const evalHelp = figwright("eval", "--help");
+    expect(evalHelp.status).toBe(0);
+    expect(evalHelp.stdout).toContain("fw.replaceText");
+    expect(evalHelp.stdout).toContain("fw.setProps");
+    expect(evalHelp.stdout).not.toContain("Web-to-Figma");
+
+    const importHelp = figwright("import", "--help");
+    expect(importHelp.status).toBe(0);
+    expect(importHelp.stdout).toContain("capture");
+    expect(importHelp.stdout).toContain("plugin");
+
+    const importRunHelp = figwright("import", "run", "--help");
+    expect(importRunHelp.status).toBe(0);
+    expect(importRunHelp.stdout).toContain("Usage: figwright import run");
 
     for (const [args, pattern] of [
       [["eval", "script.js", "-e", "1+1", "--json"], /not both/],
@@ -317,14 +338,17 @@ describe("CLI contract", () => {
       [["inspect", "--node", "1:23", "--selection", "--json"], /at most one/],
       [["inspect", "--node", "1:23", "--page", "Cover", "--json"], /at most one/],
       [["inspect", "--page", "Cover", "--selection", "--json"], /at most one/],
-      [["inspect", "--css", "tokens.css", "--page", "Cover", "--json"], /--css/],
+      [["inspect", "--depth", "2", "--json"], /--node, --page, or --selection/],
       [["inspect", "--node", "not-a-node", "--json"], /not a valid/],
       [["inspect", "--node", "https://www.figma.com/design/AbC123/File", "--json"], /node-id/],
-      [["shot", "out", "--selection", "--node", "1:23", "--json"], /--selection/],
-      [["shot", "out", "1:23", "--selection", "--json"], /--selection/],
-      [["shot", "out", "1:23", "--node", "1:24", "--json"], /not both/],
-      [["shot", "out.png", "bad-id", "--json"], /not a valid/],
-      [["shot", "out", "--node", "bad-id", "--json"], /not a valid/],
+      [["export", "out", "--json"], /Name what to export/],
+      [["export", "out", "--selection", "--node", "1:23", "--json"], /--selection/],
+      [["export", "out", "1:23", "--selection", "--json"], /--selection/],
+      [["export", "out", "1:23", "--node", "1:24", "--json"], /not both/],
+      [["export", "out.png", "--page", "Cover", "--json"], /looks like a single file path/],
+      [["export", "out.png", "--node", "1:23", "--node", "1:24", "--json"], /looks like a single file path/],
+      [["export", "out.png", "bad-id", "--json"], /not a valid/],
+      [["export", "out", "--node", "bad-id", "--json"], /not a valid/],
     ] as const) {
       const { stdout, status } = figwright(...args);
       expect(status).toBe(1);
@@ -352,8 +376,10 @@ describe("CLI contract", () => {
       ["inspect", "--page", "Cover", "--wait", "--json"],
       ["doctor", "--wait", "--json"],
       ["eval", "-e", "1+1", "--read-only", "--wait", "--json"],
-      ["shot", "out", "--selection", "--json"],
-      ["shot", "out.png", "1-23", "--json"],
+      ["export", "out", "--selection", "--json"],
+      ["export", "out.png", "1-23", "--json"],
+      ["export", "out.svg", "--node", "1-23", "--bounds", "layout", "--json"],
+      ["browser", "screenshot", "out/tab.png", "--json"],
     ]) {
       const { stdout, status } = figwright(...args);
       expect(status).toBe(1);
@@ -374,42 +400,43 @@ describe("CLI contract", () => {
     try {
       for (const [args, pattern] of [
         [["find", "--json"], /at least one of --name/],
-        [["find", "--name", "Card", "--node", "1:2", "--page", "Cover", "--json"], /not both/],
-        [["find", "--name", "Card", "--node", "1:2", "--node", "1:3", "--json"], /one --node/],
-        [["find", "--name", "Card", "--node", "bad", "--json"], /not a valid/],
+        [["find", "--name", "Card", "--under", "1:2", "--page", "Cover", "--json"], /at most one scope/],
+        [["find", "--name", "Card", "--all-pages", "--page", "Cover", "--json"], /at most one scope/],
+        [["find", "--name", "Card", "--all-pages", "--under", "1:2", "--json"], /at most one scope/],
+        [["find", "--name", "Card", "--under", "bad", "--json"], /not a valid/],
         [["find", "--name", "Card", "--limit", "0", "--json"], /--limit takes a whole number above 0/],
-        [["find", "--name", "Card", "--css", "x.css", "--json"], /find takes no --css/],
+        [["find", "--name", "Card", "--node", "1:2", "--json"], /find takes no --node/],
         [["inspect", "--node", "1:2", "--include", "prototype,bogus", "--json"], /--include takes .*"bogus"/],
         [["inspect", "--include", "all", "--json"], /--node, --page, or --selection/],
         [["inspect", "--expand-instances", "--json"], /--node, --page, or --selection/],
-        [["inspect", "--collection", "Brand", "--json"], /--css/],
-        [["tokens", "--json"], /Name the action/],
-        [["tokens", "sync", "x.css", "--json"], /Name the action/],
+        [["inspect", "--collection", "Brand", "--json"], /inspect takes no --collection/],
+        [["tokens", "--json"], /Choose a tokens subcommand/],
+        [["tokens", "sync", "x.css", "--json"], /Unknown subcommand/],
         [["tokens", "export", "--json"], /Name the tokens file/],
         [["tokens", "export", "out.css", "--format", "scss", "--json"], /--format takes css, tailwind, dtcg/],
-        [["tokens", "export", "out.css", "--dry-run", "--json"], /--dry-run/],
-        [["tokens", "import", tokens, "--strict", "--json"], /--strict/],
+        [["tokens", "export", "out.css", "--dry-run", "--json"], /tokens export takes no --dry-run/],
+        [["tokens", "import", tokens, "--strict", "--json"], /tokens import takes no --strict/],
+        [["tokens", "import", tokens, "--format", "tailwind", "--json"], /--format takes css, dtcg/],
         [["tokens", "import", join(dir, "missing.css"), "--json"], /No tokens file/],
         [["tokens", "import", empty, "--json"], /holds no color, dimension, or number tokens/],
-        [["tokens", "export", "out.css", "--name", "x", "--json"], /tokens takes no --name/],
+        [["tokens", "export", "out.css", "--name", "x", "--json"], /tokens export takes no --name/],
       ] as const) {
         const { stdout, status } = figwright(...args);
         expect(status).toBe(1);
         expect(JSON.parse(stdout)).toMatchObject({ ok: false, error: expect.stringMatching(pattern) });
       }
 
-      for (const [command, ...args] of [
-        ["find", "--type", "TEXT,INSTANCE", "--page", "all", "--limit", "5", "--json"],
-        ["inspect", "--node", "1:2", "--include", "all", "--expand-instances", "--json"],
-        ["inspect", "--css", join(dir, "out.css"), "--collection", "Brand", "--strict", "--json"],
-        ["tokens", "export", join(dir, "out.json"), "--json"],
-        ["tokens", "import", tokens, "--dry-run", "--json"],
-        ["tokens", "import", tokens, "--file", "AbC123", "--json"],
+      for (const [expectedCmd, ...args] of [
+        ["find", "find", "--type", "TEXT,INSTANCE", "--all-pages", "--limit", "5", "--json"],
+        ["inspect", "inspect", "--node", "1:2", "--include", "all", "--expand-instances", "--json"],
+        ["tokens export", "tokens", "export", join(dir, "out.json"), "--json"],
+        ["tokens import", "tokens", "import", tokens, "--dry-run", "--json"],
+        ["tokens import", "tokens", "import", tokens, "--file", "AbC123", "--json"],
       ]) {
-        const { stdout, status } = figwright(command, ...args);
+        const { stdout, status } = figwright(...args);
         expect(status).toBe(1);
         expect(JSON.parse(stdout)).toMatchObject({
-          command,
+          command: expectedCmd,
           ok: false,
           error: expect.stringMatching(/No debugging browser on port 1/),
         });
@@ -419,7 +446,7 @@ describe("CLI contract", () => {
     }
   });
 
-  test("build bundles without executing the spec and keeps stdout clean under --json", () => {
+  test("import plugin bundles without executing the spec and keeps stdout clean under --json", () => {
     const dir = mkdtempSync(join(tmpdir(), "figwright-loud-"));
 
     try {
@@ -427,9 +454,9 @@ describe("CLI contract", () => {
         join(dir, "index.ts"),
         `import { importDesign } from "figwright";\nconsole.log("spec ran");\nimportDesign({ name: "Loud" } as never);\nthrow new Error("spec ran");\n`,
       );
-      const { stdout, status } = figwright("build", dir, "--json");
+      const { stdout, status } = figwright("import", "plugin", dir, "--json");
       expect(status).toBe(0);
-      expect(JSON.parse(stdout)).toMatchObject({ command: "build", ok: true });
+      expect(JSON.parse(stdout)).toMatchObject({ command: "import plugin", ok: true });
       expect(readFileSync(join(dir, "out", `${basename(dir)}.js`), "utf8")).toContain("spec ran");
       expect(existsSync(join(dir, "out", "design.json"))).toBe(false);
     } finally {
@@ -630,62 +657,90 @@ describe("CLI contract", () => {
       readFileSync(join(root, "skills/figwright/references/import.md"), "utf8"),
     ].join("\n");
 
-    for (const cmd of Object.keys(COMMANDS)) {
+    for (const [cmd, entry] of Object.entries(COMMANDS)) {
       expect(helpText).toContain(`  ${cmd}`);
       expect(readme).toContain(`\`${cmd}\``);
+      expect(skillDocs).toContain(cmd);
 
-      if (cmd !== "tree") expect(skillDocs).toContain(cmd);
+      if (entry.kind === "group") {
+        const groupHelp = usage([cmd]);
+
+        for (const sub of Object.keys(entry.subcommands)) {
+          expect(groupHelp).toContain(`  ${sub}`);
+          expect(usage([cmd, sub])).toContain(`Usage: figwright ${cmd} ${sub}`);
+        }
+      } else {
+        expect(usage([cmd])).toContain(`Usage: figwright ${cmd}`);
+      }
     }
   });
 });
 
-describe("Wave 2b CLI flags", () => {
-  test("validates shot, export, audit, parity, capture, and browser flags before touching the browser", () => {
+describe("Grouped CLI flags", () => {
+  test("validates export, audit, parity, import, and browser flags before touching the browser", () => {
     const dir = mkdtempSync(join(tmpdir(), "fw-flags-"));
     const notPng = join(dir, "ref.txt");
     writeFileSync(notPng, "not a png");
 
     try {
-      for (const [args, pattern] of [
-        [["shot", "out.png", "1:23", "--format", "gif"], /--format takes png, svg, pdf, jpg, not "gif"/],
-        [["shot", "out.png", "1:23", "--format", "svg"], /ends in \.png, but --format is svg/],
-        [["shot", "out.svg", "1:23", "--scale", "2"], /--scale sizes png and jpg exports/],
-        [["shot", "tab.png", "--bounds", "layout"], /need a node id/],
-        [["shot", "tab.jpg"], /need a node id/],
-        [["shot", "out", "--page", "Cover", "--node", "1:2"], /one of a node id, --node, --selection, or --page/],
-        [["shot", "out", "--page", "Cover", "--selection"], /one of a node id/],
-        [["shot", "out", "1:2", "--bounds", "edge"], /--bounds takes render or layout, not "edge"/],
-        [["export", "out", "--format", "webp"], /--format takes png, svg, pdf, jpg/],
-        [["export", "out", "--format", "pdf", "--scale", "2"], /--scale sizes png and jpg/],
-        [["audit", "dir", "--page", "Cover"], /either a design folder or --page/],
-        [["audit", "--ruleset", "strict"], /--ruleset takes run or authored/],
-        [["parity", "--max-mismatch", "101"], /--max-mismatch takes a percentage from 0 to 100/],
-        [["parity", "--max-mismatch=-1"], /--max-mismatch takes a percentage/],
-        [["parity", "dir", "--node", "1:2", "--reference", "r.png"], /either a design folder or --node/],
-        [["parity", "--node", "1:2"], /Pass both/],
-        [["parity", "--reference", "r.png"], /Pass both/],
-        [["parity", "--node", "1:2", "--node", "1:3", "--reference", "r.png"], /one node id/],
-        [["parity", "--node", "1:2", "--reference", join(dir, "missing.png")], /No reference image/],
-        [["parity", "--node", "1:2", "--reference", notPng], /is not a PNG/],
-        [["parity", "--node", "bad", "--reference", notPng], /not a valid/],
-        [["parity", "dir", "--out", "x"], /--out and --bounds go with --node/],
-        [["parity", "dir", "--bounds", "layout"], /--out and --bounds go with --node/],
-        [["capture", "tests/.never", "--viewport", "1440x900,1440x900"], /lists 1440x900 twice/],
+      for (const [expectedCmd, args, pattern] of [
+        ["export", ["export", "out.png", "1:23", "--format", "gif"], /--format takes png, svg, pdf, jpg, not "gif"/],
+        ["export", ["export", "out.png", "1:23", "--format", "svg"], /ends in \.png, but --format is svg/],
+        ["export", ["export", "out.svg", "1:23", "--scale", "2"], /--scale sizes png and jpg exports/],
         [
-          ["capture", "tests/.never", "--viewport", "1440x900,390"],
+          "export",
+          ["export", "out", "--page", "Cover", "--node", "1:2"],
+          /one of a node id, --node, --selection, --page, or --screens/,
+        ],
+        ["export", ["export", "out", "--page", "Cover", "--selection"], /one of a node id/],
+        ["export", ["export", "out", "--screens", "--page", "Cover"], /one of a node id/],
+        ["export", ["export", "out", "1:2", "--bounds", "edge"], /--bounds takes render or layout, not "edge"/],
+        ["export", ["export", "out", "--format", "webp", "--screens"], /--format takes png, svg, pdf, jpg/],
+        ["export", ["export", "out", "--format", "pdf", "--scale", "2", "--screens"], /--scale sizes png and jpg/],
+        ["audit", ["audit", "--ruleset", "strict"], /--ruleset takes run or authored/],
+        ["audit", ["audit", "dir"], /audit takes no arguments/],
+        ["import audit", ["import", "audit", "--page", "Cover"], /import audit takes no --page/],
+        ["parity", ["parity", "1:2"], /Pass both a node id and a reference PNG/],
+        [
+          "parity",
+          ["parity", "1:2", "r.png", "--max-mismatch", "101"],
+          /--max-mismatch takes a percentage from 0 to 100/,
+        ],
+        ["parity", ["parity", "1:2", "r.png", "--max-mismatch=-1"], /--max-mismatch takes a percentage/],
+        ["parity", ["parity", "1:2", join(dir, "missing.png")], /No reference image/],
+        ["parity", ["parity", "1:2", notPng], /is not a PNG/],
+        ["parity", ["parity", "bad", notPng], /not a valid/],
+        ["import parity", ["import", "parity", "dir", "--out", "x"], /import parity takes no --out/],
+        ["import parity", ["import", "parity", "dir", "--bounds", "layout"], /import parity takes no --bounds/],
+        [
+          "import capture",
+          ["import", "capture", "tests/.never", "--viewport", "1440x900,1440x900"],
+          /lists 1440x900 twice/,
+        ],
+        [
+          "import capture",
+          ["import", "capture", "tests/.never", "--viewport", "1440x900,390"],
           /--viewport takes WIDTHxHEIGHT or a comma-separated list/,
         ],
-        [["capture", "tests/.never", "--viewport", "1440x900,390x844"], /Several --viewport sizes need a URL/],
-        [["capture", "tests/.never", "https://example.com", "--embed", "1:2"], /--embed names a Figma Make embed/],
-        [["capture", "tests/.never", "--embed", "bad"], /not a valid/],
-        [["browser", "--new-window"], /--new-window opens a URL/],
-        [["tabs", "--new-window"], /tabs takes no --new-window/],
-        [["export", "--reference", "r.png"], /export takes no --reference/],
+        [
+          "import capture",
+          ["import", "capture", "tests/.never", "--viewport", "1440x900,390x844"],
+          /Several --viewport sizes need a URL/,
+        ],
+        [
+          "import capture",
+          ["import", "capture", "tests/.never", "https://example.com", "--embed", "1:2"],
+          /--embed names a Figma Make embed/,
+        ],
+        ["import capture", ["import", "capture", "tests/.never", "--embed", "bad"], /not a valid/],
+        ["browser open", ["browser", "open", "--new-window"], /--new-window opens a URL/],
+        ["browser tabs", ["browser", "tabs", "--new-window"], /browser tabs takes no --new-window/],
+        ["browser screenshot", ["browser", "screenshot"], /Name the PNG file/],
       ] as const) {
         const { stdout, status } = figwright(...args, "--json");
         expect(status).toBe(1);
         expect(JSON.parse(stdout)).toMatchObject({
-          command: args[0],
+          command: expectedCmd,
           ok: false,
           error: expect.stringMatching(pattern),
         });
@@ -694,19 +749,20 @@ describe("Wave 2b CLI flags", () => {
       const ref = join(dir, "ref.png");
       writeFileSync(ref, PNG.sync.write(new PNG({ width: 2, height: 2 })));
 
-      for (const args of [
-        ["shot", join(dir, "shots"), "--page", "Cover", "--format", "svg", "--bounds", "layout"],
-        ["shot", join(dir, "frame.pdf"), "1:23"],
-        ["export", join(dir, "out"), "--page", "Cover", "--format", "jpg", "--scale", "2", "--bounds", "layout"],
-        ["audit", "--page", "Cover", "--ruleset", "run"],
-        ["parity", "--node", "1-2", "--reference", ref, "--max-mismatch", "1.5", "--bounds", "render"],
-        ["capture", join(dir, "make"), "--embed", "1-2"],
-        ["open", "https://www.figma.com/design/AbC123/File", "--new-window"],
-      ]) {
+      for (const [expectedCmd, args] of [
+        ["export", ["export", join(dir, "shots"), "--page", "Cover", "--format", "svg", "--bounds", "layout"]],
+        ["export", ["export", join(dir, "frame.pdf"), "1:23"]],
+        ["export", ["export", join(dir, "out"), "--screens", "--format", "jpg", "--scale", "2", "--bounds", "layout"]],
+        ["audit", ["audit", "--page", "Cover", "--ruleset", "run"]],
+        ["parity", ["parity", "1-2", ref, "--max-mismatch", "1.5", "--bounds", "render"]],
+        ["import capture", ["import", "capture", join(dir, "make"), "--embed", "1-2"]],
+        ["browser tabs", ["browser", "tabs"]],
+        ["browser close", ["browser", "close", "--duplicates"]],
+      ] as const) {
         const { stdout, status } = figwright(...args, "--json");
         expect(status).toBe(1);
         expect(JSON.parse(stdout)).toMatchObject({
-          command: args[0],
+          command: expectedCmd,
           ok: false,
           error: expect.stringMatching(/No debugging browser on port 1/),
         });
@@ -736,7 +792,7 @@ describe("Wave 2b CLI flags", () => {
     expect(bestOverlap(embed, [])).toBe(-1);
   });
 
-  test("build marks the offline plugin for Figma Slides only when the spec asks for slides", () => {
+  test("import plugin marks the offline plugin for Figma Slides only when the spec asks for slides", () => {
     const dir = mkdtempSync(join(tmpdir(), "figwright-slides-"));
 
     const editors = (spec: string) => {
@@ -744,7 +800,7 @@ describe("Wave 2b CLI flags", () => {
         join(dir, "index.ts"),
         `import { importDesign } from "figwright";\nimportDesign(${spec} as never);\n`,
       );
-      expect(figwright("build", dir, "--json").status).toBe(0);
+      expect(figwright("import", "plugin", dir, "--json").status).toBe(0);
 
       return JSON.parse(readFileSync(join(dir, "out", "plugin", "manifest.json"), "utf8")).editorType;
     };

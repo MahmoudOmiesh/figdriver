@@ -183,7 +183,7 @@ type BrowserVersion = { Browser?: string; webSocketDebuggerUrl?: string };
 
 // Refuses a debugging port another program answers on: the browser must run with figwright's profile, verified via chrome://version.
 async function verify(port: string): Promise<string> {
-  const fix = `Close that program, or set CDP_PORT to a free port and run figwright browser.`;
+  const fix = `Close that program, or set CDP_PORT to a free port and run figwright browser open.`;
   const answer = await (await fetch(`http://127.0.0.1:${port}/json/version`)).text();
   let version: BrowserVersion = {};
 
@@ -243,7 +243,7 @@ async function verifiedBrowserUrl(): Promise<string> {
 
   if (!(await running())) {
     if (verified?.port === port) verified = undefined;
-    throw new Problem(`No debugging browser on port ${port}. Start it with: figwright browser`);
+    throw new Problem(`No debugging browser on port ${port}. Start it with: figwright browser open`);
   }
 
   if (verified?.port !== port) {

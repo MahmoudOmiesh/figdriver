@@ -1,11 +1,19 @@
 import { closeTabs, launch, openTab, running, stopBrowser } from "../browser";
-import { figma, inProgress, type Write } from "../cdp";
-import type { BrowserResult, CloseResult, DoctorResult, OpenResult, TabsResult } from "../result";
+import { connect, figma, inProgress, type Write } from "../cdp";
+import { write } from "../fs";
+import type {
+  BrowserCloseResult,
+  BrowserOpenResult,
+  BrowserScreenshotResult,
+  BrowserStopResult,
+  BrowserTabsResult,
+  DoctorResult,
+} from "../result";
 import { fileOf, inspect, pageTabs, target, waitLog, type CommonFlags } from "../session";
 import { Problem } from "../shared";
 import { fileKeyOf, isFigmaFile } from "../target";
 
-/** Says what opening `url` did, and returns the warning for a file that --new-window left in the tab it was already open in. */
+/** Says what opening `url` did, and returns the warning for a file that `--new-window` left in the tab it was already open in. */
 function reportOpened(url: string, reused: boolean, newWindow: boolean, say: (line: string) => void) {
   const fileKey = fileKeyOf(url) ?? null;
   say(
@@ -24,43 +32,33 @@ function reportOpened(url: string, reused: boolean, newWindow: boolean, say: (li
   return { fileKey, warnings };
 }
 
-export async function runBrowser(
+export async function runBrowserOpen(
   arg: string | undefined,
   newWindow: boolean,
   say: (line: string) => void,
-): Promise<BrowserResult> {
-  if (newWindow && (!arg || arg === "stop")) throw new Problem("--new-window opens a URL. Pass the one to open.");
-
-  if (arg === "stop") {
-    const stopped = await stopBrowser();
-    say(stopped ? "Stopped the debugging browser." : "The debugging browser is not running.");
-
-    return {
-      command: "browser",
-      ok: true,
-      action: stopped ? "stopped" : "not-running",
-      browser: null,
-      url: null,
-      fileKey: null,
-      tabs: [],
-      warnings: [],
-      files: [],
-    };
-  }
+): Promise<BrowserOpenResult> {
+  if (newWindow && !arg) throw new Problem("--new-window opens a URL. Pass the one to open.");
 
   if (await running()) {
     if (arg) {
-      const { reused } = await openTab(arg, newWindow);
+      const { target: tab, reused } = await openTab(arg, newWindow);
+
+      if (isFigmaFile(arg)) {
+        const s = await figma(tab);
+        s.close();
+      }
+
       const tabs = await pageTabs();
       const { fileKey, warnings } = reportOpened(arg, reused, newWindow, say);
 
       return {
-        command: "browser",
+        command: "browser open",
         ok: true,
         action: reused ? "focused" : "opened",
         browser: null,
         url: arg,
         fileKey,
+        reused,
         tabs,
         warnings,
         files: [],
@@ -73,12 +71,13 @@ export async function runBrowser(
     for (const t of tabs) say(`  ${t.title}  ${t.url}`);
 
     return {
-      command: "browser",
+      command: "browser open",
       ok: true,
       action: "running",
       browser: null,
       url: null,
       fileKey: null,
+      reused: false,
       tabs,
       warnings: [],
       files: [],
@@ -92,19 +91,33 @@ export async function runBrowser(
   );
 
   return {
-    command: "browser",
+    command: "browser open",
     ok: true,
     action: "started",
     browser,
     url,
     fileKey: fileKeyOf(url) ?? null,
+    reused: false,
     tabs: [],
     warnings: [],
     files: [],
   };
 }
 
-export async function runTabs(say: (line: string) => void): Promise<TabsResult> {
+export async function runBrowserStop(say: (line: string) => void): Promise<BrowserStopResult> {
+  const stopped = await stopBrowser();
+  say(stopped ? "Stopped the debugging browser." : "The debugging browser is not running.");
+
+  return {
+    command: "browser stop",
+    ok: true,
+    action: stopped ? "stopped" : "not-running",
+    warnings: [],
+    files: [],
+  };
+}
+
+export async function runBrowserTabs(say: (line: string) => void): Promise<BrowserTabsResult> {
   const list = await pageTabs();
   const counts = new Map<string, number>();
 
@@ -112,45 +125,58 @@ export async function runTabs(say: (line: string) => void): Promise<TabsResult> 
   const duplicates = [...counts].flatMap(([k, n]) => (n > 1 ? [k] : []));
 
   const warnings = duplicates.map(
-    (k) => `File ${k} is open in ${counts.get(k)} tabs. Run \`figwright close --duplicates\` before write commands.`,
+    (k) =>
+      `File ${k} is open in ${counts.get(k)} tabs. Run \`figwright browser close --duplicates\` before write commands.`,
   );
 
   for (const tab of list) say(`  ${tab.fileKey ? `${tab.fileKey}  ` : ""}${tab.title}  ${tab.url}`);
 
   for (const w of warnings) say(`! ${w}`);
 
-  return { command: "tabs", ok: true, tabs: list, duplicates, warnings, files: [] };
+  return { command: "browser tabs", ok: true, tabs: list, duplicates, warnings, files: [] };
 }
 
-export async function runOpen(
-  url: string | undefined,
-  newWindow: boolean,
-  say: (line: string) => void,
-): Promise<OpenResult> {
-  if (!url) throw new Problem("Pass a URL to open, such as a Figma file link.");
-  const { target: tab, reused } = await openTab(url, newWindow);
-
-  if (isFigmaFile(url)) {
-    const s = await figma(tab);
-    s.close();
-  }
-
-  const { fileKey, warnings } = reportOpened(url, reused, newWindow, say);
-
-  return { command: "open", ok: true, url, fileKey, reused, warnings, files: [] };
-}
-
-export async function runClose(
+export async function runBrowserClose(
   wanted: string | undefined,
   duplicates: boolean,
   say: (line: string) => void,
-): Promise<CloseResult> {
+): Promise<BrowserCloseResult> {
   const closed = await closeTabs(wanted, duplicates);
 
   if (!closed.length) say("No duplicate tabs to close.");
   else for (const tab of closed) say(`Closed ${tab.fileKey ? `${tab.fileKey}  ` : ""}${tab.title}  ${tab.url}`);
 
-  return { command: "close", ok: true, closed, warnings: [], files: [] };
+  return { command: "browser close", ok: true, closed, warnings: [], files: [] };
+}
+
+export async function runBrowserScreenshot(
+  out: string | undefined,
+  flags: CommonFlags,
+  say: (line: string) => void,
+): Promise<BrowserScreenshotResult> {
+  if (!out) throw new Problem("Name the PNG file to write, such as out/tab.png.");
+  const wait = flags.wait === true;
+  const tab = await target(flags, "browser screenshot", false);
+  const s = await connect(tab);
+
+  try {
+    if (wait) await s.waitIdle(600, waitLog);
+    await s.front();
+
+    const { data } = await s.send<{ data: string }>("Page.captureScreenshot", { format: "png" });
+
+    // The plugin API may be unavailable (for example, a view-only file), so fall back to the tab title.
+    const status =
+      (await s.evaluate("typeof figma")) === "object" ? await inspect(s, "status", null, false, false) : null;
+
+    const file = fileOf(s, status?.file ?? s.target.title.replace(/ – Figma$/, ""));
+    write(out, Buffer.from(data, "base64"));
+    say(out);
+
+    return { command: "browser screenshot", ok: true, file, page: status?.page ?? null, warnings: [], files: [out] };
+  } finally {
+    s.close();
+  }
 }
 
 export async function runDoctor(
@@ -193,13 +219,13 @@ export async function runDoctor(
   else if (!status.users) say("· people   this editor does not say who else is in the file");
 
   if (status.editor === "figma" && status.pageCount >= 3) {
-    say(`· pages    ${status.pageCount} (Figma Starter allows 3; run needs one spare page to stage its build)`);
+    say(`· pages    ${status.pageCount} (Figma Starter allows 3; import run needs one spare page to stage its build)`);
   }
 
   const { owners } = status;
   say(
     owners.length
-      ? `· built    ${owners.join(", ")}. A run of the same name replaces that output only when it is unedited.`
+      ? `· built    ${owners.join(", ")}. An import run of the same name replaces that output only when it is unedited.`
       : "· built    nothing from figwright yet",
   );
 
@@ -210,7 +236,7 @@ export async function runDoctor(
 
   if (currentWrite) {
     warnings.push(
-      `${inProgress(currentWrite)}, is still writing to this file. Wait for it to finish before the next run or eval.`,
+      `${inProgress(currentWrite)}, is still writing to this file. Wait for it to finish before the next write.`,
     );
     say(`! writing  ${warnings[warnings.length - 1]}`);
   } else say("· writing  no figwright write is in progress in this tab");

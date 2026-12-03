@@ -42,7 +42,7 @@ npx figwright eval --read-only -e 'fw.page.children.map((n) => [n.id, n.type, n.
 
 ## Token export and import rules
 
-`npx figwright tokens export <file> [--format css|tailwind|dtcg] [--collection <name|id>] [--strict]` (or `inspect --css <file>`):
+`npx figwright tokens export <file> [--format css|tailwind|dtcg] [--collection <name|id>] [--strict]`:
 
 - Uses a variable's WEB `codeSyntax` (`var(--brand)` or `--brand`) when set; otherwise lowercases and collapses non-alphanumeric runs to `-`. Duplicate slugs keep the first and warn (`--strict` fails).
 - Default mode exports under `:root` (or `@theme` in `tailwind`, with `--color-`, `--radius-`, `--spacing-`, `--text-` prefixes); other modes export under `[data-theme="<slug>"]`.

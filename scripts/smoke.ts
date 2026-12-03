@@ -235,7 +235,7 @@ try {
         );
       }
 
-      sh(`${run} build ./landing`, app);
+      sh(`${run} import plugin ./landing`, app);
 
       for (const file of ["landing.js", "plugin/code.js", "plugin/manifest.json"]) {
         if (!existsSync(join(app, "landing/out", file))) throw new Error(`no landing/out/${file}`);
@@ -277,7 +277,7 @@ try {
 
         try {
           const captured: { ok: boolean; tokens: number; reference: string | null } = JSON.parse(
-            sh(`${run} capture ./captured ./landing/source/index.html --json`, app),
+            sh(`${run} import capture ./captured ./landing/source/index.html --json`, app),
           );
 
           if (!captured.ok || captured.tokens < 1 || !captured.reference || !existsSync(join(app, captured.reference)))

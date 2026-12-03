@@ -433,7 +433,7 @@ async function captureInto(
 
     if (reference) {
       files.push(reference);
-      say(`${reference}  the page as the browser drew it, for \`figwright parity ${dir}\``);
+      say(`${reference}  the page as the browser drew it, for \`figwright import parity ${dir}\``);
     }
 
     const skippedImages = skipped.map(({ url, reason }) => ({ url: stable(url), reason }));
@@ -448,7 +448,7 @@ async function captureInto(
 
     if (spec) {
       files.push(spec);
-      say(`${spec}  a starter spec. Next: figwright outline ${dir}, then fill in its sections and components`);
+      say(`${spec}  a starter spec. Next: figwright import outline ${dir}, then fill in its sections and components`);
     }
 
     return {
@@ -524,7 +524,7 @@ export async function runCapture(
     const [first] = captured;
 
     return {
-      command: "capture",
+      command: "import capture",
       ok: true,
       dir,
       source: source ?? "Figma Make embed",

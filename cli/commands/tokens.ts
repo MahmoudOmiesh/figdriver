@@ -7,16 +7,23 @@ import { fileOf, inspect, target, waitLog, withFigma, type CommonFlags } from ".
 import { Problem } from "../shared";
 import { exportTokens, parseTokensFile, previewImport, type TokenFormat } from "../tokens";
 
-type TokensFlags = CommonFlags & { format?: string; collection?: string; strict?: boolean; "dry-run"?: boolean };
+const EXPORT_FORMATS: readonly TokenFormat[] = ["css", "tailwind", "dtcg"];
+const IMPORT_FORMATS: readonly ("css" | "dtcg")[] = ["css", "dtcg"];
 
-const FORMATS: TokenFormat[] = ["css", "tailwind", "dtcg"];
-
-/** --format, else dtcg for a .json file and css for any other. */
-function formatOf(path: string, typed: string | undefined): TokenFormat {
+function exportFormatOf(path: string, typed: string | undefined): TokenFormat {
   if (typed === undefined) return /\.json$/i.test(path) ? "dtcg" : "css";
-  const format = FORMATS.find((f) => f === typed);
+  const format = EXPORT_FORMATS.find((f) => f === typed);
 
-  if (!format) throw new Problem(`--format takes ${FORMATS.join(", ")}, not "${typed}".`);
+  if (!format) throw new Problem(`--format takes ${EXPORT_FORMATS.join(", ")}, not "${typed}".`);
+
+  return format;
+}
+
+function importFormatOf(path: string, typed: string | undefined): "css" | "dtcg" {
+  if (typed === undefined) return /\.json$/i.test(path) ? "dtcg" : "css";
+  const format = IMPORT_FORMATS.find((f) => f === typed);
+
+  if (!format) throw new Problem(`--format takes ${IMPORT_FORMATS.join(", ")}, not "${typed}".`);
 
   return format;
 }
@@ -27,49 +34,44 @@ function report(summary: TokenImportSummary, dryRun: boolean, say: (line: string
   );
 }
 
-export async function runTokens(
-  action: string | undefined,
+export async function runTokensExport(
   path: string | undefined,
-  flags: TokensFlags,
+  flags: CommonFlags & { format?: string; collection?: string; strict?: boolean },
   say: (line: string) => void,
 ): Promise<TokensResult> {
-  if (action !== "export" && action !== "import")
-    throw new Problem("Name the action: figwright tokens export <out-file>, or figwright tokens import <in-file>.");
+  if (!path) throw new Problem("Name the tokens file to write, such as tokens.css or tokens.json.");
+  const format = exportFormatOf(path, flags.format);
 
-  if (!path) throw new Problem(`Name the tokens file to ${action === "export" ? "write" : "read"}.`);
-  const format = formatOf(path, flags.format);
+  const [file, page, inventory] = await withFigma(
+    flags,
+    "tokens export",
+    async (s, file, page) => [file, page, await inspect(s, "inventory")] as const,
+  );
 
-  if (action === "export") {
-    if (flags["dry-run"]) throw new Problem("--dry-run previews an import. Leave it out of tokens export.");
+  const { text, warnings, count } = exportTokens(inventory.collections, format, {
+    collection: flags.collection,
+    strict: flags.strict,
+  });
 
-    const [file, page, inventory] = await withFigma(
-      flags,
-      "tokens",
-      async (s, file, page) => [file, page, await inspect(s, "inventory")] as const,
-    );
+  write(path, text);
+  say(`${path}  ${count} variables as ${format}`);
 
-    const { text, warnings, count } = exportTokens(inventory.collections, format, {
-      collection: flags.collection,
-      strict: flags.strict,
-    });
+  for (const warning of warnings) say(`! ${warning}`);
 
-    write(path, text);
-    say(`${path}  ${count} variables as ${format}`);
+  return { command: "tokens export", ok: true, action: "export", format, count, file, page, warnings, files: [path] };
+}
 
-    for (const warning of warnings) say(`! ${warning}`);
-
-    return { command: "tokens", ok: true, action, format, count, file, page, warnings, files: [path] };
-  }
-
-  if (flags.strict) throw new Problem("--strict checks an export. Leave it out of tokens import.");
+export async function runTokensImport(
+  path: string | undefined,
+  flags: CommonFlags & { format?: string; collection?: string; "dry-run"?: boolean },
+  say: (line: string) => void,
+): Promise<TokensResult> {
+  if (!path) throw new Problem("Name the tokens file to read, such as tokens.css or tokens.json.");
+  const format = importFormatOf(path, flags.format);
 
   if (!existsSync(path)) throw new Problem(`No tokens file at ${path}.`);
 
-  const { plan, warnings } = parseTokensFile(
-    readFileSync(path, "utf8"),
-    format === "dtcg" ? "dtcg" : "css",
-    flags.collection,
-  );
+  const { plan, warnings } = parseTokensFile(readFileSync(path, "utf8"), format, flags.collection);
 
   if (!plan.variables.length)
     throw new Problem(
@@ -82,7 +84,7 @@ export async function runTokens(
   if (flags["dry-run"]) {
     const [file, page, imported] = await withFigma(
       flags,
-      "tokens",
+      "tokens import",
       async (s, file, page) => [file, page, previewImport(plan, await inspect(s, "inventory"))] as const,
     );
 
@@ -91,9 +93,9 @@ export async function runTokens(
     for (const warning of imported.warnings) say(`! ${warning}`);
 
     return {
-      command: "tokens",
+      command: "tokens import",
       ok: true,
-      action,
+      action: "import",
       format,
       dryRun: true,
       count,
@@ -130,9 +132,9 @@ export async function runTokens(
     for (const warning of imported.warnings) say(`! ${warning}`);
 
     return {
-      command: "tokens",
+      command: "tokens import",
       ok: true,
-      action,
+      action: "import",
       format,
       count,
       imported,

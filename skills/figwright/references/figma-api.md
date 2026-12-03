@@ -49,4 +49,4 @@ Plugin API behaviors that differ from browser or DOM assumptions. Read before wr
 - A page allows one flow starting point per node; replace existing entries in `flowStartingPoints` instead of appending duplicates (adding the first reaction to a top-level frame creates one automatically).
 - Pass the variable's resolved RGB as base color in `setBoundVariableForPaint` (passing black renders black inside instances), and keep translucent paints (`(p.opacity ?? 1) < 1`) raw because Figma renders variable-bound solid paints at 100% opacity inside instances. Use `fw.bindColor` to enforce both automatically.
 - `BACKGROUND_BLUR` requires `blurType`.
-- A Figma Make embed is a `CODE_INSTANCE` node: no `resize` method and iframe screenshots fail, while `exportAsync` (`figwright shot`) succeeds. See [import.md](import.md).
+- A Figma Make embed is a `CODE_INSTANCE` node: no `resize` method and iframe screenshots fail, while `exportAsync` (`figwright export`) succeeds. See [import.md](import.md).

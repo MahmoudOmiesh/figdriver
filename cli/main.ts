@@ -6,12 +6,28 @@ import { parseArgs } from "node:util";
 import type { Snapshot } from "../src/core/snapshot";
 import { buildDesign } from "./bundle";
 import { runCapture } from "./capture";
-import { runBrowser, runClose, runDoctor, runOpen, runTabs } from "./commands/browser";
-import { runAudit, runExport, runFind, runInspect, runParityCommand, runShot, runTree } from "./commands/read";
+import {
+  runBrowserClose,
+  runBrowserOpen,
+  runBrowserScreenshot,
+  runBrowserStop,
+  runBrowserTabs,
+  runDoctor,
+} from "./commands/browser";
+import {
+  runAuditPage,
+  runExport,
+  runFind,
+  runImportAudit,
+  runImportParityCommand,
+  runInspect,
+  runNodeParityCommand,
+  runTree,
+} from "./commands/read";
 import { runDesign, runEval } from "./commands/run";
-import { runTokens } from "./commands/tokens";
+import { runTokensExport, runTokensImport } from "./commands/tokens";
 import { outline } from "./outline";
-import type { BuildResult, ErrorResult, Result, VersionResult } from "./result";
+import type { ErrorResult, PluginResult, Result, VersionResult } from "./result";
 import { folderOf, target } from "./session";
 import { Problem } from "./shared";
 import { parseNodeId } from "./target";
@@ -25,6 +41,8 @@ const OPTIONS = {
   timeout: { type: "string" },
   expression: { type: "string", short: "e" },
   page: { type: "string" },
+  "all-pages": { type: "boolean" },
+  under: { type: "string" },
   json: { type: "boolean" },
   force: { type: "boolean" },
   wait: { type: "boolean" },
@@ -33,7 +51,7 @@ const OPTIONS = {
   "read-only": { type: "boolean", short: "r" },
   node: { type: "string", multiple: true },
   selection: { type: "boolean" },
-  css: { type: "string" },
+  screens: { type: "boolean" },
   include: { type: "string" },
   "expand-instances": { type: "boolean" },
   collection: { type: "string" },
@@ -48,7 +66,6 @@ const OPTIONS = {
   file: { type: "string" },
   bounds: { type: "string" },
   ruleset: { type: "string" },
-  reference: { type: "string" },
   out: { type: "string" },
   "max-mismatch": { type: "string" },
   embed: { type: "string" },
@@ -83,227 +100,436 @@ type ParsedFlags = ReturnType<typeof parse>["values"];
 
 type Flags = Omit<ParsedFlags, "help" | "version">;
 
-type Context = {
-  flags: Flags;
-  say: (line: string) => void;
-};
+type Context = { flags: Flags; say: (line: string) => void };
 
-type Command = {
+export type LeafCommand = {
+  kind: "leaf";
   args: string;
   most: number;
-  flags: (keyof Flags)[];
-  about: string;
+  flags: readonly (keyof Flags)[];
+  summary: string;
+  details: string;
+  writes?: string;
+  examples?: readonly string[];
   run(args: string[], ctx: Context): Promise<Result | void>;
 };
+
+export type GroupCommand = {
+  kind: "group";
+  summary: string;
+  details: string;
+  subcommands: Record<string, LeafCommand>;
+};
+
+export type CommandEntry = LeafCommand | GroupCommand;
 
 const FILE = "[--file <url|key>]";
 
 export const COMMANDS = {
   browser: {
-    args: "[url | stop] [--new-window] [--json]",
-    most: 1,
-    flags: ["new-window", "json"],
-    about:
-      "Start the debugging browser, open or focus a URL if it is already running, or pass `stop` to close it. Log in to Figma once and open the file to work on. " +
-      "--new-window opens the URL in its own window, so agents working on separate files never hide and throttle each other's tabs.",
-    run: ([arg], { flags, say }) => runBrowser(arg, flags["new-window"] === true, say),
-  },
-  tabs: {
-    args: "[--json]",
-    most: 0,
-    flags: ["json"],
-    about: "List open tabs in the debugging browser with their Figma file keys and duplicate-tab warnings.",
-    run: (_, { say }) => runTabs(say),
-  },
-  open: {
-    args: "<url> [--new-window] [--json]",
-    most: 1,
-    flags: ["new-window", "json"],
-    about:
-      "Open a URL in the debugging browser, reusing an existing tab for the same Figma file key. --new-window opens it in a window of its own; a file already open stays in its tab, since write commands refuse a file open twice.",
-    run: ([url], { flags, say }) => runOpen(url, flags["new-window"] === true, say),
-  },
-  close: {
-    args: "[url | key | tab-id] [--duplicates] [--json]",
-    most: 1,
-    flags: ["duplicates", "json"],
-    about: "Close matching tab(s) in the debugging browser, or pass --duplicates to close extra tabs of the same file.",
-    run: ([wanted], { flags, say }) => runClose(wanted, flags.duplicates === true, say),
+    kind: "group",
+    summary: "Manage the debugging Chromium browser, tabs, and window screenshots",
+    details: "Start or stop the isolated Chromium profile, manage open Figma tabs, or screenshot a tab window.",
+    subcommands: {
+      open: {
+        kind: "leaf",
+        args: "[url] [--new-window] [--json]",
+        most: 1,
+        flags: ["new-window", "json"],
+        summary: "Start the debugging browser if needed, or open/focus a URL",
+        details:
+          "Starts the isolated debugging Chromium if it is not running, or opens/focuses the given URL if it is. " +
+          "Reuses an existing tab for the same Figma file key. --new-window opens the URL in its own window so parallel agents working on different files never throttle each other's tabs.",
+        examples: [
+          'figwright browser open "https://www.figma.com/design/<key>/<name>"',
+          'figwright browser open "https://www.figma.com/design/<key>/<name>" --new-window',
+        ],
+        run: ([url], { flags, say }) => runBrowserOpen(url, flags["new-window"] === true, say),
+      },
+      tabs: {
+        kind: "leaf",
+        args: "[--json]",
+        most: 0,
+        flags: ["json"],
+        summary: "List open tabs with Figma file keys and duplicate-tab warnings",
+        details:
+          "Lists every open page tab in the debugging browser, its Figma file key, and warnings for any file open in multiple tabs.",
+        examples: ["figwright browser tabs --json"],
+        run: (_, { say }) => runBrowserTabs(say),
+      },
+      close: {
+        kind: "leaf",
+        args: "[url | key | tab-id] [--duplicates] [--json]",
+        most: 1,
+        flags: ["duplicates", "json"],
+        summary: "Close matching tab(s) or extra duplicate tabs of a file",
+        details:
+          "Closes tabs matching a tab id, URL, or Figma file key. Pass --duplicates to close only extra copies of any file open in more than one tab (write commands refuse duplicate tabs).",
+        examples: ["figwright browser close --duplicates", "figwright browser close <file-key>"],
+        run: ([wanted], { flags, say }) => runBrowserClose(wanted, flags.duplicates === true, say),
+      },
+      stop: {
+        kind: "leaf",
+        args: "[--json]",
+        most: 0,
+        flags: ["json"],
+        summary: "Close the debugging browser",
+        details: "Stops the running figwright debugging browser process cleanly.",
+        examples: ["figwright browser stop"],
+        run: (_, { say }) => runBrowserStop(say),
+      },
+      screenshot: {
+        kind: "leaf",
+        args: `<out.png> ${FILE} [--wait] [--json]`,
+        most: 1,
+        flags: ["file", "wait", "json"],
+        summary: "Capture the visible Figma browser tab window as a PNG",
+        details:
+          "Brings the matched Figma tab to the front and captures a PNG screenshot of the browser window (works even on view-only files where the Plugin API is unavailable). To export Figma layers, use `figwright export`.",
+        examples: ["figwright browser screenshot out/tab.png"],
+        run: ([out], { flags, say }) => runBrowserScreenshot(out, flags, say),
+      },
+    },
   },
   doctor: {
+    kind: "leaf",
     args: `${FILE} [--wait] [--json]`,
     most: 0,
     flags: ["file", "wait", "json"],
-    about: "Check the browser, the Figma file, and edit access, and list who else is in the file. Says what to fix.",
+    summary: "Check browser connection, file edit access, capabilities, and active users",
+    details:
+      "Verifies the debugging browser, matched Figma file, editor capabilities (Design, FigJam, Slides, Dev Mode), page count, other active users in the file, and whether a figwright write is currently running.",
+    examples: ["figwright doctor --json"],
     run: (_, { flags, say }) => runDoctor(VERSION, flags, say),
   },
-  capture: {
-    args: `<dir> [url | file.html[#hash]] [--viewport 1440x900[,390x844...]] [--embed <node-id>] ${FILE} [--json]`,
-    most: 2,
-    flags: ["viewport", "embed", "file", "json"],
-    about:
-      "Save a rendered page as <dir>/snapshot.json and a starter <dir>/index.ts. Runs headless when no debugging browser is up. " +
-      "Several comma-separated --viewport sizes capture the first into <dir> and each other into <dir>/<width>x<height>/. " +
-      "Without a source, captures the Figma Make embed in the open file: --embed names which CODE_INSTANCE when the page holds several.",
-    run: ([dir, source], { flags, say }) =>
-      runCapture(
-        folderOf(dir),
-        source,
-        flags.viewport ?? "1440x900",
-        flags.embed === undefined ? undefined : parseNodeId(flags.embed),
-        () => target(flags, "capture", false),
-        say,
-      ),
-  },
-  outline: {
-    args: "<dir> [--depth n]",
-    most: 1,
-    flags: ["depth"],
-    about:
-      "Print the captured page as a tree of tags and classes, to write the spec's rules against. For the structure as data, read <dir>/snapshot.json.",
-    async run([dir], { flags }) {
-      const file = `${folderOf(dir)}/snapshot.json`;
-
-      if (!existsSync(file)) throw new Problem(`No ${file}. Capture the page first: figwright capture ${dir} <url>`);
-      const snapshot: Snapshot = JSON.parse(readFileSync(file, "utf8"));
-      console.log(outline(snapshot, flags.depth ? Number(flags.depth) : undefined));
-    },
-  },
-  run: {
-    args: "<dir> --file <url|key> [--page name|id] [--force] [--wait] [--timeout 900] [--json]",
-    most: 1,
-    flags: ["file", "page", "force", "wait", "timeout", "json"],
-    about:
-      "Build the design in the Figma file named with --file (or FIGWRIGHT_FILE), on the page named or with that id (created if missing) or else the file's current page, audit it, and export its screens to <dir>/out/screens/. " +
-      "Replaces the previous output of its spec name only when the build is clean, that output is unedited, and every layer, variable and style outside it that uses its components, variables or styles can move to the new ones. " +
-      "Otherwise keeps the build on a draft page, leaves the page as it was, and fails. --force replaces edited or in-use output anyway, but never with a build that has problems. --wait queues behind another running figwright command.",
-    run: ([typed], { flags, say }) => runDesign(typed, flags, say),
-  },
-  audit: {
-    args: `[dir | --page name|id] [--ruleset run|authored] ${FILE} [--wait] [--json]`,
-    most: 1,
-    flags: ["page", "ruleset", "file", "wait", "json"],
-    about:
-      "Check what figwright built on every page of the file, or one design of it (its draft, when the last run kept one): auto layout, text styles, instances, variable-bound colors. Fails when a named design has no output. " +
-      "--page audits every layer on that page, hand-made ones included, with the authored rules by default: no auto layout demands, library instances allowed, any local color variable a token.",
-    run: ([dir], { flags, say }) => runAudit(dir, flags, say),
-  },
-  export: {
-    args: `[dir] [--page name|id] [--format png|svg|pdf|jpg] [--bounds render|layout] [--scale 1] ${FILE} [--wait] [--json]`,
-    most: 1,
-    flags: ["page", "format", "bounds", "scale", "file", "wait", "json"],
-    about:
-      "Save every screen figwright built as a PNG in dir (out/screens/ by default). With --page, exports all top-level and section frames on that page, or every slide of a Slides file. " +
-      "--format picks the file type; --bounds layout clips each export to its node's box, leaving out shadows that paint past it.",
-    run: ([dir = "out/screens"], { flags, say }) => runExport(dir, flags, say),
-  },
-  parity: {
-    args: `<dir> | --node <id|url> --reference <ref.png> [--out out/parity] [--bounds layout|render] [--max-mismatch pct] ${FILE} [--wait] [--json]`,
-    most: 1,
-    flags: ["node", "reference", "out", "bounds", "max-mismatch", "file", "wait", "json"],
-    about:
-      "Diff each rebuilt section against the source page, into <dir>/out/parity/. With --node and --reference, diff any one node, exported at its layout bounds by default, against any PNG, into --out. " +
-      "--max-mismatch fails when a section differs by more than that percentage.",
-    run: ([dir], { flags, say }) => runParityCommand(dir, flags, say),
-  },
-  shot: {
-    args: `<out.png> [node-id] | <out-dir> (--node <id>... | --selection | --page name|id) [--format png|svg|pdf|jpg] [--bounds render|layout] [--scale 1] ${FILE} [--wait] [--json]`,
-    most: 2,
-    flags: ["node", "selection", "page", "format", "bounds", "scale", "file", "wait", "json"],
-    about:
-      "Save one node as a PNG, multiple --node ids, the current --selection, or every top-level and section frame of a --page into a folder in one connection, or the Figma tab when no node is given. " +
-      "--format (or the file's extension) picks png, svg, pdf, or jpg; --bounds layout clips to the node's box, leaving out shadows that paint past it.",
-    run: ([out, id], { flags, say }) => runShot(out, id, flags, say),
-  },
-  eval: {
-    args: "<file.js|ts | -> | -e '<code>' [--bundle] [--read-only] [--wait] [--timeout 600] --file <url|key> [--page name|id] [--json]",
-    most: 1,
-    flags: ["expression", "bundle", "read-only", "wait", "timeout", "file", "page", "json"],
-    about:
-      "Run Plugin API code in the Figma file named with --file (or FIGWRIGHT_FILE). Pass a file, - to read stdin, or -e '<code>'. " +
-      "Plain JS runs in an isolated async scope (top-level await, return, and trailing expressions work; top-level declarations do not persist across runs). " +
-      ".ts files and --bundle modules bundle local imports in-process, invoke `export default` when it is a function, and report errors at their .ts file and line. " +
-      "Scripts get a global `fw` of helpers: find, mainOf, replaceText, setProps, setSlot, placeInstance, bindColor, and page. " +
-      "--read-only (-r) skips the write lock and --file requirement for non-mutating queries (it does not sandbox Figma mutations). --wait queues behind another running figwright command.",
-    run: ([path], { flags }) => runEval(path, flags),
-  },
-  inspect: {
-    args: `[(--node id... | --page name|id | --selection) [--depth 3] [--include sections] [--expand-instances] | --css file [--collection name|id] [--strict]] ${FILE} [--wait] [--json]`,
-    most: 0,
-    flags: [
-      "node",
-      "page",
-      "selection",
-      "depth",
-      "include",
-      "expand-instances",
-      "css",
-      "collection",
-      "strict",
-      "file",
-      "wait",
-      "json",
-    ],
-    about:
-      "Read any Figma, FigJam, or Slides file you can open as JSON: its pages and prototype flows, variables with each mode's value and code syntax, text, paint and effect styles, and components with their properties and ids. " +
-      "--node (repeatable), --page <name|id>, or --selection prints those layers as a tree instead, --depth levels deep; --expand-instances descends into instances, and --include adds prototype, handoff, variables, text-runs, grids, vectors, or all (comma-separated). " +
-      "Stickies, connectors, shapes, tables, and slides always describe themselves. --css writes the color and number variables to a file as CSS custom properties, of one --collection, failing with --strict when any is left out.",
-    run: (_, { flags, say }) => runInspect(flags, say),
-  },
   find: {
-    args: `(--name text | --type TYPE[,TYPE] | --text text | --component name)... [--page name|id|all | --node id] [--limit 50] ${FILE} [--wait] [--json]`,
+    kind: "leaf",
+    args: `(--name <text> | --type <TYPE[,TYPE]> | --text <text> | --component <name>)... [--page <name|id> | --all-pages | --under <node-id>] [--limit 50] ${FILE} [--wait] [--json]`,
     most: 0,
-    flags: ["name", "type", "text", "component", "page", "node", "limit", "file", "wait", "json"],
-    about:
-      "List the layers that match every filter, one per line with id, type, and path: --name, --text (text, sticky, and shape content), and --component (an instance's main) match any part, case aside; --type matches node types exactly. " +
-      "Searches the current page, or --page (all for every page), or under --node, and lists the first --limit matches.",
+    flags: ["name", "type", "text", "component", "page", "all-pages", "under", "limit", "file", "wait", "json"],
+    summary: "Search layers compactly by name, type, text, or component",
+    details:
+      "Lists matching layers one per line with id, type, path, main component, instance property keys (such as Label#1:23), and text content. " +
+      "--name, --text (text, sticky, and shape content), and --component match case-insensitively by substring; --type matches exact Figma node types (comma-separated). " +
+      "Searches the current page by default, or scope with --page, --all-pages, or --under <node-id>. Prefer `find` over `inspect --page` on large pages.",
+    examples: [
+      "figwright find --type INSTANCE --component Button --all-pages",
+      'figwright find --page "Pricing" --type TEXT,INSTANCE',
+      "figwright find --under 1:23 --name Summary",
+    ],
     run: (_, { flags, say }) => runFind(flags, say),
   },
-  tokens: {
-    args: `(export <out-file> [--format css|tailwind|dtcg] [--collection name|id] [--strict] | import <in-file> [--format css|dtcg] [--collection name] [--dry-run]) ${FILE} [--wait] [--json]`,
-    most: 2,
-    flags: ["format", "collection", "strict", "dry-run", "file", "wait", "json"],
-    about:
-      "export writes the color and number variables as CSS custom properties, a Tailwind v4 @theme, or W3C design tokens (dtcg, the default for .json). " +
-      "import upserts a CSS or DTCG file's tokens into the --collection (by default the file's own, or Tokens), adding modes, and writes, so it needs --file or FIGWRIGHT_FILE; --dry-run says what it would change instead.",
-    run: ([action, path], { flags, say }) => runTokens(action, path, flags, say),
+  inspect: {
+    kind: "leaf",
+    args: `[(--node <id>... | --page <name|id> | --selection) [--depth 3] [--include <sections>] [--expand-instances]] ${FILE} [--wait] [--json]`,
+    most: 0,
+    flags: ["node", "page", "selection", "depth", "include", "expand-instances", "file", "wait", "json"],
+    summary: "Read file inventory or narrow layer subtree details",
+    details:
+      "With no target flags: prints the file inventory (pages, prototype flows, variable collections with modes and codeSyntax, styles, and components with property definitions). " +
+      "With --node (repeatable), --page, or --selection: prints layer trees up to --depth levels deep. --expand-instances descends into instances, and --include adds prototype, handoff, variables, text-runs, grids, vectors, or all (comma-separated). " +
+      "Use `find` first to locate specific node ids on large pages; terminal tree dumps above 16 KB print a compact summary unless --json is passed. To export variables as CSS/Tailwind/DTCG, use `figwright tokens export`.",
+    examples: [
+      "figwright inspect --json",
+      "figwright inspect --node 1:23 --include prototype,handoff --expand-instances",
+    ],
+    run: (_, { flags }) => runInspect(flags),
   },
+  tokens: {
+    kind: "group",
+    summary: "Export or import Figma variables as CSS, Tailwind @theme, or W3C DTCG JSON",
+    details: "Sync Figma variable collections to and from CSS custom properties, Tailwind v4 @theme, or W3C DTCG JSON.",
+    subcommands: {
+      export: {
+        kind: "leaf",
+        args: `<out-file> [--format css|tailwind|dtcg] [--collection <name|id>] [--strict] ${FILE} [--wait] [--json]`,
+        most: 1,
+        flags: ["format", "collection", "strict", "file", "wait", "json"],
+        summary: "Write color and number variables to CSS, Tailwind @theme, or DTCG JSON",
+        details:
+          "Exports variable collections as CSS custom properties (:root / [data-theme]), Tailwind v4 @theme, or W3C DTCG JSON (default for .json files). " +
+          "Resolves aliases by variable id and honors WEB codeSyntax. --collection limits to one collection; --strict fails if any variable is skipped or collides.",
+        examples: [
+          "figwright tokens export tokens.css --collection Brand --strict",
+          "figwright tokens export tokens.json --format dtcg --collection Brand",
+        ],
+        run: ([path], { flags, say }) => runTokensExport(path, flags, say),
+      },
+      import: {
+        kind: "leaf",
+        args: `<in-file> [--format css|dtcg] [--collection <name>] [--dry-run] ${FILE} [--wait] [--json]`,
+        most: 1,
+        flags: ["format", "collection", "dry-run", "file", "wait", "json"],
+        summary: "Upsert CSS or W3C DTCG tokens into a Figma variable collection",
+        details:
+          "Reads CSS (:root/@theme/[data-theme]) or W3C DTCG JSON and upserts variables, modes, and aliases into --collection (default: the file's sole collection, or Tokens). " +
+          "Pass --dry-run to preview creates/updates without writing.",
+        writes: "Writes to Figma unless --dry-run is set (requires --file or FIGWRIGHT_FILE).",
+        examples: [
+          "figwright tokens import tokens.css --collection Brand --dry-run",
+          "figwright tokens import tokens.json --collection Brand --file <key>",
+        ],
+        run: ([path], { flags, say }) => runTokensImport(path, flags, say),
+      },
+    },
+  },
+  eval: {
+    kind: "leaf",
+    args: `(<file.js|ts | -> | -e '<code>') [--bundle] [--read-only] [--page <name|id>] [--timeout 600] ${FILE} [--wait] [--json]`,
+    most: 1,
+    flags: ["expression", "bundle", "read-only", "wait", "timeout", "file", "page", "json"],
+    summary: "Run Plugin API JS/TS scripts with global `fw` helpers",
+    details: [
+      "Runs Plugin API code in the matched Figma file (file path, `-` for stdin, or `-e '<code>'`).",
+      "Plain JS runs in an isolated async scope (top-level await, return, and trailing expressions work). .ts files and --bundle modules bundle local imports, call `export default` if it is a function, and map errors back to .ts lines.",
+      "--read-only (-r) skips the write lock and --file requirement for read-only queries (it does not sandbox mutations).",
+      "",
+      "Global `fw` helpers (accept live nodes or node/variable id strings):",
+      "  fw.page                                          Target PageNode (--page or current page)",
+      "  await fw.find(root | null, pred)                 Safe recursive search (skips leaves; null = fw.page)",
+      "  await fw.mainOf(inst)                            Async main component lookup (no deprecation warning)",
+      "  await fw.replaceText(text, next, opts?)          Loads range fonts; { replace: 'old' | /re/ } or { range: [s, e] } preserves mixed spans",
+      "  await fw.setProps(inst, props)                   Calls setProperties(props) using exact #id keys from `find`",
+      "  await fw.setSlot(inst, slotName, fn | null)      Clears and populates a SLOT child (null resets)",
+      "  await fw.placeInstance(comp, parent, opts?)      Appends instance before applying { index, fillX, fillY, props }",
+      "  await fw.bindColor(node, varId, opts?)           Binds opaque solid fill/stroke variable ({ field, index, force })",
+    ].join("\n"),
+    writes: "Writes to Figma unless --read-only (-r) is set (requires --file or FIGWRIGHT_FILE).",
+    examples: [
+      `figwright eval -e 'await fw.replaceText("1:23", "Annual", { replace: "Monthly" })'`,
+      `figwright eval -e 'await fw.setProps("1:40", { "Price#1:3": "$49", "Popular Badge#1:4": true })'`,
+      "figwright eval ./script.ts --page Pricing",
+    ],
+    run: ([path], { flags }) => runEval(path, flags),
+  },
+  export: {
+    kind: "leaf",
+    args: `<out-file> <node-id> | <out-dir> (--node <id>... | --selection | --page <name|id> | --screens) [--format png|svg|pdf|jpg] [--bounds render|layout] [--scale 1] ${FILE} [--wait] [--json]`,
+    most: 2,
+    flags: ["node", "selection", "page", "screens", "format", "bounds", "scale", "file", "wait", "json"],
+    summary: "Export node(s), selection, a page's frames, or built screens as PNG/SVG/PDF/JPG",
+    details:
+      "Exports one node to <out-file>, or exports multiple --node ids, the current --selection, every top-level/section frame of --page (or slides of a Slides file), or figwright-built --screens into <out-dir>. " +
+      "--format (or <out-file>'s extension) selects png, svg, pdf, or jpg. --bounds layout clips to the node's layout box, excluding shadows that paint past it; default is render. --scale applies to png and jpg only.",
+    examples: [
+      "figwright export out/card.svg 1:23 --bounds layout",
+      'figwright export out/screens --page "Cover" --format png --scale 2',
+      "figwright export out/selected --selection",
+    ],
+    run: ([out, id], { flags, say }) => runExport(out, id, flags, say),
+  },
+  parity: {
+    kind: "leaf",
+    args: `<node-id> <reference.png> [--out out/parity] [--bounds layout|render] [--max-mismatch <pct>] ${FILE} [--wait] [--json]`,
+    most: 2,
+    flags: ["out", "bounds", "max-mismatch", "file", "wait", "json"],
+    summary: "Visually diff one Figma node against a reference PNG",
+    details:
+      "Exports <node-id> (at layout bounds by default) and diffs it against <reference.png>, writing a side-by-side triptych into --out. " +
+      "Exits 1 when mismatch exceeds --max-mismatch percent. To diff a web-to-Figma rebuild directory, use `figwright import parity <dir>`.",
+    examples: ["figwright parity 1:23 ref/expected.png --out out/parity --max-mismatch 2"],
+    run: ([nodeId, reference], { flags, say }) => runNodeParityCommand(nodeId, reference, flags, say),
+  },
+  audit: {
+    kind: "leaf",
+    args: `[--page <name|id>] [--ruleset authored|run] ${FILE} [--wait] [--json]`,
+    most: 0,
+    flags: ["page", "ruleset", "file", "wait", "json"],
+    summary: "Audit a page's layers for text styles, variable-bound colors, and layout issues",
+    details:
+      "Audits every layer on --page (or the file's current page) using the `authored` ruleset by default (no auto-layout demands, library instances allowed, any local color variable counts as a token). " +
+      "Pass --ruleset run for strict figwright build rules, or use `figwright import audit` to audit web-to-Figma builds.",
+    examples: ['figwright audit --page "Cover"'],
+    run: (_, { flags, say }) => runAuditPage(flags, say),
+  },
+  import: {
+    kind: "group",
+    summary: "Web-to-Figma rebuild pipeline (capture, outline, run, audit, parity, plugin)",
+    details:
+      "Capture a web page or Figma Make embed, inspect its DOM outline, rebuild it into Figma, and verify parity.",
+    subcommands: {
+      capture: {
+        kind: "leaf",
+        args: `<dir> [url | file.html[#hash]] [--viewport 1440x900[,390x844...]] [--embed <node-id>] ${FILE} [--json]`,
+        most: 2,
+        flags: ["viewport", "embed", "file", "json"],
+        summary: "Capture a URL, HTML file, or Figma Make embed into <dir>/snapshot.json",
+        details:
+          "Renders a URL or local HTML file into <dir>/snapshot.json, assets, <dir>/ref/page.png, and a starter <dir>/index.ts. Runs headless when no debugging browser is up. " +
+          "Comma-separated --viewport sizes write the first to <dir> and extras to <dir>/<w>x<h>/. Omit the source to capture a Figma Make embed (--embed selects one CODE_INSTANCE).",
+        examples: [
+          "figwright import capture ./landing https://example.com",
+          "figwright import capture ./landing ./page.html --viewport 1440x900,390x844",
+        ],
+        run: ([dir, source], { flags, say }) =>
+          runCapture(
+            folderOf(dir),
+            source,
+            flags.viewport ?? "1440x900",
+            flags.embed === undefined ? undefined : parseNodeId(flags.embed),
+            () => target(flags, "import capture", false),
+            say,
+          ),
+      },
+      outline: {
+        kind: "leaf",
+        args: "<dir> [--depth n]",
+        most: 1,
+        flags: ["depth"],
+        summary: "Print a captured page's tag/class tree, tokens, and icons footer",
+        details:
+          "Prints the captured snapshot in <dir>/snapshot.json as a compact tree of tags, classes, tokens, and distinct icon SVG fragments to write spec match rules against.",
+        examples: ["figwright import outline ./landing --depth 4"],
+        async run([dir], { flags }) {
+          const file = `${folderOf(dir)}/snapshot.json`;
+
+          if (!existsSync(file))
+            throw new Problem(`No ${file}. Capture the page first: figwright import capture ${dir} <url>`);
+          const snapshot: Snapshot = JSON.parse(readFileSync(file, "utf8"));
+          console.log(outline(snapshot, flags.depth ? Number(flags.depth) : undefined));
+        },
+      },
+      run: {
+        kind: "leaf",
+        args: `<dir> --file <url|key> [--page <name|id>] [--force] [--wait] [--timeout 900] [--json]`,
+        most: 1,
+        flags: ["file", "page", "force", "wait", "timeout", "json"],
+        summary: "Build a design spec in Figma, audit it, and export its screens",
+        details:
+          "Stages and builds <dir>/index.ts on --page (created if missing) or the current page, audits the output, and exports screens to <dir>/out/screens/. " +
+          "Replaces prior output of the same spec name only when clean, unedited, and every external reference migrates unambiguously; otherwise keeps the build on a draft page and exits 1. --force replaces edited or in-use output, never builds with audit/fallback problems.",
+        writes: "Writes to Figma (requires --file or FIGWRIGHT_FILE).",
+        examples: ['figwright import run ./landing --page "Landing"'],
+        run: ([typed], { flags, say }) => runDesign(typed, flags, say),
+      },
+      audit: {
+        kind: "leaf",
+        args: `[dir] [--ruleset run|authored] ${FILE} [--wait] [--json]`,
+        most: 1,
+        flags: ["ruleset", "file", "wait", "json"],
+        summary: "Audit figwright-built output (every page, or one design folder/draft)",
+        details:
+          "Checks what figwright built on every page of the file, or the named design folder (including its draft page when the last run kept one): auto layout, text styles, instances, and variable-bound colors.",
+        examples: ["figwright import audit ./landing"],
+        run: ([dir], { flags, say }) => runImportAudit(dir, flags, say),
+      },
+      parity: {
+        kind: "leaf",
+        args: `<dir> [--max-mismatch <pct>] ${FILE} [--wait] [--json]`,
+        most: 1,
+        flags: ["max-mismatch", "file", "wait", "json"],
+        summary: "Diff every rebuilt section of <dir> against <dir>/ref/page.png",
+        details:
+          "Exports each rebuilt section at layout bounds, composites transparent areas over its ancestor backdrop, writes triptychs to <dir>/out/parity/, and exits 1 if any section exceeds --max-mismatch.",
+        examples: ["figwright import parity ./landing --max-mismatch 2"],
+        run: ([dir], { flags, say }) => runImportParityCommand(dir, flags, say),
+      },
+      plugin: {
+        kind: "leaf",
+        args: "<dir> [--json]",
+        most: 1,
+        flags: ["json"],
+        summary: "Bundle <dir> to an offline script and Figma development plugin",
+        details: "Bundles <dir>/index.ts to <dir>/out/<folder>.js and <dir>/out/plugin/ without executing it locally.",
+        examples: ["figwright import plugin ./landing"],
+        async run([typed]): Promise<PluginResult> {
+          const { dir, files } = await buildDesign(folderOf(typed));
+
+          return { command: "import plugin", ok: true, dir, warnings: [], files };
+        },
+      },
+    },
+  },
+} satisfies Record<string, CommandEntry>;
+
+const HIDDEN = {
   tree: {
+    kind: "leaf",
     args: `${FILE} [--wait]`,
     most: 0,
     flags: ["file", "wait"],
-    about: "Print everything figwright built as stable JSON, to diff the output of two engine versions.",
+    summary: "Print figwright-built output as stable JSON for engine diffing",
+    details: "Internal engine-pinning helper used by scripts/pin.ts.",
     run: (_, { flags }) => runTree(flags),
   },
-  build: {
-    args: "<dir> [--json]",
-    most: 1,
-    flags: ["json"],
-    about:
-      "Bundle a design to <dir>/out/<folder>.js, and to <dir>/out/plugin/ as a development plugin. The spec runs only in Figma, never on this computer.",
-    async run([typed]): Promise<BuildResult> {
-      const { dir, files } = await buildDesign(folderOf(typed));
+} satisfies Record<string, LeafCommand>;
 
-      return { command: "build", ok: true, dir, warnings: [], files };
-    },
-  },
-} satisfies Record<string, Command>;
+const ROOT_SECTIONS: readonly (readonly [string, readonly (keyof typeof COMMANDS)[]])[] = [
+  ["Connect", ["browser", "doctor"]],
+  ["Read & Tokens", ["find", "inspect", "tokens"]],
+  ["Edit & Verify", ["eval", "export", "parity", "audit"]],
+  ["Web-to-Figma", ["import"]],
+];
 
-export const usage = () =>
-  [
-    `figwright ${VERSION}. Usage: figwright <command> | --version (-v) | --help (-h)`,
+function formatLeaf(fullName: string, leaf: LeafCommand) {
+  const lines = [`Usage: figwright ${fullName}${leaf.args ? ` ${leaf.args}` : ""}`, "", leaf.details];
+
+  if (leaf.writes) lines.push("", leaf.writes);
+
+  if (leaf.examples?.length) {
+    lines.push("", "Examples:", ...leaf.examples.map((ex) => `  ${ex}`));
+  }
+
+  return lines.join("\n");
+}
+
+function formatGroup(name: string, group: GroupCommand) {
+  const subs = Object.entries(group.subcommands);
+  const pad = Math.max(...subs.map(([k]) => k.length)) + 2;
+
+  return [
+    `Usage: figwright ${name} <subcommand> [options]`,
     "",
-    ...Object.entries(COMMANDS).flatMap(([name, c]) => [`  ${`${name} ${c.args}`.trimEnd()}`, `      ${c.about}`]),
+    group.details,
     "",
-    "--file takes a Figma file's URL or key, matched exactly. FIGWRIGHT_FILE does the same. run, eval (without --read-only), and tokens import (without --dry-run) write, so they need one.",
-    "The other commands read, and without one take the only Figma file open in the debugging browser.",
-    "Node ids accept 1:23, 1-23, or a Figma layer URL with ?node-id=... .",
-    "console.* logs from run and eval stream to stderr as [figma] lines.",
-    "Environment: FIGWRIGHT_FILE (default file URL or key), CDP_PORT (default 9333), FIGWRIGHT_BROWSER (Chromium path or 'playwright').",
-    "--json, where a command lists it, prints one JSON object on stdout, and sends the lines for people to stderr.",
-    `${resolve(import.meta.dirname, "../cli/result.ts")} types each object.`,
-    "Exit status 0 means ok: true. Any error, a bad command or flag included, prints { command, ok: false, error } under --json and exits 1.",
+    "Subcommands:",
+    ...subs.map(([sub, leaf]) => `  ${sub.padEnd(pad)}${leaf.summary}`),
+    "",
+    `Run \`figwright ${name} <subcommand> --help\` for flags and examples.`,
   ].join("\n");
+}
+
+export function usage(path: readonly string[] = []): string {
+  const [top, sub] = path;
+
+  if (top) {
+    const entry =
+      new Map<string, CommandEntry>(Object.entries(COMMANDS)).get(top) ??
+      new Map<string, LeafCommand>(Object.entries(HIDDEN)).get(top);
+
+    if (entry?.kind === "leaf") return formatLeaf(top, entry);
+
+    if (entry?.kind === "group") {
+      if (sub) {
+        const leaf = new Map<string, LeafCommand>(Object.entries(entry.subcommands)).get(sub);
+
+        if (leaf) return formatLeaf(`${top} ${sub}`, leaf);
+      }
+
+      return formatGroup(top, entry);
+    }
+  }
+
+  const pad = Math.max(...Object.keys(COMMANDS).map((k) => k.length)) + 2;
+
+  const sections = ROOT_SECTIONS.flatMap(([title, names]) => [
+    title,
+    ...names.map((n) => `  ${n.padEnd(pad)}${COMMANDS[n].summary}`),
+    "",
+  ]);
+
+  return [
+    `figwright ${VERSION}. Usage: figwright <command> [options] | --version (-v) | --help (-h)`,
+    "Run `figwright <command> --help` for flags, defaults, and examples.",
+    "",
+    ...sections,
+    "Global flags (where supported): --file <url|key> (or FIGWRIGHT_FILE), --wait, --json.",
+    "Write commands (`eval` without --read-only, `tokens import` without --dry-run, `import run`) require --file or FIGWRIGHT_FILE.",
+    "Node ids accept 1:23, 1-23, or a Figma layer URL with ?node-id=... .",
+    "Environment: FIGWRIGHT_FILE, CDP_PORT (default 9333), FIGWRIGHT_BROWSER (Chromium path or 'playwright').",
+    `--json prints one JSON object on stdout (typed in ${resolve(import.meta.dirname, "../cli/result.ts")}) and sends logs to stderr. Exit 0 means ok: true.`,
+  ].join("\n");
+}
 
 const emit = process.stdout.write.bind(process.stdout);
 
@@ -322,16 +548,18 @@ function parse() {
       options: OPTIONS,
     });
   } catch (e) {
-    fail(
-      process.argv.slice(2).find((a) => !a.startsWith("-")) ?? "",
-      `${e instanceof Error ? e.message : e}. figwright --help lists every command and its flags.`,
-    );
+    const pos = process.argv.slice(2).filter((a) => !a.startsWith("-"));
+    const first = pos[0] ?? "";
+    const entry = new Map<string, CommandEntry>(Object.entries(COMMANDS)).get(first);
+    const cmd = entry?.kind === "group" && pos[1] && pos[1] in entry.subcommands ? `${first} ${pos[1]}` : first;
+
+    fail(cmd, `${e instanceof Error ? e.message : e}. Run \`figwright ${cmd ? `${cmd} ` : ""}--help\`.`);
   }
 }
 
 async function main() {
   const { values, positionals } = parse();
-  const [name, ...args] = positionals;
+  const [name, ...rest] = positionals;
 
   if (values.json) {
     // Redirect non-result stdout writes to stderr so stdout carries only the single JSON object.
@@ -351,49 +579,93 @@ async function main() {
     process.exit(0);
   }
 
-  if (values.help || (!name && !values.json)) {
+  if (!name) {
+    if (values.json) fail("", "Name a command. Run `figwright --help`.");
     console.log(usage());
     process.exit(0);
   }
 
-  const command = new Map<string, Command>(Object.entries(COMMANDS)).get(name ?? "");
+  const entry =
+    new Map<string, CommandEntry>(Object.entries(COMMANDS)).get(name) ??
+    new Map<string, LeafCommand>(Object.entries(HIDDEN)).get(name);
 
-  if (!command)
+  if (!entry) {
+    if (values.help) {
+      console.log(usage());
+      process.exit(0);
+    }
+
+    fail(name, `Unknown command "${name}". Commands: ${Object.keys(COMMANDS).join(", ")}.`);
+  }
+
+  let fullName = name;
+  let leaf: LeafCommand;
+  let args: string[];
+
+  if (entry.kind === "group") {
+    const [sub, ...subArgs] = rest;
+
+    if (!sub) {
+      if (values.help || !values.json) {
+        console.log(usage([name]));
+        process.exit(0);
+      }
+
+      fail(name, `Choose a ${name} subcommand: ${Object.keys(entry.subcommands).join(", ")}.`);
+    }
+
+    const found = new Map<string, LeafCommand>(Object.entries(entry.subcommands)).get(sub);
+
+    if (!found) {
+      if (values.help) {
+        console.log(usage([name]));
+        process.exit(0);
+      }
+
+      fail(name, `Unknown subcommand "${name} ${sub}". Subcommands: ${Object.keys(entry.subcommands).join(", ")}.`);
+    }
+
+    fullName = `${name} ${sub}`;
+    leaf = found;
+    args = subArgs;
+  } else {
+    leaf = entry;
+    args = rest;
+  }
+
+  if (values.help) {
+    console.log(usage(fullName.split(" ")));
+    process.exit(0);
+  }
+
+  const stray = Object.keys(values).find((flag) => !leaf.flags.some((f) => f === flag));
+
+  if (stray) fail(fullName, `${fullName} takes no --${stray}. Run \`figwright ${fullName} --help\`.`);
+
+  if (args.length > leaf.most) {
     fail(
-      name ?? "",
-      name
-        ? `Unknown command "${name}". The commands: ${Object.keys(COMMANDS).join(", ")}.`
-        : "Name a command. figwright --help lists them.",
-    );
-
-  const stray = Object.keys(values).find((flag) => !command.flags.some((f) => f === flag));
-
-  if (stray) fail(name, `${name} takes no --${stray}. Usage: figwright ${name} ${command.args}`);
-
-  if (args.length > command.most) {
-    fail(
-      name,
-      `${name} takes ${command.most ? `at most ${command.most} argument${command.most > 1 ? "s" : ""}` : "no arguments"}, and got ${args.length}: ${args.map((a) => JSON.stringify(a)).join(" ")}. Usage: figwright ${name} ${command.args}`,
+      fullName,
+      `${fullName} takes ${leaf.most ? `at most ${leaf.most} argument${leaf.most > 1 ? "s" : ""}` : "no arguments"}, and got ${args.length}: ${args.map((a) => JSON.stringify(a)).join(" ")}. Run \`figwright ${fullName} --help\`.`,
     );
   }
 
   for (const [flag, [form, valid]] of VALUES) {
     const value = values[flag];
 
-    if (value !== undefined && !valid(value)) fail(name, `--${flag} takes ${form}, not "${value}".`);
+    if (value !== undefined && !valid(value)) fail(fullName, `--${flag} takes ${form}, not "${value}".`);
   }
 
   const say = (line: string) => (values.json ? console.error : console.log)(line);
 
   try {
-    const result = await command.run(args, { flags: values, say });
+    const result = await leaf.run(args, { flags: values, say });
 
     if (result && values.json) emit(`${JSON.stringify(result, null, 2)}\n`);
 
     if (result && !result.ok) process.exitCode = 1;
   } catch (e) {
     if (!(e instanceof Problem) && !values.json) throw e;
-    fail(name, e instanceof Error ? e.message : String(e));
+    fail(fullName, e instanceof Error ? e.message : String(e));
   }
 }
 

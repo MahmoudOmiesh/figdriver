@@ -21,9 +21,9 @@ Without installing the skill, give your agent this prompt:
 
 ```text
 Use `npx figwright` to work with my Figma file <file URL>.
-Run `npx figwright --help` for commands and flags, and pass `--json` for structured output.
-Start with `npx figwright browser "<file URL>"`, set `FIGWRIGHT_FILE="<file URL>"`, and confirm access with `npx figwright doctor --json`.
-Locate layers with `find` or `inspect`, edit with `eval` (using global `fw` helpers), and export every changed node with `shot` or `export` to inspect the PNGs before finishing.
+Run `npx figwright --help` (and `npx figwright <command> --help`) for flags and examples, and pass `--json` for structured output.
+Start with `npx figwright browser open "<file URL>"`, set `FIGWRIGHT_FILE="<file URL>"`, and confirm access with `npx figwright doctor --json`.
+Locate layers with `find` or `inspect`, edit with `eval` (using global `fw` helpers), and export every changed node with `export` to inspect the PNGs before finishing.
 ```
 
 Commands listing `--json` in `--help` print one JSON object on stdout, typed in [cli/result.ts](https://github.com/MahmoudOmiesh/figwright/blob/main/cli/result.ts). Exit status 0 means `"ok": true`.
@@ -33,7 +33,7 @@ Commands listing `--json` in `--help` print one JSON object on stdout, typed in 
 Requires Node.js 22.1+, a Chromium-based browser, and edit access to a Figma file.
 
 ```bash
-npx figwright browser "<file URL>"
+npx figwright browser open "<file URL>"
 export FIGWRIGHT_FILE="<file URL>"
 npx figwright doctor
 ```
@@ -43,36 +43,36 @@ Log in once in the browser window that opens. Then inspect, search, sync tokens,
 ```bash
 npx figwright inspect
 npx figwright inspect --node 1:23 --include prototype,handoff --expand-instances
-npx figwright find --type INSTANCE --component Button --page all
-npx figwright tokens export tokens.css --collection Brand
+npx figwright find --type INSTANCE --component Button --all-pages
+npx figwright tokens export tokens.css --collection Brand --strict
 npx figwright tokens export tokens.json --format dtcg
 npx figwright tokens import tokens.css --collection Brand --dry-run
 npx figwright eval -e 'await fw.replaceText("1:23", "Ship calmer", { replace: "Ship" })'
 npx figwright eval ./script.ts
-npx figwright shot out/frame.svg 1:23 --bounds layout
-npx figwright shot out/ --page "Cover" --format png
-npx figwright parity --node 1:23 --reference ref.png --max-mismatch 2
+npx figwright export out/frame.svg 1:23 --bounds layout
+npx figwright export out/ --page "Cover" --format png
+npx figwright parity 1:23 ref.png --max-mismatch 2
 npx figwright audit --page "Cover"
 ```
 
 - **Inspect & find:** reads Design, FigJam (stickies, connectors, diagrams, tables), Dev Mode (`devStatus`, annotations, dev resources, `codeSyntax`), and Slides grids; `doctor` reports editor capabilities and page count.
-- **Tokens:** exports CSS custom properties, Tailwind v4 `@theme`, or W3C DTCG JSON with ID-safe alias resolution, and imports CSS/DTCG back into variable collections.
-- **Eval:** injects a global `fw` helper object (`find`, `replaceText`, `setProps`, `setSlot`, `placeInstance`, `bindColor`, `mainOf`, `page`) and maps bundled `.ts` errors back to their `.ts` file and line.
-- **Export & parity:** `shot`/`export` support `png`, `svg`, `pdf`, `jpg` at `render` or `layout` bounds; `parity --node` diffs any node against any reference PNG; `open --new-window` isolates parallel agents in separate windows.
+- **Tokens:** `tokens export` writes CSS custom properties, Tailwind v4 `@theme`, or W3C DTCG JSON with ID-safe alias resolution; `tokens import` upserts CSS/DTCG back into variable collections.
+- **Eval:** injects a global `fw` helper object (`find`, `replaceText`, `setProps`, `setSlot`, `placeInstance`, `bindColor`, `mainOf`, `page`) documented in `figwright eval --help`, and maps bundled `.ts` errors back to their `.ts` file and line.
+- **Export & parity:** `export` outputs `png`, `svg`, `pdf`, or `jpg` at `render` or `layout` bounds for nodes, selection, pages, or built screens; `parity` diffs any node against a reference PNG; `browser open <url> --new-window` isolates parallel agents in separate windows.
 
-Run `npx figwright --help` for every flag, node-id format, `--wait`/`--timeout`, and environment variable. Install locally with `npm install -D figwright` for TypeScript spec types.
+Run `npx figwright --help` and `npx figwright <command> --help` for flags, node-id formats, `--wait`/`--timeout`, and environment variables. Install locally with `npm install -D figwright` for TypeScript spec types.
 
 ## Rebuild a web page in Figma
 
 ```bash
-npx figwright capture ./landing https://example.com
-npx figwright outline ./landing
+npx figwright import capture ./landing https://example.com
+npx figwright import outline ./landing
 # edit ./landing/index.ts to define sections, components, variants, and icons
-npx figwright run ./landing
-npx figwright parity ./landing
+npx figwright import run ./landing
+npx figwright import parity ./landing
 ```
 
-`capture` launches ephemeral headless Chromium when `figwright browser` is not running, supports comma-separated `--viewport 1440x900,390x844` sizes, and captures Figma Make embeds when called with no source (`--embed <node-id>` selects among multiple embeds).
+`import capture` launches ephemeral headless Chromium when the debugging browser is not running, supports comma-separated `--viewport 1440x900,390x844` sizes, and captures Figma Make embeds when called with no source (`--embed <node-id>` selects among multiple embeds).
 
 Rebuilds preserve multi-layer/inset shadows, linear/radial/conic gradients, layer & backdrop blurs, blend modes, per-run font families, strikethrough, links, multi-color vector SVGs, and multi-mode theme variables (`[data-theme]`, `.dark`, `prefers-color-scheme`). Specs also support `booleans`, `renames`, Dev Mode `annotations`, and Figma `slides`.
 
@@ -80,15 +80,20 @@ Reruns replace prior output only when clean, unedited, and every external refere
 
 ## Commands
 
-| Command                                        | Purpose                                                                          |
-| ---------------------------------------------- | -------------------------------------------------------------------------------- |
-| `browser`, `tabs`, `open`, `close`, `doctor`   | Start or stop the browser, manage tabs/windows, and verify file access           |
-| `inspect`, `find`, `tokens`                    | Read layers, search by name/type/text/component, and export/import variables     |
-| `eval`, `shot`, `export`                       | Run Plugin API scripts with `fw` helpers and export PNG, SVG, PDF, or JPG        |
-| `capture`, `outline`, `run`, `parity`, `audit` | Capture a web page or Make embed, rebuild it in Figma, and audit or diff results |
-| `build`, `tree`                                | Bundle an offline plugin or dump stable JSON for engine diffs                    |
+| Command   | Subcommands / Purpose                                                                         |
+| --------- | --------------------------------------------------------------------------------------------- |
+| `browser` | `open`, `tabs`, `close`, `stop`, `screenshot` — manage Chromium, tabs, and window captures    |
+| `doctor`  | Verify browser connection, file edit access, capabilities, active users, and write locks      |
+| `find`    | Compact layer search by `--name`, `--type`, `--text`, `--component` (`--under`/`--all-pages`) |
+| `inspect` | File inventory (pages, variables, styles, components) or narrow node/page layer trees         |
+| `tokens`  | `export`, `import` — sync Figma variables with CSS, Tailwind `@theme`, or W3C DTCG JSON       |
+| `eval`    | Run Plugin API JS/TS scripts with global `fw` helpers                                         |
+| `export`  | Export one node, `--node...`, `--selection`, `--page`, or `--screens` as PNG/SVG/PDF/JPG      |
+| `parity`  | Diff one Figma node against any reference PNG with `--max-mismatch`                           |
+| `audit`   | Audit a page's layers for text styles, variable-bound colors, and layout issues               |
+| `import`  | `capture`, `outline`, `run`, `audit`, `parity`, `plugin` — web-to-Figma rebuild pipeline      |
 
-Run `npx figwright --help` for every flag and environment variable.
+Run `npx figwright <command> --help` for flags and examples.
 
 ## Contributing
 

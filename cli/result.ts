@@ -35,8 +35,8 @@ export type PageRef = { name: string; id: string };
 type Common = { ok: boolean; warnings: string[]; files: string[] };
 
 /**
- * The file and page a command acted on. For run and eval the page is --page's or else the current one, as `pageSource` says; a command
- * that reads every page, such as audit, reports the current page.
+ * The file and page a command acted on. For `import run` and `eval`, the page is `--page`'s or else the current one, as
+ * `pageSource` says; a command that reads every page, such as `import audit`, reports the current page.
  */
 type InFile = { file: FileRef; page: PageRef };
 
@@ -44,7 +44,7 @@ export type Audit = OwnedAudit;
 
 export type AuditReport = Audit & { found: boolean; clean: boolean };
 
-/** What `figwright run` records in <dir>/out/design.json, so the commands that read a build compare the one that run made. */
+/** What `figwright import run` records in <dir>/out/design.json, so `import audit` and `import parity` compare that build. */
 export type BuiltDesign = { name: string; file: string; page: PageRef; owner: string; nodes: string[] };
 
 export type Screen = { name: string; id: string; file: string };
@@ -63,7 +63,7 @@ export type ParitySection = {
   file: string;
 };
 
-/** `writing` is the figwright run or eval still writing to the file from this browser tab, and how many seconds it has run. */
+/** `writing` is the command still writing to the file from this browser tab, and how many seconds it has run. */
 export type DoctorResult = Common &
   InFile & {
     command: "doctor";
@@ -87,9 +87,9 @@ export type CapturedViewport = {
   starter: string | null;
 };
 
-/** The top-level fields describe the first viewport. `viewports` lists every one, and only when --viewport named several. */
+/** The top-level fields describe the first viewport. `viewports` lists every one, and only when `--viewport` named several. */
 export type CaptureResult = Common & {
-  command: "capture";
+  command: "import capture";
   dir: string;
   source: string;
   snapshot: string;
@@ -107,7 +107,7 @@ export type CaptureResult = Common & {
  * and after "failed" `committed` lists each change that stayed. `ok` is true only for "replace" with its screens exported.
  */
 export type RunResult = Common & {
-  command: "run";
+  command: "import run";
   file: FileRef;
   page: RunPage;
   design: string;
@@ -123,23 +123,31 @@ export type RunResult = Common & {
 };
 
 /**
- * `design` is the folder's design, or null for the whole file or a --page audit, whose `page` is the page audited. `ruleset` is the
- * rules applied: `run` for figwright's own output, `authored` for a person's layers.
+ * `design` is the folder's design for `import audit <dir>`, or null for whole-file `import audit` and page `audit`.
+ * `ruleset` is the rules applied: `authored` for `audit`, `run` for `import audit`.
  */
 export type AuditResult = Common &
-  InFile & { command: "audit"; design: string | null; ruleset: AuditRules; audit: AuditReport };
-
-export type ExportResult = Common &
-  InFile & { command: "export"; format: ExportFormat; bounds: ExportBounds; screens: Screen[] };
+  InFile & { command: "audit" | "import audit"; design: string | null; ruleset: AuditRules; audit: AuditReport };
 
 /**
- * `build` is the build compared: the one the last `figwright run` of the folder made, on its page or its draft page. A --node parity
- * compares that one node with `reference` instead, and its `design` and `build` are null. `ok` is false when a section differs by more
- * than `maxMismatch` percent.
+ * `node` is the exported node id when a single node was exported, otherwise null.
+ */
+export type ExportResult = Common &
+  InFile & {
+    command: "export";
+    node: string | null;
+    format: ExportFormat;
+    bounds: ExportBounds;
+    screens: Screen[];
+  };
+
+/**
+ * For `import parity <dir>`, `build` is the build compared on its page or draft page. For `parity <node-id> <ref.png>`,
+ * `design` and `build` are null and `node` is the compared node id. `ok` is false when a section exceeds `maxMismatch` percent.
  */
 export type ParityResult = Common &
   InFile & {
-    command: "parity";
+    command: "parity" | "import parity";
     design: string | null;
     build: BuiltDesign | null;
     node: string | null;
@@ -148,20 +156,9 @@ export type ParityResult = Common &
     sections: ParitySection[];
   };
 
-/** `page` is null when the tab was shot without a node and its plugin API was down, as in a view-only file. */
-export type ShotResult = Common & {
-  command: "shot";
-  file: FileRef;
-  page: PageRef | null;
-  node: string | null;
-  format: ExportFormat;
-  bounds: ExportBounds;
-  screens: Screen[];
-};
-
 export type EvalResult = Common & InFile & { command: "eval"; pageSource: "flag" | "current"; result: unknown };
 
-/** `result` is what `figwright inspect` prints without --json: the file's inventory, or the layers named with --node, --page, or --selection. */
+/** `result` is the file's inventory, or the layers named with `--node`, `--page`, or `--selection`. */
 export type InspectResult = Common & InFile & { command: "inspect"; result: Inventory | Layer[] };
 
 /** `total` counts every match; `matches` holds the first `--limit` of them, and `truncated` says whether that left any out. */
@@ -174,7 +171,7 @@ export type FindResult = Common &
  */
 export type TokensResult = Common &
   InFile & {
-    command: "tokens";
+    command: "tokens export" | "tokens import";
     action: "export" | "import";
     format: "css" | "tailwind" | "dtcg";
     dryRun?: boolean;
@@ -182,44 +179,52 @@ export type TokensResult = Common &
     imported?: TokenImportSummary;
   };
 
-export type BuildResult = Common & { command: "build"; dir: string };
+export type PluginResult = Common & { command: "import plugin"; dir: string };
 
 export type TabInfo = { id: string; title: string; url: string; fileKey: string | null };
 
-export type BrowserResult = Common & {
-  command: "browser";
-  action: "started" | "opened" | "focused" | "running" | "stopped" | "not-running";
+export type BrowserOpenResult = Common & {
+  command: "browser open";
+  action: "started" | "opened" | "focused" | "running";
   browser: string | null;
   url: string | null;
   fileKey: string | null;
+  reused: boolean;
   tabs: TabInfo[];
 };
 
-export type TabsResult = Common & { command: "tabs"; tabs: TabInfo[]; duplicates: string[] };
+export type BrowserTabsResult = Common & { command: "browser tabs"; tabs: TabInfo[]; duplicates: string[] };
 
-export type OpenResult = Common & { command: "open"; url: string; fileKey: string | null; reused: boolean };
+export type BrowserCloseResult = Common & { command: "browser close"; closed: TabInfo[] };
 
-export type CloseResult = Common & { command: "close"; closed: TabInfo[] };
+export type BrowserStopResult = Common & { command: "browser stop"; action: "stopped" | "not-running" };
+
+/** `page` is null when the tab's plugin API was down, as in a view-only file. */
+export type BrowserScreenshotResult = Common & {
+  command: "browser screenshot";
+  file: FileRef;
+  page: PageRef | null;
+};
 
 export type VersionResult = Common & { command: "version"; version: string };
 
 export type ErrorResult = { command: string; ok: false; error: string };
 
 export type Result =
-  | BrowserResult
+  | BrowserOpenResult
+  | BrowserTabsResult
+  | BrowserCloseResult
+  | BrowserStopResult
+  | BrowserScreenshotResult
   | DoctorResult
-  | TabsResult
-  | OpenResult
-  | CloseResult
   | CaptureResult
   | RunResult
   | AuditResult
   | ExportResult
   | ParityResult
-  | ShotResult
   | EvalResult
   | InspectResult
   | FindResult
   | TokensResult
-  | BuildResult
+  | PluginResult
   | VersionResult;

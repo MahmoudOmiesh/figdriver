@@ -4,21 +4,29 @@
 
 ## 0.3.0
 
+### Grouped CLI, progressive help, and unified commands
+
+- Reorganized the CLI into 10 orthogonal top-level commands with per-command and per-subcommand `--help` (shrinking root `--help` from 1,280 to ~206 words and documenting every global `fw.*` helper signature in `figwright eval --help`):
+  - Grouped browser lifecycle under `browser open|tabs|close|stop|screenshot` (replacing `browser`, `open`, `tabs`, `close`, and bare `shot` tab screenshots).
+  - Unified `shot` and `export` into a single `export` command (`export <out-file> <node-id>` or `export <out-dir> --node|--selection|--page|--screens`), removing duplicate export paths.
+  - Grouped the web-to-Figma rebuild pipeline under `import capture|outline|run|audit|parity|plugin` (replacing top-level `capture`, `outline`, `run`, `build`, and dual-mode `audit`/`parity`), leaving top-level `parity <node-id> <reference.png>` and `audit [--page]` with clean single grammars.
+  - Hid internal `tree` from public `--help` (kept callable for `scripts/pin.ts`).
+- Removed duplicate `inspect --css` (use `tokens export`), rejected `--depth` on bare `inspect` inventory, and added a 16 KB terminal overflow guard on non-`--json` `inspect` layer dumps pointing to `find`.
+
 ### Inspect, search, tokens, and multi-product support
 
-- Added `find` to search layers by `--name`, `--type`, `--text`, or `--component` across the current page, a named page, all pages, or a node subtree.
+- Added `find` to search layers by `--name`, `--type`, `--text`, or `--component` across the current page, `--page`, `--all-pages`, or `--under <node-id>`, printing compact paths and instance property keys.
 - Added `inspect --include prototype,handoff,variables,text-runs,grids,vectors|all` and `--expand-instances`, surfacing prototype reactions and flows, Dev Mode `devStatus`/annotations/dev resources/`codeSyntax`, explicit variable modes, styled text runs, layout grids, constraints, vector paths, FigJam stickies/connectors/diagrams/tables, and Slides grids. Routine read commands no longer scan every page for owned roots.
-- Fixed `inspect --css` variable alias resolution by tracking target variable IDs instead of names (preventing cross-collection type collisions), honored WEB `codeSyntax` custom property names, and added `--collection` and `--strict`.
-- Added `tokens export` (CSS custom properties, Tailwind v4 `@theme`, and W3C DTCG JSON) and `tokens import` (CSS and DTCG with `--dry-run`, mode creation, and alias binding).
-- Accepted `/buzz/` and `/site/` file URLs, updated `doctor` to report `pageCount` and editor `capabilities`, and updated `export --page` / `shot --page` for Figma Slides grid order and FigJam sections.
+- Added `tokens export` (CSS custom properties, Tailwind v4 `@theme`, and W3C DTCG JSON with ID-safe alias resolution, WEB `codeSyntax`, `--collection`, and `--strict`) and `tokens import` (CSS and DTCG with `--dry-run`, mode creation, and alias binding).
+- Accepted `/buzz/` and `/site/` file URLs, updated `doctor` to report `pageCount` and editor `capabilities`, and updated `export --page` for Figma Slides grid order and FigJam sections.
 
 ### Eval, export, parity, audit, and browser ops
 
 - Added global `fw` helpers in `eval` (`find`, `mainOf`, `replaceText`, `setProps`, `setSlot`, `placeInstance`, `bindColor`, `page`) and mapped bundled `.ts` error stack traces back to original `.ts` files and lines.
-- Added `--format png|svg|pdf|jpg` and `--bounds render|layout` to `shot` and `export`, plus `shot --page`.
-- Upgraded `parity` to export sections at layout bounds, composite transparent areas over ancestor backdrops, warn on size mismatches, fail past `--max-mismatch <pct>`, and diff any node against any PNG via `parity --node <id> --reference <png>`.
-- Added `audit --page <name|id>` and `--ruleset run|authored`, made `audit <dir>` inspect draft builds consistently with `parity`, and added negative spacing, overlapping auto-layout sibling, and broken prototype link checks.
-- Added comma-separated multi-viewport `capture --viewport`, explicit `capture --embed <node-id>` matching, and `browser`/`open --new-window`.
+- Added `--format png|svg|pdf|jpg` and `--bounds render|layout` to `export`, plus `--screens` for figwright-built screens.
+- Upgraded `import parity` to export sections at layout bounds, composite transparent areas over ancestor backdrops, warn on size mismatches, and fail past `--max-mismatch <pct>`; added top-level `parity <node-id> <reference.png>` to diff any node against any PNG.
+- Added top-level `audit [--page <name|id>] [--ruleset authored|run]`, made `import audit <dir>` inspect draft builds consistently with `import parity`, and added negative spacing, overlapping auto-layout sibling, and broken prototype link checks.
+- Added comma-separated multi-viewport `import capture --viewport`, explicit `import capture --embed <node-id>` matching, and `browser open --new-window`.
 
 ### Web-to-Figma import engine
 
