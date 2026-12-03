@@ -9,6 +9,22 @@ Playwright for Figma. figwright drives Figma, FigJam, and Slides files from the 
 
 It runs Figma's Plugin API in a logged-in Chromium tab over the Chrome DevTools Protocol. You get read and write access to any file you can edit. It needs no API token, paid plan, MCP server, or published plugin.
 
+## Use with a coding agent
+
+Install the agent skill with [skills.sh](https://skills.sh):
+
+```bash
+npx skills add MahmoudOmiesh/figwright
+```
+
+Without the skill, give your agent this prompt:
+
+```text
+Use `npx figwright` on my Figma file <file URL>. Run `npx figwright --help` and `npx figwright <command> --help` for flags.
+Start with `npx figwright browser open "<file URL>"`, set FIGWRIGHT_FILE="<file URL>", and run `npx figwright doctor --json`.
+Locate layers with `find`, edit with `eval` and its `fw` helpers, then `export` every changed node and look at the PNGs.
+```
+
 ## Requirements
 
 - Node.js 22.1+
@@ -62,22 +78,6 @@ npx figwright import parity ./landing
 ```
 
 The rebuild keeps shadows, gradients, blurs, blend modes, mixed fonts, links, multi-color SVGs, and theme modes. A rerun replaces earlier output only when the build is clean and nobody edited that output. Otherwise the new build stays on a draft page.
-
-## Use with a coding agent
-
-Install the agent skill with [skills.sh](https://skills.sh):
-
-```bash
-npx skills add MahmoudOmiesh/figwright
-```
-
-Without the skill, give your agent this prompt:
-
-```text
-Use `npx figwright` on my Figma file <file URL>. Run `npx figwright --help` and `npx figwright <command> --help` for flags.
-Start with `npx figwright browser open "<file URL>"`, set FIGWRIGHT_FILE="<file URL>", and run `npx figwright doctor --json`.
-Locate layers with `find`, edit with `eval` and its `fw` helpers, then `export` every changed node and look at the PNGs.
-```
 
 ## Contributing
 
