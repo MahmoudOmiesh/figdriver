@@ -15,7 +15,7 @@ Run with `npx figwright` (or `pnpm exec figwright`, `yarn figwright`, `bunx figw
 
 ## Inspect, sync tokens, or edit a file
 
-1. Discover targets with `inspect` (inventory, `--page`, `--node`, `--selection`, `--include`, `--expand-instances`) or `find` (`--name`, `--type`, `--text`, `--component`, `--page <name|id|all>`). Prefer `find` over raw `eval` queries when locating nodes.
+1. Locate targets with `find` first (`find --page <name|id|all> --name <text>` or `find --node <id> --type TEXT,INSTANCE` — prints compact ids, paths, and instance property keys without overflowing output). Use `inspect` for file inventory or narrow `--node <id>` detail (reserve `--include` and `--expand-instances` for specific target nodes, not whole screens).
    - Sync variables with `tokens export <file> --format css|tailwind|dtcg` (or `inspect --css`) and `tokens import <file> --collection <name> --dry-run` before writing.
 2. Before any edit:
    - Read [references/recipes.md](references/recipes.md) for `fw` edit helpers and token rules, and [references/figma-api.md](references/figma-api.md) for Plugin API traps.

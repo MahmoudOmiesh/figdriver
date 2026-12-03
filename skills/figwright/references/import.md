@@ -60,7 +60,7 @@ importDesign({
 - `name`: unique owner string for reruns. Give every section and component a unique name.
 - `sections`: top-level parts in order. `screens: true` emits side-by-side frames (`<name>.png`); otherwise one stacked `Landing Page` (`landing-page.png`).
 - `components`: elements sharing a variant value may differ in text, swapped icon, colors, borders, corners, and shadows, and must share child structure and fixed sizes (an icon present on one element and absent on another requires `booleans` or separate variants). Mismatches fall back to plain frames with the exact child/layout difference.
-- `booleans`: `Record<string, Match>` of optional children toggled by a `BOOLEAN` component property. The first occurrence of each variant (the main) must contain the optional child.
+- `booleans`: `Record<string, Match>` of optional children toggled by a `BOOLEAN` component property. The first occurrence of each variant (the main) must contain the optional child; if it does not, split occurrences with that child into their own variant.
 - `text`: placeholder defaults for `TEXT` properties (derived from BEM element names, e.g., `card__title` → `Title`).
 - `icons`: substring of SVG markup from `outline` → icon name. Applies to small single-color SVGs (≤64px, no gradients/text/images); complex SVGs stay full-color vector frames.
 - `font`: primary Figma font family (default `Inter`); secondary families (e.g. monospace `<code>`) keep their own text styles and warn if unavailable in Figma.

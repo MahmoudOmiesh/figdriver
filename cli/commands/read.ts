@@ -439,11 +439,12 @@ export async function runFind(
   for (const m of found.matches) {
     const where = query.page === "all" ? `${m.page} / ` : "";
     const main = m.main ? `  ⟶ ${m.main}` : "";
+    const props = m.properties ? `  ${JSON.stringify(m.properties)}` : "";
 
     const text =
       m.text === undefined ? "" : `  ${JSON.stringify(m.text.length > 60 ? `${m.text.slice(0, 60)}…` : m.text)}`;
 
-    say(`${m.id}  ${m.type}  ${where}${m.path}${main}${text}`);
+    say(`${m.id}  ${m.type}  ${where}${m.path}${main}${props}${text}`);
   }
 
   say(
