@@ -361,7 +361,8 @@ export async function ephemeralTab() {
   try {
     const portFile = join(profile, "DevToolsActivePort");
 
-    for (let i = 0; i < 150 && !failed && !port; i++) {
+    // Cold Chromium startup on slow or freshly provisioned Linux hosts can take over 15s before writing DevToolsActivePort.
+    for (let i = 0; i < 300 && !failed && !port; i++) {
       if (existsSync(portFile)) port = readFileSync(portFile, "utf8").split("\n")[0]?.trim();
 
       if (!port) await sleep(100);
