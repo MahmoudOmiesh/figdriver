@@ -33,8 +33,11 @@ export function fileKeyOf(url: string) {
   return parts[3] === "branch" && parts[4] ? parts[4] : parts[2];
 }
 
+/** A bare file key as typed, or the key of a Figma file URL. */
+const keyOf = (typed: string) => (/^[A-Za-z0-9]+$/.test(typed) ? typed : fileKeyOf(typed));
+
 export function parseFile(typed: string) {
-  const key = /^[A-Za-z0-9]+$/.test(typed) ? typed : fileKeyOf(typed);
+  const key = keyOf(typed);
 
   if (!key)
     throw new Problem(
@@ -143,7 +146,7 @@ export function pickCloseTargets<T extends Pick<Target, "id" | "title" | "url">>
 
   if (byUrl.length) return byUrl;
 
-  const key = /^[A-Za-z0-9]+$/.test(wanted) ? wanted : fileKeyOf(wanted);
+  const key = keyOf(wanted);
   const byKey = key ? tabs.filter((t) => fileKeyOf(t.url) === key) : [];
 
   if (byKey.length) return byKey;

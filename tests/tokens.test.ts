@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { cssOf, exportTokens, parseTokensFile, previewImport } from "../cli/tokens";
+import { exportTokens, parseTokensFile, previewImport } from "../cli/tokens";
 import type { Inventory } from "../src/core/protocol";
 import type { Collection } from "../src/figma/read";
 
@@ -36,7 +36,7 @@ describe("variables as CSS", () => {
   };
 
   test("puts the default mode under :root and each other mode under its data-theme, aliases as var()", () => {
-    expect(cssOf([theme]).css).toBe(
+    expect(exportTokens([theme], "css").text).toBe(
       ":root {\n  --brand-primary-500: #4f46e5;\n  --surface: #ffffff80;\n}\n\n" +
         '[data-theme="dark-contrast"] {\n  --brand-primary-500: #818cf8;\n  --surface: var(--brand-primary-500);\n}\n',
     );
@@ -56,7 +56,7 @@ describe("variables as CSS", () => {
       ],
     };
 
-    const { css, count } = cssOf([theme, sizes]);
+    const { text: css, count } = exportTokens([theme, sizes], "css");
     expect(css).toContain("  --surface: #ffffff80;\n  --space-4: 16px;\n  --radius: 8px;\n  --weight-bold: 700;\n}");
     expect(css).not.toContain("--font");
     expect(css).not.toContain("--flag");
@@ -71,7 +71,7 @@ describe("variables as CSS", () => {
       variables: [variable("brand/primary-500", "COLOR", { Default: "#000000" })],
     };
 
-    const { css, warnings } = cssOf([theme, other]);
+    const { text: css, warnings } = exportTokens([theme, other], "css");
     expect(css).toContain("--brand-primary-500: #4f46e5;");
     expect(css).not.toContain("#000000");
     expect(warnings).toEqual([
@@ -98,11 +98,11 @@ describe("variables as CSS", () => {
       ],
     };
 
-    expect(cssOf([words, brand]).css).toBe(
+    expect(exportTokens([words, brand], "css").text).toBe(
       ":root {\n  --gap: 12px;\n  --size: 4px;\n  --space: var(--gap);\n  --tight: var(--size);\n}\n",
     );
 
-    const { css, warnings } = cssOf([words, brand], { collection: "Brand" });
+    const { text: css, warnings } = exportTokens([words, brand], "css", { collection: "Brand" });
     expect(css).toBe(":root {\n  --space: 12px;\n  --tight: 4px;\n}\n");
     expect(warnings).toEqual([
       "Brand/brand is left out of :root: it aliases Library/Primary, which this file does not hold, such as a library's variable.",
@@ -134,7 +134,7 @@ describe("aliases that share a name across collections", () => {
   };
 
   test("never points a color's var() at the number that took its property, and inlines the color instead", () => {
-    const { css, warnings } = cssOf([numbers, colors, semantic]);
+    const { text: css, warnings } = exportTokens([numbers, colors, semantic], "css");
     expect(css).toBe(":root {\n  --brand: 4px;\n  --accent: #ff0000;\n}\n");
     expect(warnings).toEqual(["Colors/brand is left out of :root: --brand already holds another variable."]);
   });
@@ -145,7 +145,7 @@ describe("aliases that share a name across collections", () => {
       variables: [variable("accent", "COLOR", { Default: { alias: "brand" } })],
     };
 
-    expect(cssOf([numbers, colors, legacy]).css).toContain("--accent: #ff0000;");
+    expect(exportTokens([numbers, colors, legacy], "css").text).toContain("--accent: #ff0000;");
   });
 
   test("exports both under the properties their WEB code syntax names, and aliases the color's", () => {
@@ -154,17 +154,19 @@ describe("aliases that share a name across collections", () => {
       variables: [{ ...colors.variables[0], codeSyntax: { WEB: "var(--color-brand)" } }],
     };
 
-    const { css, warnings } = cssOf([numbers, named, semantic]);
+    const { text: css, warnings } = exportTokens([numbers, named, semantic], "css");
     expect(css).toBe(":root {\n  --brand: 4px;\n  --color-brand: #ff0000;\n  --accent: var(--color-brand);\n}\n");
     expect(warnings).toEqual([]);
   });
 
   test("--strict fails on a variable left out, and --collection takes a name or an id and rejects any other", () => {
-    expect(() => cssOf([numbers, colors, semantic], { strict: true })).toThrow(/--strict: Colors\/brand is left out/);
-    expect(cssOf([numbers, colors, semantic], { collection: "c3", strict: true }).css).toBe(
+    expect(() => exportTokens([numbers, colors, semantic], "css", { strict: true })).toThrow(
+      /--strict: Colors\/brand is left out/,
+    );
+    expect(exportTokens([numbers, colors, semantic], "css", { collection: "c3", strict: true }).text).toBe(
       ":root {\n  --accent: #ff0000;\n}\n",
     );
-    expect(() => cssOf([numbers], { collection: "Nope" })).toThrow(
+    expect(() => exportTokens([numbers], "css", { collection: "Nope" })).toThrow(
       /no variable collection named "Nope".*"Numbers" \(c1\)/,
     );
   });

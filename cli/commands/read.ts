@@ -20,7 +20,7 @@ import {
   writeShotDir,
   type CommonFlags,
 } from "../session";
-import { auditReport, Problem } from "../shared";
+import { auditReport, chosen, Problem } from "../shared";
 import { parseNodeId } from "../target";
 
 const FORMATS: readonly ExportFormat[] = ["png", "svg", "pdf", "jpg"];
@@ -123,10 +123,7 @@ export async function runExport(
       "Name the output file (with a node id) or output folder (with --node, --selection, --page, or --screens).",
     );
 
-  const hasNode = !!id || !!flags.node?.length;
-
-  const targets =
-    Number(hasNode) + Number(!!flags.selection) + Number(flags.page !== undefined) + Number(!!flags.screens);
+  const targets = chosen(!!id || !!flags.node?.length, !!flags.selection, flags.page !== undefined, !!flags.screens);
 
   if (targets === 0)
     throw new Problem(
@@ -226,6 +223,9 @@ export async function runExport(
   };
 }
 
+const maxMismatchOf = (flags: { "max-mismatch"?: string }) =>
+  flags["max-mismatch"] === undefined ? undefined : Number(flags["max-mismatch"]);
+
 export async function runNodeParityCommand(
   nodeId: string | undefined,
   reference: string | undefined,
@@ -236,14 +236,13 @@ export async function runNodeParityCommand(
     throw new Problem("Pass both a node id and a reference PNG: figwright parity <node-id> <reference.png>");
 
   const id = parseNodeId(nodeId);
-  const max = flags["max-mismatch"] === undefined ? undefined : Number(flags["max-mismatch"]);
   const options: ExportOptions = { bounds: flags.bounds === "render" ? "render" : "layout" };
 
   return runNodeParity(
     id,
     reference,
     flags.out ?? "out/parity",
-    max,
+    maxMismatchOf(flags),
     () =>
       withFigma(flags, "parity", async (s, file, page) => {
         const [shot] = await inspect(s, "nodes", [id], options, false);
@@ -259,7 +258,7 @@ export async function runImportParityCommand(
   flags: CommonFlags & { "max-mismatch"?: string },
   say: (line: string) => void,
 ): Promise<ParityResult> {
-  const max = flags["max-mismatch"] === undefined ? undefined : Number(flags["max-mismatch"]);
+  const max = maxMismatchOf(flags);
   const dir = folderOf(typed);
   const build = builtDesign(dir);
 
@@ -325,16 +324,15 @@ export async function runInspect(
     json?: boolean;
   },
 ): Promise<InspectResult | void> {
-  const layered = !!flags.node?.length || !!flags.selection || flags.page !== undefined;
+  const targets = chosen(!!flags.node?.length, !!flags.selection, flags.page !== undefined);
+  const layered = targets > 0;
 
   if ((flags.depth !== undefined || flags.include !== undefined || flags["expand-instances"]) && !layered)
     throw new Problem(
       "--depth, --include, and --expand-instances describe layers. Pass them with --node, --page, or --selection.",
     );
 
-  const targetsCount = Number(!!flags.node?.length) + Number(!!flags.selection) + Number(flags.page !== undefined);
-
-  if (targetsCount > 1) throw new Problem("Pass at most one of --node, --page, or --selection.");
+  if (targets > 1) throw new Problem("Pass at most one of --node, --page, or --selection.");
 
   const nodeIds = flags.node?.map(parseNodeId) ?? [];
   const depth = Number(flags.depth ?? 3);
@@ -393,9 +391,8 @@ export async function runFind(
   if ([flags.name, flags.type, flags.text, flags.component].every((x) => x === undefined))
     throw new Problem("Pass at least one of --name, --type, --text, or --component to find layers by.");
 
-  const scopes = Number(flags.under !== undefined) + Number(flags.page !== undefined) + Number(!!flags["all-pages"]);
-
-  if (scopes > 1) throw new Problem("Pass at most one scope: --page, --all-pages, or --under.");
+  if (chosen(flags.under !== undefined, flags.page !== undefined, !!flags["all-pages"]) > 1)
+    throw new Problem("Pass at most one scope: --page, --all-pages, or --under.");
 
   const query: FindQuery = {
     page: flags["all-pages"] ? "all" : flags.page,

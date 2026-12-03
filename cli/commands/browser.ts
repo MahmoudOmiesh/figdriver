@@ -9,7 +9,16 @@ import type {
   BrowserTabsResult,
   DoctorResult,
 } from "../result";
-import { fileOf, inspect, pageTabs, target, waitLog, type CommonFlags } from "../session";
+import {
+  DEFAULT_WAIT_SECONDS,
+  fileOf,
+  inspect,
+  pageTabs,
+  target,
+  usersAre,
+  waitLog,
+  type CommonFlags,
+} from "../session";
 import { Problem } from "../shared";
 import { fileKeyOf, isFigmaFile } from "../target";
 
@@ -160,7 +169,7 @@ export async function runBrowserScreenshot(
   const s = await connect(tab);
 
   try {
-    if (wait) await s.waitIdle(600, waitLog);
+    if (wait) await s.waitIdle(DEFAULT_WAIT_SECONDS, waitLog);
     await s.front();
 
     const { data } = await s.send<{ data: string }>("Page.captureScreenshot", { format: "png" });
@@ -185,7 +194,7 @@ export async function runDoctor(
   say: (line: string) => void,
 ): Promise<DoctorResult> {
   const wait = flags.wait === true;
-  const s = await figma(await target(flags, "doctor", false), wait, 600, waitLog);
+  const s = await figma(await target(flags, "doctor", false), wait, DEFAULT_WAIT_SECONDS, waitLog);
 
   const [status, currentWrite] = await Promise.all([
     inspect(s, "status"),
@@ -208,12 +217,9 @@ export async function runDoctor(
 
   if (status.me) say(`· account  ${status.me}`);
 
-  const warnings =
-    status.users && status.users.length > 0
-      ? [
-          `${status.users.join(", ")} ${status.users.length === 1 ? "is" : "are"} in the file. Their edits can collide with a run.`,
-        ]
-      : [];
+  const warnings = status.users?.length
+    ? [`${usersAre(status.users)} in the file. Their edits can collide with a run.`]
+    : [];
 
   if (warnings.length) say(`! people   ${warnings[0]}`);
   else if (!status.users) say("· people   this editor does not say who else is in the file");

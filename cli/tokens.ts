@@ -188,17 +188,6 @@ function render(blocks: Map<string | null, Map<string, string>>, root: string) {
   return [...blocks].flatMap(([mode, block]) => (block.size ? [ruleOf(selectorOf(mode, root), block)] : [])).join("\n");
 }
 
-/**
- * One rule per mode: the default mode under `:root`, any other under `[data-theme="<mode>"]`. A variable exports as the property its
- * WEB code syntax names, else as its slugged name. An alias becomes `var(--…)`, or its target's value when the CSS does not declare the
- * target. A variable with no CSS form is left out and named in `warnings`.
- */
-export function cssOf(collections: Collection[], options: TokenOptions = {}) {
-  const { blocks, warnings, count } = declarations(collections, options, false);
-
-  return { css: render(blocks, ":root"), warnings, count };
-}
-
 type Json = string | number | boolean | null | undefined | Json[] | Group;
 
 type Group = { [key: string]: Json };
@@ -285,7 +274,12 @@ function dtcgOf(collections: Collection[], options: TokenOptions) {
   return { text: `${JSON.stringify(root, null, 2)}\n`, warnings, count };
 }
 
-/** The file's color and number variables as CSS custom properties, a Tailwind v4 theme, or W3C design tokens. */
+/**
+ * The file's color and number variables as CSS custom properties, a Tailwind v4 theme, or W3C design tokens. CSS writes one rule per
+ * mode: the default mode under `:root`, any other under `[data-theme="<mode>"]`. A variable exports as the property its WEB code
+ * syntax names, else as its slugged name. An alias becomes `var(--…)`, or its target's value when the CSS does not declare the
+ * target. A variable with no CSS form is left out and named in `warnings`.
+ */
 export function exportTokens(collections: Collection[], format: TokenFormat, options: TokenOptions = {}) {
   if (format === "dtcg") return dtcgOf(collections, options);
   const { blocks, warnings, count } = declarations(collections, options, format === "tailwind");

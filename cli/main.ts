@@ -3,7 +3,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import type { Snapshot } from "../src/core/snapshot";
+import { messageOf, type Snapshot } from "../src/core/snapshot";
 import { buildDesign } from "./bundle";
 import { runCapture } from "./capture";
 import {
@@ -455,6 +455,18 @@ const HIDDEN = {
   },
 } satisfies Record<string, LeafCommand>;
 
+const ENTRIES = new Map<string, CommandEntry>([...Object.entries(COMMANDS), ...Object.entries(HIDDEN)]);
+
+/** The command `positionals` name: its full name, its group if it is one, and the leaf when one is named. */
+function resolveCommand([top = "", sub = ""]: readonly string[]) {
+  const entry = ENTRIES.get(top);
+
+  if (entry?.kind !== "group") return { name: top, leaf: entry };
+  const leaf = new Map(Object.entries(entry.subcommands)).get(sub);
+
+  return { name: leaf ? `${top} ${sub}` : top, group: entry, leaf };
+}
+
 const ROOT_SECTIONS: readonly (readonly [string, readonly (keyof typeof COMMANDS)[]])[] = [
   ["Connect", ["browser", "doctor"]],
   ["Read & Tokens", ["find", "inspect", "tokens"]],
@@ -491,25 +503,11 @@ function formatGroup(name: string, group: GroupCommand) {
 }
 
 export function usage(path: readonly string[] = []): string {
-  const [top, sub] = path;
+  const { name, group, leaf } = resolveCommand(path);
 
-  if (top) {
-    const entry =
-      new Map<string, CommandEntry>(Object.entries(COMMANDS)).get(top) ??
-      new Map<string, LeafCommand>(Object.entries(HIDDEN)).get(top);
+  if (leaf) return formatLeaf(name, leaf);
 
-    if (entry?.kind === "leaf") return formatLeaf(top, entry);
-
-    if (entry?.kind === "group") {
-      if (sub) {
-        const leaf = new Map<string, LeafCommand>(Object.entries(entry.subcommands)).get(sub);
-
-        if (leaf) return formatLeaf(`${top} ${sub}`, leaf);
-      }
-
-      return formatGroup(top, entry);
-    }
-  }
+  if (group) return formatGroup(name, group);
 
   const pad = Math.max(...Object.keys(COMMANDS).map((k) => k.length)) + 2;
 
@@ -549,12 +547,9 @@ function parse() {
       options: OPTIONS,
     });
   } catch (e) {
-    const pos = process.argv.slice(2).filter((a) => !a.startsWith("-"));
-    const first = pos[0] ?? "";
-    const entry = new Map<string, CommandEntry>(Object.entries(COMMANDS)).get(first);
-    const cmd = entry?.kind === "group" && pos[1] && pos[1] in entry.subcommands ? `${first} ${pos[1]}` : first;
+    const { name } = resolveCommand(process.argv.slice(2).filter((a) => !a.startsWith("-")));
 
-    fail(cmd, `${e instanceof Error ? e.message : e}. Run \`figwright ${cmd ? `${cmd} ` : ""}--help\`.`);
+    fail(name, `${messageOf(e)}. Run \`figwright ${name ? `${name} ` : ""}--help\`.`);
   }
 }
 
@@ -586,58 +581,25 @@ async function main() {
     process.exit(0);
   }
 
-  const entry =
-    new Map<string, CommandEntry>(Object.entries(COMMANDS)).get(name) ??
-    new Map<string, LeafCommand>(Object.entries(HIDDEN)).get(name);
+  const { name: fullName, group, leaf } = resolveCommand(positionals);
+  const [sub] = rest;
 
-  if (!entry) {
-    if (values.help) {
-      console.log(usage());
-      process.exit(0);
-    }
-
-    fail(name, `Unknown command "${name}". Commands: ${Object.keys(COMMANDS).join(", ")}.`);
-  }
-
-  let fullName = name;
-  let leaf: LeafCommand;
-  let args: string[];
-
-  if (entry.kind === "group") {
-    const [sub, ...subArgs] = rest;
-
-    if (!sub) {
-      if (values.help || !values.json) {
-        console.log(usage([name]));
-        process.exit(0);
-      }
-
-      fail(name, `Choose a ${name} subcommand: ${Object.keys(entry.subcommands).join(", ")}.`);
-    }
-
-    const found = new Map<string, LeafCommand>(Object.entries(entry.subcommands)).get(sub);
-
-    if (!found) {
-      if (values.help) {
-        console.log(usage([name]));
-        process.exit(0);
-      }
-
-      fail(name, `Unknown subcommand "${name} ${sub}". Subcommands: ${Object.keys(entry.subcommands).join(", ")}.`);
-    }
-
-    fullName = `${name} ${sub}`;
-    leaf = found;
-    args = subArgs;
-  } else {
-    leaf = entry;
-    args = rest;
-  }
-
-  if (values.help) {
-    console.log(usage(fullName.split(" ")));
+  if (values.help || (group && !sub && !values.json)) {
+    console.log(usage(positionals));
     process.exit(0);
   }
+
+  if (!leaf) {
+    if (!group) fail(name, `Unknown command "${name}". Commands: ${Object.keys(COMMANDS).join(", ")}.`);
+    const subs = Object.keys(group.subcommands).join(", ");
+
+    fail(
+      name,
+      sub ? `Unknown subcommand "${name} ${sub}". Subcommands: ${subs}.` : `Choose a ${name} subcommand: ${subs}.`,
+    );
+  }
+
+  const args = group ? rest.slice(1) : rest;
 
   const stray = Object.keys(values).find((flag) => !leaf.flags.some((f) => f === flag));
 
@@ -666,7 +628,7 @@ async function main() {
     if (result && !result.ok) process.exitCode = 1;
   } catch (e) {
     if (!(e instanceof Problem) && !values.json) throw e;
-    fail(fullName, e instanceof Error ? e.message : String(e));
+    fail(fullName, messageOf(e));
   }
 }
 

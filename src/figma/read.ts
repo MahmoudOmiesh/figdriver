@@ -13,6 +13,7 @@ import type {
   Value,
 } from "../core/protocol";
 import { round } from "../core/snapshot";
+import { componentFullName } from "./owned";
 
 export type { Collection, Value };
 
@@ -412,7 +413,6 @@ export async function layers(
 
     const padding = "layoutMode" in n ? [n.paddingTop, n.paddingRight, n.paddingBottom, n.paddingLeft].map(round) : [];
     const main = n.type === "INSTANCE" ? await n.getMainComponentAsync() : undefined;
-    const set = main?.parent?.type === "COMPONENT_SET" ? main.parent : null;
 
     const values =
       n.type === "INSTANCE" ? Object.entries(n.componentProperties).map(([key, p]) => [key, p.value] as const) : [];
@@ -505,7 +505,7 @@ export async function layers(
           : undefined,
       main: main
         ? {
-            name: set ? `${set.name}/${main.name}` : main.name,
+            name: componentFullName(main),
             id: main.id,
             remote: main.remote || undefined,
           }
@@ -551,13 +551,6 @@ const has = (value: string | undefined, part: string | undefined) =>
 export const propertyValues = (n: InstanceNode) =>
   Object.fromEntries(Object.entries(n.componentProperties).map(([key, p]) => [key, p.value]));
 
-async function mainName(n: InstanceNode) {
-  const main = await n.getMainComponentAsync();
-  const set = main?.parent?.type === "COMPONENT_SET" ? main.parent : null;
-
-  return main ? (set ? `${set.name}/${main.name}` : main.name) : undefined;
-}
-
 /**
  * Layers matching every filter of `query`, in document order: under `node`, on `page` (or every page for "all"), or else on the current
  * page. Only the first `limit` (50 by default) are described; `total` counts them all.
@@ -598,7 +591,8 @@ export async function findNodes(query: FindQuery): Promise<FindResults> {
   let total = 0;
 
   for (const n of candidates) {
-    const main = n.type === "INSTANCE" ? await mainName(n) : undefined;
+    const component = n.type === "INSTANCE" ? await n.getMainComponentAsync() : null;
+    const main = component ? componentFullName(component) : undefined;
 
     if (query.component !== undefined && !has(main, query.component)) continue;
     total++;

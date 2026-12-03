@@ -1,23 +1,16 @@
 import { existsSync, readFileSync } from "node:fs";
-import type { InspectApi } from "../../src/core/protocol";
 import { buildDesign, bundleEval } from "../bundle";
-import { figma } from "../cdp";
 import { wrapEval } from "../eval";
 import { write } from "../fs";
+import type { TabStatus } from "../../src/core/protocol";
+import type { Session } from "../cdp";
 import type { BuiltDesign, EvalResult, Imported, RunResult } from "../result";
-import {
-  explain,
-  exportScreens,
-  fileOf,
-  folderOf,
-  inspect,
-  reportAudit,
-  target,
-  waitLog,
-  type CommonFlags,
-} from "../session";
+import { explain, exportScreens, folderOf, reportAudit, usersAre, withWrite, type CommonFlags } from "../session";
 import { auditReport, Problem } from "../shared";
 import { fileKeyOf } from "../target";
+
+const DEFAULT_RUN_TIMEOUT = 900;
+const DEFAULT_EVAL_TIMEOUT = 600;
 
 // Starts the single run queued by the spec so a spec calling importDesign zero or multiple times writes nothing.
 const START = `(() => {
@@ -28,6 +21,10 @@ const START = `(() => {
   return slot.calls[0]();
 })()`;
 
+const pageSourceOf = (page: string | undefined) => (page === undefined ? "current" : "flag");
+
+const pageSourceLabel = (page: string | undefined) => (page === undefined ? "the file's current page" : "--page");
+
 type RunFlags = CommonFlags & { page?: string; force?: boolean; timeout?: string };
 
 export async function runDesign(
@@ -36,135 +33,115 @@ export async function runDesign(
   say: (line: string) => void,
 ): Promise<RunResult> {
   const dir = folderOf(typed);
-  const timeout = Number(flags.timeout ?? 900);
-  const wait = flags.wait === true;
-  const tab = await target(flags, "import run", true);
   const { out, files } = await buildDesign(dir);
-  const s = await figma(tab, wait, timeout, waitLog);
+  const pageSource = pageSourceOf(flags.page);
+  const warnings: string[] = [];
 
-  try {
-    const pageSource = flags.page === undefined ? "current" : "flag";
-    let status!: Awaited<ReturnType<InspectApi["status"]>>;
-    const warnings: string[] = [];
-    const stopConsole = await s.console((line) => console.error(line));
+  const prepare = async (s: Session, status: TabStatus) => {
+    const where =
+      status.missing === null
+        ? `page "${status.page.name}"`
+        : `page "${status.missing}", which the run makes from its build page`;
 
-    const imported = await s
-      .write<Imported>(
-        "import run",
-        async () => {
-          status = await inspect(s, "status", flags.page ?? null, true, false);
+    say(`Building ${dir} in "${status.file}" (${fileKeyOf(s.target.url)}), ${where} (${pageSourceLabel(flags.page)})`);
 
-          const where =
-            status.missing === null
-              ? `page "${status.page.name}"`
-              : `page "${status.missing}", which the run makes from its build page`;
+    if (status.users?.length)
+      warnings.push(`${usersAre(status.users)} in this file. Edits made during the run can collide with it.`);
 
-          say(
-            `Building ${dir} in "${status.file}" (${fileKeyOf(s.target.url)}), ${where} (${pageSource === "flag" ? "--page" : "the file's current page"})`,
-          );
+    for (const warning of warnings) say(`! ${warning}`);
+    await s.evaluate(
+      `globalThis.figwrightImport = ${JSON.stringify({ force: flags.force === true, page: status.missing ?? undefined, calls: [] })}`,
+    );
+    await s.evaluate(readFileSync(out, "utf8"));
+  };
 
-          if (status.users && status.users.length > 0)
+  return withWrite(
+    flags,
+    "import run",
+    Number(flags.timeout ?? DEFAULT_RUN_TIMEOUT),
+    { page: flags.page, creates: true, console: true, prepare },
+    START,
+    async (s, file, _page, imported: Imported): Promise<RunResult> => {
+      const {
+        design: name,
+        owner,
+        outcome,
+        committed,
+        draft,
+        message,
+        audit: checked,
+        page,
+        output,
+        ...built
+      } = imported;
+
+      const at = draft ?? (page.id === null ? null : { name: page.name, id: page.id });
+
+      if (output.length && at) {
+        const manifest = `${dir}/out/design.json`;
+        write(
+          manifest,
+          `${JSON.stringify({ name, file: file.key, page: at, owner, nodes: output } satisfies BuiltDesign)}\n`,
+        );
+        files.push(manifest);
+      }
+
+      say(JSON.stringify(built));
+
+      if (built.fallbacks) {
+        say(
+          `  ✗ ${built.fallbacks} fallbacks in ${built.fallbackRules.join(", ")}: these elements match a component rule but are built differently from its main, so they became plain frames. Give them their own variant, or narrow the rule's match.`,
+        );
+      }
+
+      for (const reason of built.fallbackReasons) say(`    ${reason}`);
+
+      for (const unknown of built.unknownTextProperties) say(`  ✗ text placeholder: ${unknown}`);
+
+      for (const warning of built.warnings) say(`  ! ${warning}`);
+      const audit = auditReport(checked, null);
+      reportAudit(audit, say);
+      say(draft ? `screens of the draft on page "${draft.name}":` : "screens:");
+
+      // The Figma file already holds the result, so report an export failure beside it rather than replacing it.
+      const screens = !output.length
+        ? []
+        : await exportScreens(s, `${dir}/out/screens`, owner, {}, true, say).catch((e: Error) => {
             warnings.push(
-              `${status.users.join(", ")} ${status.users.length === 1 ? "is" : "are"} in this file. Edits made during the run can collide with it.`,
+              `The screens could not be exported: ${e.message}. The file holds the build as this result says. Retry with figwright export ${dir}/out/screens --screens --file ${file.key}`,
             );
 
-          for (const warning of warnings) say(`! ${warning}`);
-          await s.evaluate(
-            `globalThis.figwrightImport = ${JSON.stringify({ force: flags.force === true, page: status.missing ?? undefined, calls: [] })}`,
-          );
-          await s.evaluate(readFileSync(out, "utf8"));
-        },
-        START,
-        timeout,
-        wait,
-        waitLog,
-      )
-      .catch((e: Error) => {
-        throw e instanceof Problem ? new Problem(explain(e.message)) : e;
-      })
-      .finally(stopConsole);
+            return null;
+          });
 
-    const file = fileOf(s, status.file);
+      const reason = message === undefined ? null : explain(message);
 
-    const {
-      design: name,
-      owner,
-      outcome,
-      committed,
-      draft,
-      message,
-      audit: checked,
-      page,
-      output,
-      ...built
-    } = imported;
+      if (reason) say(`✗ ${reason}`);
 
-    const at = draft ?? (page.id === null ? null : { name: page.name, id: page.id });
+      if (!screens) say(`✗ ${warnings[warnings.length - 1]}`);
 
-    if (output.length && at) {
-      const manifest = `${dir}/out/design.json`;
-      write(
-        manifest,
-        `${JSON.stringify({ name, file: file.key, page: at, owner, nodes: output } satisfies BuiltDesign)}\n`,
-      );
-      files.push(manifest);
-    }
-
-    say(JSON.stringify(built));
-
-    if (built.fallbacks) {
-      say(
-        `  ✗ ${built.fallbacks} fallbacks in ${built.fallbackRules.join(", ")}: these elements match a component rule but are built differently from its main, so they became plain frames. Give them their own variant, or narrow the rule's match.`,
-      );
-    }
-
-    for (const reason of built.fallbackReasons) say(`    ${reason}`);
-
-    for (const unknown of built.unknownTextProperties) say(`  ✗ text placeholder: ${unknown}`);
-
-    for (const warning of built.warnings) say(`  ! ${warning}`);
-    const audit = auditReport(checked, null);
-    reportAudit(audit, say);
-    say(draft ? `screens of the draft on page "${draft.name}":` : "screens:");
-
-    // The Figma file already holds the result, so report an export failure beside it rather than replacing it.
-    const screens = !output.length
-      ? []
-      : await exportScreens(s, `${dir}/out/screens`, owner, {}, true, say).catch((e: Error) => {
-          warnings.push(
-            `The screens could not be exported: ${e.message}. The file holds the build as this result says. Retry with figwright export ${dir}/out/screens --screens --file ${file.key}`,
-          );
-
-          return null;
-        });
-
-    const reason = message === undefined ? null : explain(message);
-
-    if (reason) say(`✗ ${reason}`);
-
-    if (!screens) say(`✗ ${warnings[warnings.length - 1]}`);
-
-    return {
-      command: "import run",
-      ok: outcome === "replace" && !!screens,
-      design: name,
-      file,
-      page,
-      pageSource,
-      outcome,
-      committed,
-      draft,
-      reason,
-      output,
-      built,
-      audit,
-      screens: screens ?? [],
-      warnings: [...warnings, ...built.warnings],
-      files: [...files, ...(screens ?? []).map((x) => x.file)],
-    };
-  } finally {
-    s.close();
-  }
+      return {
+        command: "import run",
+        ok: outcome === "replace" && !!screens,
+        design: name,
+        file,
+        page,
+        pageSource,
+        outcome,
+        committed,
+        draft,
+        reason,
+        output,
+        built,
+        audit,
+        screens: screens ?? [],
+        warnings: [...warnings, ...built.warnings],
+        files: [...files, ...(screens ?? []).map((x) => x.file)],
+      };
+    },
+  ).catch((e: Error) => {
+    throw e instanceof Problem ? new Problem(explain(e.message)) : e;
+  });
 }
 
 type EvalFlags = CommonFlags & {
@@ -176,7 +153,8 @@ type EvalFlags = CommonFlags & {
   json?: boolean;
 };
 
-export async function runEval(path: string | undefined, flags: EvalFlags): Promise<EvalResult | void> {
+/** A script file to bundle, or plain code to run as it is. */
+function sourceOf(path: string | undefined, flags: EvalFlags): { bundle: string } | { code: string } {
   if (flags.expression !== undefined && path !== undefined)
     throw new Problem("Pass either a script file (or - for stdin) or -e, not both.");
 
@@ -185,65 +163,48 @@ export async function runEval(path: string | undefined, flags: EvalFlags): Promi
 
   if (flags.bundle && !path) throw new Problem("--bundle requires a script file path.");
 
-  const shouldBundle = !!path && path !== "-" && (flags.bundle === true || /\.(?:ts|mts|cts|tsx)$/.test(path));
-  let plainSource: string | undefined;
-
-  if (flags.expression !== undefined) {
-    plainSource = flags.expression;
-  } else if (path === "-") {
-    plainSource = readFileSync(0, "utf8");
-  } else if (path) {
+  if (path && path !== "-") {
     if (!existsSync(path)) throw new Problem(`No script file at ${path}.`);
 
-    if (!shouldBundle) plainSource = readFileSync(path, "utf8");
-  } else {
-    throw new Problem("Pass a script file, - to read stdin, or code with -e.");
+    if (flags.bundle || /\.(?:ts|mts|cts|tsx)$/.test(path)) return { bundle: path };
   }
 
-  if (!shouldBundle && !plainSource?.trim()) throw new Problem("Pass a script file, - to read stdin, or code with -e.");
+  const code = flags.expression ?? (path ? readFileSync(path === "-" ? 0 : path, "utf8") : "");
 
-  const readOnly = flags["read-only"] === true;
-  const wait = flags.wait === true;
-  const timeout = Number(flags.timeout ?? 600);
-  const tab = await target(flags, "eval", !readOnly);
-  const bundled = shouldBundle ? await bundleEval(path!) : undefined;
-  const code = bundled?.code ?? wrapEval(plainSource!);
-  const s = await figma(tab, wait, timeout, waitLog);
-  let stopConsole: (() => void) | undefined;
+  if (!code.trim()) throw new Problem("Pass a script file, - to read stdin, or code with -e.");
 
-  try {
-    const pageSource = flags.page === undefined ? "current" : "flag";
-    let status!: Awaited<ReturnType<InspectApi["status"]>>;
+  return { code };
+}
 
-    const prepare = async () => {
-      status = await inspect(s, "status", flags.page ?? null, false, false);
+export async function runEval(path: string | undefined, flags: EvalFlags): Promise<EvalResult | void> {
+  const source = sourceOf(path, flags);
+  const pageSource = pageSourceOf(flags.page);
 
-      if (!flags.json)
-        console.error(
-          `eval in "${status.file}" (${fileKeyOf(s.target.url)}), page "${status.page.name}" (${pageSource === "flag" ? "--page" : "the file's current page"})`,
-        );
-    };
+  // A bundled script's stack names the bundle's lines; `mapStack` points them at the .ts files instead.
+  const { code, mapStack = (stack: string) => stack } =
+    "bundle" in source ? await bundleEval(source.bundle) : { code: wrapEval(source.code) };
 
-    stopConsole = await s.console((line) => console.error(line));
+  const prepare = (s: Session, status: TabStatus) => {
+    if (!flags.json)
+      console.error(
+        `eval in "${status.file}" (${fileKeyOf(s.target.url)}), page "${status.page.name}" (${pageSourceLabel(flags.page)})`,
+      );
+  };
 
-    const result = await (
-      readOnly
-        ? (wait && (await s.waitIdle(timeout, waitLog)), await prepare(), s.evaluate(code, timeout))
-        : s.write("eval", prepare, code, timeout, wait, waitLog)
-    ).catch((e: Error) => {
-      // A bundled script's stack names the bundle's lines; point them at the .ts files instead.
-      const mapped = bundled && e instanceof Problem ? bundled.mapStack(e.message) : e.message;
+  return withWrite(
+    flags,
+    "eval",
+    Number(flags.timeout ?? DEFAULT_EVAL_TIMEOUT),
+    { page: flags.page, readOnly: flags["read-only"] === true, console: true, prepare },
+    code,
+    (_s, file, page, result: EvalResult["result"]): EvalResult | void => {
+      if (!flags.json) return console.log(JSON.stringify(result, null, 2));
 
-      throw mapped === e.message ? e : new Problem(mapped);
-    });
+      return { command: "eval", ok: true, file, page, pageSource, result, warnings: [], files: [] };
+    },
+  ).catch((e: Error) => {
+    const mapped = e instanceof Problem ? mapStack(e.message) : e.message;
 
-    const file = fileOf(s, status.file);
-
-    if (!flags.json) return console.log(JSON.stringify(result, null, 2));
-
-    return { command: "eval", ok: true, file, page: status.page, pageSource, result, warnings: [], files: [] };
-  } finally {
-    stopConsole?.();
-    s.close();
-  }
+    throw mapped === e.message ? e : new Problem(mapped);
+  });
 }

@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import type { ExportOptions, InspectApi, ScreenShot } from "../src/core/protocol";
+import type { ExportOptions, InspectApi, ScreenShot, TabStatus } from "../src/core/protocol";
 import { figmaTarget, targets } from "./browser";
 import { bundle, SRC } from "./bundle";
 import { figma, type Session } from "./cdp";
@@ -13,6 +13,9 @@ export type CommonFlags = {
   file?: string;
   wait?: boolean;
 };
+
+/** Seconds a command waits for the tab to load, and with --wait for another write to finish. */
+export const DEFAULT_WAIT_SECONDS = 600;
 
 let inspectBundle: Promise<string> | undefined;
 const injected = new WeakSet<Session>();
@@ -63,10 +66,10 @@ export async function withFigma<T>(
   use: (s: Session, file: FileRef, page: PageRef) => Promise<T>,
 ) {
   const wait = flags.wait === true;
-  const s = await figma(await target(flags, command, false), wait, 600, waitLog);
+  const s = await figma(await target(flags, command, false), wait, DEFAULT_WAIT_SECONDS, waitLog);
 
   try {
-    if (wait) await s.waitIdle(600, waitLog);
+    if (wait) await s.waitIdle(DEFAULT_WAIT_SECONDS, waitLog);
     const status = await inspect(s, "status", null, false, false);
 
     return await use(s, fileOf(s, status.file), status.page);
@@ -74,6 +77,60 @@ export async function withFigma<T>(
     s.close();
   }
 }
+
+export type WriteOptions = {
+  /** The page `status` reads, else the file's current one. */
+  page?: string;
+  /** Lets `page` name a page the write creates, which `status.missing` then names. */
+  creates?: boolean;
+  /** Runs `code` without the write lock or --file, for scripts that only read. */
+  readOnly?: boolean;
+  /** Streams the tab's console to stderr while `code` runs. */
+  console?: boolean;
+  /** Runs once `status` is read, inside the write lock and before `code`. */
+  prepare?: (s: Session, status: TabStatus) => Promise<void> | void;
+};
+
+/** Runs `code` in the matched file under the write lock, then hands its result to `use` while the tab is still attached. */
+export async function withWrite<T, R>(
+  flags: CommonFlags,
+  command: string,
+  timeout: number,
+  opts: WriteOptions,
+  code: string,
+  use: (s: Session, file: FileRef, page: PageRef, result: T) => Promise<R> | R,
+) {
+  const wait = flags.wait === true;
+  const s = await figma(await target(flags, command, !opts.readOnly), wait, timeout, waitLog);
+
+  try {
+    let status!: TabStatus;
+
+    const prepare = async () => {
+      status = await inspect(s, "status", opts.page ?? null, opts.creates === true, false);
+      await opts.prepare?.(s, status);
+    };
+
+    const run = async () => {
+      if (!opts.readOnly) return s.write<T>(command, prepare, code, timeout, wait, waitLog);
+
+      if (wait) await s.waitIdle(timeout, waitLog);
+      await prepare();
+
+      return s.evaluate<T>(code, timeout);
+    };
+
+    const stopConsole = opts.console ? await s.console((line) => console.error(line)) : undefined;
+    const result = await run().finally(stopConsole);
+
+    return await use(s, fileOf(s, status.file), status.page, result);
+  } finally {
+    s.close();
+  }
+}
+
+/** "Ann is" or "Ann, Bo are": who else the file says is in it. */
+export const usersAre = (users: string[]) => `${users.join(", ")} ${users.length === 1 ? "is" : "are"}`;
 
 export function folderOf(dir: string | undefined) {
   if (!dir) throw new Problem("Name the design's folder, such as ./landing");
