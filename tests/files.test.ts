@@ -16,7 +16,7 @@ import { fromEsbuildPath, packagePath, resolveImport, toEsbuildPath } from "../c
 import { serve, servedFile, STABLE_ORIGIN } from "../cli/capture";
 import { swapIn } from "../cli/fs";
 
-const root = realpathSync(mkdtempSync(join(tmpdir(), "figwright-files-")));
+const root = realpathSync(mkdtempSync(join(tmpdir(), "figrun-files-")));
 
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 

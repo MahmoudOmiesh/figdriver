@@ -136,8 +136,8 @@ export const COMMANDS = {
           "Starts the isolated debugging Chromium if it is not running, or opens/focuses the given URL if it is. " +
           "Reuses an existing tab for the same Figma file key. --new-window opens the URL in its own window so parallel agents working on different files never throttle each other's tabs.",
         examples: [
-          'figwright browser open "https://www.figma.com/design/<key>/<name>"',
-          'figwright browser open "https://www.figma.com/design/<key>/<name>" --new-window',
+          'figrun browser open "https://www.figma.com/design/<key>/<name>"',
+          'figrun browser open "https://www.figma.com/design/<key>/<name>" --new-window',
         ],
         run: ([url], { flags, say }) => runBrowserOpen(url, flags["new-window"] === true, say),
       },
@@ -149,7 +149,7 @@ export const COMMANDS = {
         summary: "List open tabs with Figma file keys and duplicate-tab warnings",
         details:
           "Lists every open page tab in the debugging browser, its Figma file key, and warnings for any file open in multiple tabs.",
-        examples: ["figwright browser tabs --json"],
+        examples: ["figrun browser tabs --json"],
         run: (_, { say }) => runBrowserTabs(say),
       },
       close: {
@@ -160,7 +160,7 @@ export const COMMANDS = {
         summary: "Close matching tab(s) or extra duplicate tabs of a file",
         details:
           "Closes tabs matching a tab id, URL, or Figma file key. Pass --duplicates to close only extra copies of any file open in more than one tab (write commands refuse duplicate tabs).",
-        examples: ["figwright browser close --duplicates", "figwright browser close <file-key>"],
+        examples: ["figrun browser close --duplicates", "figrun browser close <file-key>"],
         run: ([wanted], { flags, say }) => runBrowserClose(wanted, flags.duplicates === true, say),
       },
       stop: {
@@ -169,8 +169,8 @@ export const COMMANDS = {
         most: 0,
         flags: ["json"],
         summary: "Close the debugging browser",
-        details: "Stops the running figwright debugging browser process cleanly.",
-        examples: ["figwright browser stop"],
+        details: "Stops the running figrun debugging browser process cleanly.",
+        examples: ["figrun browser stop"],
         run: (_, { say }) => runBrowserStop(say),
       },
       screenshot: {
@@ -180,8 +180,8 @@ export const COMMANDS = {
         flags: ["file", "wait", "json"],
         summary: "Capture the visible Figma browser tab window as a PNG",
         details:
-          "Brings the matched Figma tab to the front and captures a PNG screenshot of the browser window (works even on view-only files where the Plugin API is unavailable). To export Figma layers, use `figwright export`.",
-        examples: ["figwright browser screenshot out/tab.png"],
+          "Brings the matched Figma tab to the front and captures a PNG screenshot of the browser window (works even on view-only files where the Plugin API is unavailable). To export Figma layers, use `figrun export`.",
+        examples: ["figrun browser screenshot out/tab.png"],
         run: ([out], { flags, say }) => runBrowserScreenshot(out, flags, say),
       },
     },
@@ -193,8 +193,8 @@ export const COMMANDS = {
     flags: ["file", "wait", "json"],
     summary: "Check browser connection, file edit access, capabilities, and active users",
     details:
-      "Verifies the debugging browser, matched Figma file, editor capabilities (Design, FigJam, Slides, Dev Mode), page count, other active users in the file, and whether a figwright write is currently running.",
-    examples: ["figwright doctor --json"],
+      "Verifies the debugging browser, matched Figma file, editor capabilities (Design, FigJam, Slides, Dev Mode), page count, other active users in the file, and whether a figrun write is currently running.",
+    examples: ["figrun doctor --json"],
     run: (_, { flags, say }) => runDoctor(VERSION, flags, say),
   },
   find: {
@@ -209,9 +209,9 @@ export const COMMANDS = {
       "--component matches INSTANCE nodes by their main component or set name, never COMPONENT or COMPONENT_SET definitions (find those with --type COMPONENT,COMPONENT_SET --name). " +
       "Searches the current page by default, or scope with --page, --all-pages, or --under <node-id>. Prefer `find` over `inspect --page` on large pages.",
     examples: [
-      "figwright find --type INSTANCE --component Button --all-pages",
-      'figwright find --page "Pricing" --type TEXT,INSTANCE',
-      "figwright find --under 1:23 --name Summary",
+      "figrun find --type INSTANCE --component Button --all-pages",
+      'figrun find --page "Pricing" --type TEXT,INSTANCE',
+      "figrun find --under 1:23 --name Summary",
     ],
     run: (_, { flags, say }) => runFind(flags, say),
   },
@@ -224,11 +224,8 @@ export const COMMANDS = {
     details:
       "With no target flags: prints the file inventory (pages, prototype flows, variable collections with modes and codeSyntax, styles, and components with property definitions). " +
       "With --node (repeatable), --page, or --selection: prints layer trees up to --depth levels deep. --expand-instances descends into instances, and --include adds prototype, handoff, variables, text-runs, grids, vectors, or all (comma-separated). " +
-      "Use `find` first to locate specific node ids on large pages; terminal tree dumps above 16 KB print a compact summary unless --json is passed. To export variables as CSS/Tailwind/DTCG, use `figwright tokens export`.",
-    examples: [
-      "figwright inspect --json",
-      "figwright inspect --node 1:23 --include prototype,handoff --expand-instances",
-    ],
+      "Use `find` first to locate specific node ids on large pages; terminal tree dumps above 16 KB print a compact summary unless --json is passed. To export variables as CSS/Tailwind/DTCG, use `figrun tokens export`.",
+    examples: ["figrun inspect --json", "figrun inspect --node 1:23 --include prototype,handoff --expand-instances"],
     run: (_, { flags }) => runInspect(flags),
   },
   tokens: {
@@ -246,8 +243,8 @@ export const COMMANDS = {
           "Exports variable collections as CSS custom properties (:root / [data-theme]), Tailwind v4 @theme, or W3C DTCG JSON (default for .json files). " +
           "Resolves aliases by variable id and honors WEB codeSyntax. --collection limits to one collection; --strict fails if any variable is skipped or collides.",
         examples: [
-          "figwright tokens export tokens.css --collection Brand --strict",
-          "figwright tokens export tokens.json --format dtcg --collection Brand",
+          "figrun tokens export tokens.css --collection Brand --strict",
+          "figrun tokens export tokens.json --format dtcg --collection Brand",
         ],
         run: ([path], { flags, say }) => runTokensExport(path, flags, say),
       },
@@ -260,10 +257,10 @@ export const COMMANDS = {
         details:
           "Reads CSS (:root/@theme/[data-theme]) or W3C DTCG JSON and upserts variables, modes, and aliases into --collection (default: the file's sole collection, or Tokens). " +
           "Pass --dry-run to preview creates/updates without writing.",
-        writes: "Writes to Figma unless --dry-run is set (requires --file or FIGWRIGHT_FILE).",
+        writes: "Writes to Figma unless --dry-run is set (requires --file or FIGRUN_FILE).",
         examples: [
-          "figwright tokens import tokens.css --collection Brand --dry-run",
-          "figwright tokens import tokens.json --collection Brand --file <key>",
+          "figrun tokens import tokens.css --collection Brand --dry-run",
+          "figrun tokens import tokens.json --collection Brand --file <key>",
         ],
         run: ([path], { flags, say }) => runTokensImport(path, flags, say),
       },
@@ -274,27 +271,27 @@ export const COMMANDS = {
     args: `(<file.js|ts | -> | -e '<code>') [--bundle] [--read-only] [--page <name|id>] [--timeout 600] ${FILE} [--wait] [--json]`,
     most: 1,
     flags: ["expression", "bundle", "read-only", "wait", "timeout", "file", "page", "json"],
-    summary: "Run Plugin API JS/TS scripts with global `fw` helpers",
+    summary: "Run Plugin API JS/TS scripts with global `fr` helpers",
     details: [
       "Runs Plugin API code in the matched Figma file (file path, `-` for stdin, or `-e '<code>'`).",
       "Plain JS runs in an isolated async scope (top-level await, return, and trailing expressions work). .ts files and --bundle modules bundle local imports, call `export default` if it is a function, and map errors back to .ts lines.",
       "--read-only (-r) skips the write lock and --file requirement for read-only queries (it does not sandbox mutations).",
       "",
-      "Global `fw` helpers. Every node or variable argument accepts a live object or its id string:",
-      "  fw.page                                          Target PageNode (--page or current page)",
-      "  await fw.find(root | null, pred)                 Safe recursive search (skips leaves; null = fw.page)",
-      "  await fw.mainOf(inst)                            Async main component lookup (no deprecation warning)",
-      "  await fw.replaceText(text, next, opts?)          Loads range fonts; { replace: 'old' | /re/ } or { range: [s, e] } preserves mixed spans",
-      "  await fw.setProps(inst, props)                   Calls setProperties(props) using exact #id keys from `find`",
-      "  await fw.setSlot(inst, slotName, fn | null)      Clears and populates a SLOT child (null resets)",
-      "  await fw.placeInstance(comp, parent, opts?)      Appends instance before applying { index, fillX, fillY, props }",
-      "  await fw.bindColor(node, varId, opts?)           Binds opaque solid fill/stroke variable ({ field, index, force })",
+      "Global `fr` helpers. Every node or variable argument accepts a live object or its id string:",
+      "  fr.page                                          Target PageNode (--page or current page)",
+      "  await fr.find(root | null, pred)                 Safe recursive search (skips leaves; null = fr.page)",
+      "  await fr.mainOf(inst)                            Async main component lookup (no deprecation warning)",
+      "  await fr.replaceText(text, next, opts?)          Loads range fonts; { replace: 'old' | /re/ } or { range: [s, e] } preserves mixed spans",
+      "  await fr.setProps(inst, props)                   Calls setProperties(props) using exact #id keys from `find`",
+      "  await fr.setSlot(inst, slotName, fn | null)      Clears and populates a SLOT child (null resets)",
+      "  await fr.placeInstance(comp, parent, opts?)      Appends instance before applying { index, fillX, fillY, props }",
+      "  await fr.bindColor(node, varId, opts?)           Binds opaque solid fill/stroke variable ({ field, index, force })",
     ].join("\n"),
-    writes: "Writes to Figma unless --read-only (-r) is set (requires --file or FIGWRIGHT_FILE).",
+    writes: "Writes to Figma unless --read-only (-r) is set (requires --file or FIGRUN_FILE).",
     examples: [
-      `figwright eval -e 'await fw.replaceText("1:23", "Annual", { replace: "Monthly" })'`,
-      `figwright eval -e 'await fw.setProps("1:40", { "Price#1:3": "$49", "Popular Badge#1:4": true })'`,
-      "figwright eval ./script.ts --page Pricing",
+      `figrun eval -e 'await fr.replaceText("1:23", "Annual", { replace: "Monthly" })'`,
+      `figrun eval -e 'await fr.setProps("1:40", { "Price#1:3": "$49", "Popular Badge#1:4": true })'`,
+      "figrun eval ./script.ts --page Pricing",
     ],
     run: ([path], { flags }) => runEval(path, flags),
   },
@@ -305,12 +302,12 @@ export const COMMANDS = {
     flags: ["node", "selection", "page", "screens", "format", "bounds", "scale", "file", "wait", "json"],
     summary: "Export node(s), selection, a page's frames, or built screens as PNG/SVG/PDF/JPG",
     details:
-      "Exports one node to <out-file>, or exports multiple --node ids, the current --selection, every top-level/section frame of --page (or slides of a Slides file), or figwright-built --screens into <out-dir>. " +
+      "Exports one node to <out-file>, or exports multiple --node ids, the current --selection, every top-level/section frame of --page (or slides of a Slides file), or figrun-built --screens into <out-dir>. " +
       "--format (or <out-file>'s extension) selects png, svg, pdf, or jpg. --bounds layout clips to the node's layout box, excluding shadows that paint past it; default is render. --scale applies to png and jpg only.",
     examples: [
-      "figwright export out/card.svg 1:23 --bounds layout",
-      'figwright export out/screens --page "Cover" --format png --scale 2',
-      "figwright export out/selected --selection",
+      "figrun export out/card.svg 1:23 --bounds layout",
+      'figrun export out/screens --page "Cover" --format png --scale 2',
+      "figrun export out/selected --selection",
     ],
     run: ([out, id], { flags, say }) => runExport(out, id, flags, say),
   },
@@ -322,8 +319,8 @@ export const COMMANDS = {
     summary: "Visually diff one Figma node against a reference PNG",
     details:
       "Exports <node-id> (at layout bounds by default) and diffs it against <reference.png>, writing a side-by-side triptych into --out. " +
-      "Exits 1 when mismatch exceeds --max-mismatch percent. To diff a web-to-Figma rebuild directory, use `figwright import parity <dir>`.",
-    examples: ["figwright parity 1:23 ref/expected.png --out out/parity --max-mismatch 2"],
+      "Exits 1 when mismatch exceeds --max-mismatch percent. To diff a web-to-Figma rebuild directory, use `figrun import parity <dir>`.",
+    examples: ["figrun parity 1:23 ref/expected.png --out out/parity --max-mismatch 2"],
     run: ([nodeId, reference], { flags, say }) => runNodeParityCommand(nodeId, reference, flags, say),
   },
   audit: {
@@ -334,8 +331,8 @@ export const COMMANDS = {
     summary: "Audit a page's layers for text styles, variable-bound colors, and layout issues",
     details:
       "Audits every layer on --page (or the file's current page) using the `authored` ruleset by default (no auto-layout demands, library instances allowed, any local color variable counts as a token). " +
-      "Pass --ruleset run for strict figwright build rules, or use `figwright import audit` to audit web-to-Figma builds.",
-    examples: ['figwright audit --page "Cover"'],
+      "Pass --ruleset run for strict figrun build rules, or use `figrun import audit` to audit web-to-Figma builds.",
+    examples: ['figrun audit --page "Cover"'],
     run: (_, { flags, say }) => runAuditPage(flags, say),
   },
   import: {
@@ -354,8 +351,8 @@ export const COMMANDS = {
           "Renders a URL or local HTML file into <dir>/snapshot.json, assets, <dir>/ref/page.png, and a starter <dir>/index.ts. Runs headless when no debugging browser is up. " +
           "Comma-separated --viewport sizes write the first to <dir> and extras to <dir>/<w>x<h>/. Omit the source to capture a Figma Make embed (--embed selects one CODE_INSTANCE).",
         examples: [
-          "figwright import capture ./landing https://example.com",
-          "figwright import capture ./landing ./page.html --viewport 1440x900,390x844",
+          "figrun import capture ./landing https://example.com",
+          "figrun import capture ./landing ./page.html --viewport 1440x900,390x844",
         ],
         run: ([dir, source], { flags, say }) => runImportCapture(dir, source, flags, say),
       },
@@ -367,7 +364,7 @@ export const COMMANDS = {
         summary: "Print a captured page's tag/class tree, tokens, and icons footer",
         details:
           "Prints the captured snapshot in <dir>/snapshot.json as a compact tree of tags, classes, tokens, and distinct icon SVG fragments to write spec match rules against.",
-        examples: ["figwright import outline ./landing --depth 4"],
+        examples: ["figrun import outline ./landing --depth 4"],
         run: async ([dir], { flags }) => runImportOutline(dir, flags),
       },
       run: {
@@ -379,8 +376,8 @@ export const COMMANDS = {
         details:
           "Stages and builds <dir>/index.ts on --page (created if missing) or the current page, audits the output, and exports screens to <dir>/out/screens/. " +
           "Replaces prior output of the same spec name only when clean, unedited, and every external reference migrates unambiguously; otherwise keeps the build on a draft page and exits 1. --force replaces edited or in-use output, never builds with audit/fallback problems.",
-        writes: "Writes to Figma (requires --file or FIGWRIGHT_FILE).",
-        examples: ['figwright import run ./landing --page "Landing"'],
+        writes: "Writes to Figma (requires --file or FIGRUN_FILE).",
+        examples: ['figrun import run ./landing --page "Landing"'],
         run: ([typed], { flags, say }) => runDesign(typed, flags, say),
       },
       audit: {
@@ -388,10 +385,10 @@ export const COMMANDS = {
         args: `[dir] [--ruleset run|authored] ${FILE} [--wait] [--json]`,
         most: 1,
         flags: ["ruleset", "file", "wait", "json"],
-        summary: "Audit figwright-built output (every page, or one design folder/draft)",
+        summary: "Audit figrun-built output (every page, or one design folder/draft)",
         details:
-          "Checks what figwright built on every page of the file, or the named design folder (including its draft page when the last run kept one): auto layout, text styles, instances, and variable-bound colors.",
-        examples: ["figwright import audit ./landing"],
+          "Checks what figrun built on every page of the file, or the named design folder (including its draft page when the last run kept one): auto layout, text styles, instances, and variable-bound colors.",
+        examples: ["figrun import audit ./landing"],
         run: ([dir], { flags, say }) => runImportAudit(dir, flags, say),
       },
       parity: {
@@ -402,7 +399,7 @@ export const COMMANDS = {
         summary: "Diff every rebuilt section of <dir> against <dir>/ref/page.png",
         details:
           "Exports each rebuilt section at layout bounds, composites transparent areas over its ancestor backdrop, writes triptychs to <dir>/out/parity/, and exits 1 if any section exceeds --max-mismatch.",
-        examples: ["figwright import parity ./landing --max-mismatch 2"],
+        examples: ["figrun import parity ./landing --max-mismatch 2"],
         run: ([dir], { flags, say }) => runImportParityCommand(dir, flags, say),
       },
       plugin: {
@@ -412,7 +409,7 @@ export const COMMANDS = {
         flags: ["json"],
         summary: "Bundle <dir> to an offline script and Figma development plugin",
         details: "Bundles <dir>/index.ts to <dir>/out/<folder>.js and <dir>/out/plugin/ without executing it locally.",
-        examples: ["figwright import plugin ./landing"],
+        examples: ["figrun import plugin ./landing"],
         run: ([typed]) => runImportPlugin(typed),
       },
     },
@@ -425,7 +422,7 @@ const HIDDEN = {
     args: `${FILE} [--wait]`,
     most: 0,
     flags: ["file", "wait"],
-    summary: "Print figwright-built output as stable JSON for engine diffing",
+    summary: "Print figrun-built output as stable JSON for engine diffing",
     details: "Internal engine-pinning helper used by scripts/pin.ts.",
     run: (_, { flags }) => runTree(flags),
   },
@@ -451,7 +448,7 @@ const ROOT_SECTIONS: readonly (readonly [string, readonly (keyof typeof COMMANDS
 ];
 
 function formatLeaf(fullName: string, leaf: LeafCommand) {
-  const lines = [`Usage: figwright ${fullName}${leaf.args ? ` ${leaf.args}` : ""}`, "", leaf.details];
+  const lines = [`Usage: figrun ${fullName}${leaf.args ? ` ${leaf.args}` : ""}`, "", leaf.details];
 
   if (leaf.writes) lines.push("", leaf.writes);
 
@@ -467,14 +464,14 @@ function formatGroup(name: string, group: GroupCommand) {
   const pad = Math.max(...subs.map(([k]) => k.length)) + 2;
 
   return [
-    `Usage: figwright ${name} <subcommand> [options]`,
+    `Usage: figrun ${name} <subcommand> [options]`,
     "",
     group.details,
     "",
     "Subcommands:",
     ...subs.map(([sub, leaf]) => `  ${sub.padEnd(pad)}${leaf.summary}`),
     "",
-    `Run \`figwright ${name} <subcommand> --help\` for flags and examples.`,
+    `Run \`figrun ${name} <subcommand> --help\` for flags and examples.`,
   ].join("\n");
 }
 
@@ -494,14 +491,14 @@ export function usage(path: readonly string[] = []): string {
   ]);
 
   return [
-    `figwright ${VERSION}. Usage: figwright <command> [options] | --version (-v) | --help (-h)`,
-    "Run `figwright <command> --help` for flags, defaults, and examples.",
+    `figrun ${VERSION}. Usage: figrun <command> [options] | --version (-v) | --help (-h)`,
+    "Run `figrun <command> --help` for flags, defaults, and examples.",
     "",
     ...sections,
-    "Global flags (where supported): --file <url|key> (or FIGWRIGHT_FILE), --wait, --json.",
-    "Write commands (`eval` without --read-only, `tokens import` without --dry-run, `import run`) require --file or FIGWRIGHT_FILE.",
+    "Global flags (where supported): --file <url|key> (or FIGRUN_FILE), --wait, --json.",
+    "Write commands (`eval` without --read-only, `tokens import` without --dry-run, `import run`) require --file or FIGRUN_FILE.",
     "Node ids accept 1:23, 1-23, or a Figma layer URL with ?node-id=... .",
-    "Environment: FIGWRIGHT_FILE, CDP_PORT (default 9333), FIGWRIGHT_BROWSER (Chromium path or 'playwright').",
+    "Environment: FIGRUN_FILE, CDP_PORT (default 9333), FIGRUN_BROWSER (Chromium path or 'playwright').",
     `--json prints one JSON object on stdout (typed in ${resolve(import.meta.dirname, "../cli/result.ts")}) and sends logs to stderr. Exit 0 means ok: true.`,
   ].join("\n");
 }
@@ -525,7 +522,7 @@ function parse() {
   } catch (e) {
     const { name } = resolveCommand(process.argv.slice(2).filter((a) => !a.startsWith("-")));
 
-    fail(name, `${messageOf(e)}. Run \`figwright ${name ? `${name} ` : ""}--help\`.`);
+    fail(name, `${messageOf(e)}. Run \`figrun ${name ? `${name} ` : ""}--help\`.`);
   }
 }
 
@@ -552,7 +549,7 @@ async function main() {
   }
 
   if (!name) {
-    if (values.json) fail("", "Name a command. Run `figwright --help`.");
+    if (values.json) fail("", "Name a command. Run `figrun --help`.");
     console.log(usage());
     process.exit(0);
   }
@@ -579,12 +576,12 @@ async function main() {
 
   const stray = Object.keys(values).find((flag) => !leaf.flags.some((f) => f === flag));
 
-  if (stray) fail(fullName, `${fullName} takes no --${stray}. Run \`figwright ${fullName} --help\`.`);
+  if (stray) fail(fullName, `${fullName} takes no --${stray}. Run \`figrun ${fullName} --help\`.`);
 
   if (args.length > leaf.most) {
     fail(
       fullName,
-      `${fullName} takes ${leaf.most ? `at most ${leaf.most} argument${leaf.most > 1 ? "s" : ""}` : "no arguments"}, and got ${args.length}: ${args.map((a) => JSON.stringify(a)).join(" ")}. Run \`figwright ${fullName} --help\`.`,
+      `${fullName} takes ${leaf.most ? `at most ${leaf.most} argument${leaf.most > 1 ? "s" : ""}` : "no arguments"}, and got ${args.length}: ${args.map((a) => JSON.stringify(a)).join(" ")}. Run \`figrun ${fullName} --help\`.`,
     );
   }
 

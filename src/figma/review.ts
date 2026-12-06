@@ -76,7 +76,7 @@ export async function auditOf(roots: SceneNode[], rules: AuditRules = "run"): Pr
 
   const owners = new Set(roots.map(ownerOf));
 
-  // A person's file names its tokens in any local collection; figwright's output only in the collections it made.
+  // A person's file names its tokens in any local collection; figrun's output only in the collections it made.
   const collections = new Set(
     (await figma.variables.getLocalVariableCollectionsAsync())
       .filter((c) => rules === "authored" || owners.has(ownerOf(c)))
@@ -149,7 +149,7 @@ export async function auditOf(roots: SceneNode[], rules: AuditRules = "run"): Pr
       textsWithoutStyle: texts.flatMap((t) =>
         t.getStyledTextSegments(["textStyleId"]).some((s) => !s.textStyleId) ? [pathOf(t)] : [],
       ),
-      // A library main is remote by design in a person's file; in figwright's output every main is local.
+      // A library main is remote by design in a person's file; in figrun's output every main is local.
       detachedInstances: instances.flatMap((n, i) =>
         !mains[i] || (rules === "run" && mains[i].remote) ? [pathOf(n)] : [],
       ),

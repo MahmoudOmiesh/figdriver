@@ -1,4 +1,4 @@
-export const NS = "figwright";
+export const NS = "figrun";
 
 export const KEYS = {
   owner: "owner",

@@ -102,7 +102,7 @@ export async function runTokensImport(
           throw new Problem(`The ${status.editor} editor cannot write variables, so nothing was imported.`);
       },
     },
-    `figwright.importTokens(${JSON.stringify(plan)})`,
+    `figrun.importTokens(${JSON.stringify(plan)})`,
     (_s, file, page, imported: TokenImportSummary) => done(imported, file, page),
   );
 }

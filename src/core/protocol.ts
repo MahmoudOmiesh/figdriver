@@ -294,7 +294,7 @@ export type SectionShot = {
 };
 
 /**
- * `run` audits figwright's own output. `authored` audits a person's file: no auto layout demands, library instances are fine, and every
+ * `run` audits figrun's own output. `authored` audits a person's file: no auto layout demands, library instances are fine, and every
  * local color variable counts as a token.
  */
 export type AuditRules = "run" | "authored";

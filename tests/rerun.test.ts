@@ -95,7 +95,7 @@ describe("renames", () => {
 
 test("a refusal for edits names the edited layers, in one sentence each", () => {
   const message = why("refuse-edited", "Shop", { inUse: [], ambiguous: [], edits: ["Pricing › Title", "Hero › CTA"] });
-  expect(message).toContain("changed since figwright built it (edited: Pricing › Title; Hero › CTA).");
+  expect(message).toContain("changed since figrun built it (edited: Pricing › Title; Hero › CTA).");
   expect(message).not.toContain("..");
 });
 

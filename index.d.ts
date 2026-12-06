@@ -8,5 +8,5 @@ export type ImportSpec = Omit<CoreImportSpec, "snapshot"> & {
   snapshot: { url: string; viewport: number[]; tokens: Record<string, string>; root: object; assets: object };
 };
 
-/** Builds the design in the open Figma file. Runs only in a bundle from `figwright import plugin` or `figwright import run`. */
+/** Builds the design in the open Figma file. Runs only in a bundle from `figrun import plugin` or `figrun import run`. */
 export declare function importDesign(spec: ImportSpec): void;

@@ -1,5 +1,5 @@
 name: Feature request
-description: Propose a new command, flag, or capability for figwright
+description: Propose a new command, flag, or capability for figrun
 labels: ["enhancement"]
 body:
   - type: textarea
@@ -20,4 +20,4 @@ body:
     id: alternatives
     attributes:
       label: Alternatives considered
-      description: Workarounds (for example `figwright eval`) or other approaches you tried.
+      description: Workarounds (for example `figrun eval`) or other approaches you tried.

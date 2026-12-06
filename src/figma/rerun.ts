@@ -117,7 +117,7 @@ export async function run(
 
   const committed: string[] = [];
   const warnings: string[] = [];
-  const stageName = `${name} (figwright build in progress)`;
+  const stageName = `${name} (figrun build in progress)`;
   let stage: PageNode | undefined;
   let built: Awaited<ReturnType<Draw>> | undefined;
   let audit: Audit | undefined;
@@ -180,7 +180,7 @@ export async function run(
 
       if (earlier.used)
         warnings.push(
-          `Layers, variables or styles elsewhere in the file use parts of the earlier draft, so it stays, as page "${name} (edited draft)", and is no longer figwright's.`,
+          `Layers, variables or styles elsewhere in the file use parts of the earlier draft, so it stays, as page "${name} (edited draft)", and is no longer figrun's.`,
         );
     }
 

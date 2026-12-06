@@ -1,5 +1,5 @@
 {
-  "name": "figwright",
+  "name": "figrun",
   "version": "0.4.0",
   "description": "Playwright for Figma: drive a Figma file from the terminal or a coding agent, and rebuild web pages in it as design systems.",
   "keywords": [
@@ -13,15 +13,15 @@
     "html-to-figma",
     "plugin-api"
   ],
-  "homepage": "https://github.com/MahmoudOmiesh/figwright#readme",
-  "bugs": "https://github.com/MahmoudOmiesh/figwright/issues",
+  "homepage": "https://github.com/MahmoudOmiesh/figrun#readme",
+  "bugs": "https://github.com/MahmoudOmiesh/figrun/issues",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/MahmoudOmiesh/figwright.git"
+    "url": "git+https://github.com/MahmoudOmiesh/figrun.git"
   },
   "bin": {
-    "figwright": "dist/cli.js"
+    "figrun": "dist/cli.js"
   },
   "files": [
     "dist/cli.js",
@@ -48,7 +48,7 @@
     "provenance": true
   },
   "scripts": {
-    "figwright": "bun cli/main.ts",
+    "figrun": "bun cli/main.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.core.json && tsc --noEmit -p tsconfig.page.json && tsc --noEmit -p tsconfig.cli.json && tsc --noEmit -p tsconfig.dev.json",
     "lint": "oxlint",
     "format": "oxfmt",

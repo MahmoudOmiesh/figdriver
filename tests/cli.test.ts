@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { PNG } from "pngjs";
-import { findPlaywrightChromium, isFigwrightProfile } from "../cli/browser";
+import { findPlaywrightChromium, isFigrunProfile } from "../cli/browser";
 import { writeAssets } from "../cli/bundle";
 import { bestOverlap, captureScreenshot, lint, starter, viewportsOf } from "../cli/capture";
 import { COMMANDS, usage, type CommandEntry } from "../cli/main";
@@ -26,13 +26,13 @@ import { otherUsers } from "../src/core/users";
 import { variableColors } from "../src/figma/review";
 import { block, frame, icon, page, words } from "./fixture";
 
-const figwright = (...args: string[]) =>
+const figrun = (...args: string[]) =>
   spawnSync("bun", [resolve(import.meta.dirname, "../cli/main.ts"), ...args], {
     encoding: "utf8",
     env: { ...process.env, CDP_PORT: "1" },
   });
 
-const figwrightInput = (input: string, ...args: string[]) =>
+const figrunInput = (input: string, ...args: string[]) =>
   spawnSync("bun", [resolve(import.meta.dirname, "../cli/main.ts"), ...args], {
     encoding: "utf8",
     input,
@@ -191,12 +191,12 @@ describe("browser and target security", () => {
   });
 
   test("verifies profile ownership and finds newest cached Playwright Chromium", () => {
-    const profile = "/home/a/.cache/figwright-profile";
-    expect(isFigwrightProfile(`${profile}/Default`, profile)).toBe(true);
-    expect(isFigwrightProfile("/home/a/.config/google-chrome/Default", profile)).toBe(false);
-    expect(isFigwrightProfile(`${profile}-old/Default`, profile)).toBe(false);
+    const profile = "/home/a/.cache/figrun-profile";
+    expect(isFigrunProfile(`${profile}/Default`, profile)).toBe(true);
+    expect(isFigrunProfile("/home/a/.config/google-chrome/Default", profile)).toBe(false);
+    expect(isFigrunProfile(`${profile}-old/Default`, profile)).toBe(false);
 
-    const cache = mkdtempSync(join(tmpdir(), "fw-pw-"));
+    const cache = mkdtempSync(join(tmpdir(), "fr-pw-"));
 
     try {
       const oldBin = join(cache, "chromium-1100", "chrome-linux64", "chrome");
@@ -271,7 +271,7 @@ describe("browser and target security", () => {
 
 describe("CLI contract", () => {
   test("prints one JSON error object on failure and rejects bad commands, flags, and numbers", () => {
-    const noBrowser = figwright("audit", "--json");
+    const noBrowser = figrun("audit", "--json");
     expect(noBrowser.status).toBe(1);
     expect(JSON.parse(noBrowser.stdout)).toMatchObject({ command: "audit", ok: false });
 
@@ -290,18 +290,18 @@ describe("CLI contract", () => {
       ["eval", "-e", "1+1", "--timeout", "abc", "--json"],
       ["import", "run", "tests/.never", "--timeout", "Infinity", "--json"],
     ]) {
-      const { stdout, status } = figwright(...args);
+      const { stdout, status } = figrun(...args);
       expect(status).toBe(1);
       expect(JSON.parse(stdout)).toMatchObject({ ok: false, error: expect.any(String) });
     }
 
     const dir = join(import.meta.dirname, ".never");
-    expect(figwright("import", "plugin", dir, "extra").status).toBe(1);
+    expect(figrun("import", "plugin", dir, "extra").status).toBe(1);
     expect(existsSync(dir)).toBe(false);
   });
 
   test("supports grouped browser --json, progressive --help, and validates eval/inspect/export flags", () => {
-    const stopped = figwright("browser", "stop", "--json");
+    const stopped = figrun("browser", "stop", "--json");
     expect(stopped.status).toBe(0);
     expect(JSON.parse(stopped.stdout)).toEqual({
       command: "browser stop",
@@ -312,25 +312,25 @@ describe("CLI contract", () => {
     });
 
     // Progressive help: root help stays concise and per-command help focuses on that leaf/group.
-    const rootHelp = figwright("--help");
+    const rootHelp = figrun("--help");
     expect(rootHelp.status).toBe(0);
     expect(rootHelp.stdout.trim().split(/\s+/).length).toBeLessThanOrEqual(280);
     expect(rootHelp.stdout).not.toContain("  tree ");
 
-    const evalHelp = figwright("eval", "--help");
+    const evalHelp = figrun("eval", "--help");
     expect(evalHelp.status).toBe(0);
-    expect(evalHelp.stdout).toContain("fw.replaceText");
-    expect(evalHelp.stdout).toContain("fw.setProps");
+    expect(evalHelp.stdout).toContain("fr.replaceText");
+    expect(evalHelp.stdout).toContain("fr.setProps");
     expect(evalHelp.stdout).not.toContain("Web-to-Figma");
 
-    const importHelp = figwright("import", "--help");
+    const importHelp = figrun("import", "--help");
     expect(importHelp.status).toBe(0);
     expect(importHelp.stdout).toContain("capture");
     expect(importHelp.stdout).toContain("plugin");
 
-    const importRunHelp = figwright("import", "run", "--help");
+    const importRunHelp = figrun("import", "run", "--help");
     expect(importRunHelp.status).toBe(0);
-    expect(importRunHelp.stdout).toContain("Usage: figwright import run");
+    expect(importRunHelp.stdout).toContain("Usage: figrun import run");
 
     for (const [args, pattern] of [
       [["eval", "script.js", "-e", "1+1", "--json"], /not both/],
@@ -351,12 +351,12 @@ describe("CLI contract", () => {
       [["export", "out.png", "bad-id", "--json"], /not a valid/],
       [["export", "out", "--node", "bad-id", "--json"], /not a valid/],
     ] as const) {
-      const { stdout, status } = figwright(...args);
+      const { stdout, status } = figrun(...args);
       expect(status).toBe(1);
       expect(JSON.parse(stdout)).toMatchObject({ ok: false, error: expect.stringMatching(pattern) });
     }
 
-    const emptyStdin = figwrightInput("   \n", "eval", "-", "--read-only", "--json");
+    const emptyStdin = figrunInput("   \n", "eval", "-", "--read-only", "--json");
     expect(emptyStdin.status).toBe(1);
     expect(JSON.parse(emptyStdin.stdout)).toMatchObject({
       command: "eval",
@@ -364,7 +364,7 @@ describe("CLI contract", () => {
       error: expect.stringMatching(/stdin/),
     });
 
-    const validStdin = figwrightInput("1 + 1\n", "eval", "-", "--read-only", "--timeout", "120", "--json");
+    const validStdin = figrunInput("1 + 1\n", "eval", "-", "--read-only", "--timeout", "120", "--json");
     expect(validStdin.status).toBe(1);
     expect(JSON.parse(validStdin.stdout)).toMatchObject({
       command: "eval",
@@ -382,7 +382,7 @@ describe("CLI contract", () => {
       ["export", "out.svg", "--node", "1-23", "--bounds", "layout", "--json"],
       ["browser", "screenshot", "out/tab.png", "--json"],
     ]) {
-      const { stdout, status } = figwright(...args);
+      const { stdout, status } = figrun(...args);
       expect(status).toBe(1);
       expect(JSON.parse(stdout)).toMatchObject({
         ok: false,
@@ -392,7 +392,7 @@ describe("CLI contract", () => {
   });
 
   test("validates find, tokens, and inspect --include flags before touching the browser", () => {
-    const dir = mkdtempSync(join(tmpdir(), "fw-tokens-"));
+    const dir = mkdtempSync(join(tmpdir(), "fr-tokens-"));
     const tokens = join(dir, "tokens.css");
     const empty = join(dir, "empty.css");
     writeFileSync(tokens, ":root { --brand: #4f46e5; }\n");
@@ -422,7 +422,7 @@ describe("CLI contract", () => {
         [["tokens", "import", empty, "--json"], /holds no color, dimension, or number tokens/],
         [["tokens", "export", "out.css", "--name", "x", "--json"], /tokens export takes no --name/],
       ] as const) {
-        const { stdout, status } = figwright(...args);
+        const { stdout, status } = figrun(...args);
         expect(status).toBe(1);
         expect(JSON.parse(stdout)).toMatchObject({ ok: false, error: expect.stringMatching(pattern) });
       }
@@ -434,7 +434,7 @@ describe("CLI contract", () => {
         ["tokens import", "tokens", "import", tokens, "--dry-run", "--json"],
         ["tokens import", "tokens", "import", tokens, "--file", "AbC123", "--json"],
       ]) {
-        const { stdout, status } = figwright(...args);
+        const { stdout, status } = figrun(...args);
         expect(status).toBe(1);
         expect(JSON.parse(stdout)).toMatchObject({
           command: expectedCmd,
@@ -448,14 +448,14 @@ describe("CLI contract", () => {
   });
 
   test("import plugin bundles without executing the spec and keeps stdout clean under --json", () => {
-    const dir = mkdtempSync(join(tmpdir(), "figwright-loud-"));
+    const dir = mkdtempSync(join(tmpdir(), "figrun-loud-"));
 
     try {
       writeFileSync(
         join(dir, "index.ts"),
-        `import { importDesign } from "figwright";\nconsole.log("spec ran");\nimportDesign({ name: "Loud" } as never);\nthrow new Error("spec ran");\n`,
+        `import { importDesign } from "figrun";\nconsole.log("spec ran");\nimportDesign({ name: "Loud" } as never);\nthrow new Error("spec ran");\n`,
       );
-      const { stdout, status } = figwright("import", "plugin", dir, "--json");
+      const { stdout, status } = figrun("import", "plugin", dir, "--json");
       expect(status).toBe(0);
       expect(JSON.parse(stdout)).toMatchObject({ command: "import plugin", ok: true });
       expect(readFileSync(join(dir, "out", `${basename(dir)}.js`), "utf8")).toContain("spec ran");
@@ -465,7 +465,7 @@ describe("CLI contract", () => {
     }
   });
 
-  test("refuses a non-figwright server on the debugging port", async () => {
+  test("refuses a non-figrun server on the debugging port", async () => {
     const server = Bun.serve({
       port: 0,
       hostname: "127.0.0.1",
@@ -480,7 +480,7 @@ describe("CLI contract", () => {
 
       const out = await new Response(child.stdout).text();
       expect(await child.exited).toBe(1);
-      expect(JSON.parse(out).error).toContain("not the figwright browser");
+      expect(JSON.parse(out).error).toContain("not the figrun browser");
     } finally {
       server.stop(true);
     }
@@ -582,7 +582,7 @@ describe("CLI contract", () => {
   });
 
   test("assets.gen.ts exports captured stills as images and clips as videos, keyed by file name", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "figwright-assets-"));
+    const dir = mkdtempSync(join(tmpdir(), "figrun-assets-"));
 
     try {
       for (const [file, bytes] of [
@@ -610,7 +610,7 @@ describe("CLI contract", () => {
   });
 
   test("import capture preserves static WebGL, records moving and motion-gated canvases, and treats transparent oklch() as clear", () => {
-    const dir = mkdtempSync(join(tmpdir(), "figwright-capture-media-"));
+    const dir = mkdtempSync(join(tmpdir(), "figrun-capture-media-"));
     const html = join(dir, "index.html");
     const out = join(dir, "out");
 
@@ -663,7 +663,7 @@ describe("CLI contract", () => {
     );
 
     try {
-      const result = figwright("import", "capture", out, html, "--json");
+      const result = figrun("import", "capture", out, html, "--json");
 
       if (result.status !== 0 && result.stderr.includes("No Chromium-based browser found")) return;
       expect(result.status).toBe(0);
@@ -733,7 +733,7 @@ describe("CLI contract", () => {
   });
 
   test("handles missing eval files cleanly, zero-size parity sections, circular variable aliases, and CLI/docs parity", () => {
-    const missing = figwright("eval", "./does-not-exist-figwright.js", "--json");
+    const missing = figrun("eval", "./does-not-exist-figrun.js", "--json");
     expect(missing.status).toBe(1);
     expect(JSON.parse(missing.stdout)).toMatchObject({
       command: "eval",
@@ -771,8 +771,8 @@ describe("CLI contract", () => {
     const readme = readFileSync(join(root, "README.md"), "utf8");
 
     const skillDocs = [
-      readFileSync(join(root, "skills/figwright/SKILL.md"), "utf8"),
-      readFileSync(join(root, "skills/figwright/references/import.md"), "utf8"),
+      readFileSync(join(root, "skills/figrun/SKILL.md"), "utf8"),
+      readFileSync(join(root, "skills/figrun/references/import.md"), "utf8"),
     ].join("\n");
 
     for (const [cmd, entry] of Object.entries(COMMANDS)) {
@@ -785,10 +785,10 @@ describe("CLI contract", () => {
 
         for (const sub of Object.keys(entry.subcommands)) {
           expect(groupHelp).toContain(`  ${sub}`);
-          expect(usage([cmd, sub])).toContain(`Usage: figwright ${cmd} ${sub}`);
+          expect(usage([cmd, sub])).toContain(`Usage: figrun ${cmd} ${sub}`);
         }
       } else {
-        expect(usage([cmd])).toContain(`Usage: figwright ${cmd}`);
+        expect(usage([cmd])).toContain(`Usage: figrun ${cmd}`);
       }
     }
   });
@@ -800,8 +800,8 @@ describe("CLI docs and usage parity", () => {
   test("every command and subcommand the docs and package entrypoints name exists", () => {
     const root = resolve(import.meta.dirname, "..");
 
-    const skills = readdirSync(join(root, "skills/figwright"), { recursive: true, encoding: "utf8" }).flatMap((f) =>
-      f.endsWith(".md") ? [join("skills/figwright", f)] : [],
+    const skills = readdirSync(join(root, "skills/figrun"), { recursive: true, encoding: "utf8" }).flatMap((f) =>
+      f.endsWith(".md") ? [join("skills/figrun", f)] : [],
     );
 
     const missing: string[] = [];
@@ -809,7 +809,7 @@ describe("CLI docs and usage parity", () => {
     for (const file of ["README.md", "index.js", "index.d.ts", ...skills]) {
       const text = readFileSync(join(root, file), "utf8");
 
-      for (const [named, cmd, sub] of text.matchAll(/(?:npx |`)figwright ([a-z][\w-]*)(?: ([a-z][\w-]*))?/g)) {
+      for (const [named, cmd, sub] of text.matchAll(/(?:npx |`)figrun ([a-z][\w-]*)(?: ([a-z][\w-]*))?/g)) {
         const entry = commands.get(cmd);
 
         if (!entry || (entry.kind === "group" && sub !== undefined && !(sub in entry.subcommands)))
@@ -840,7 +840,7 @@ describe("CLI docs and usage parity", () => {
 
 describe("Grouped CLI flags", () => {
   test("validates export, audit, parity, import, and browser flags before touching the browser", () => {
-    const dir = mkdtempSync(join(tmpdir(), "fw-flags-"));
+    const dir = mkdtempSync(join(tmpdir(), "fr-flags-"));
     const notPng = join(dir, "ref.txt");
     writeFileSync(notPng, "not a png");
 
@@ -899,7 +899,7 @@ describe("Grouped CLI flags", () => {
         ["browser tabs", ["browser", "tabs", "--new-window"], /browser tabs takes no --new-window/],
         ["browser screenshot", ["browser", "screenshot"], /Name the PNG file/],
       ] as const) {
-        const { stdout, status } = figwright(...args, "--json");
+        const { stdout, status } = figrun(...args, "--json");
         expect(status).toBe(1);
         expect(JSON.parse(stdout)).toMatchObject({
           command: expectedCmd,
@@ -921,7 +921,7 @@ describe("Grouped CLI flags", () => {
         ["browser tabs", ["browser", "tabs"]],
         ["browser close", ["browser", "close", "--duplicates"]],
       ] as const) {
-        const { stdout, status } = figwright(...args, "--json");
+        const { stdout, status } = figrun(...args, "--json");
         expect(status).toBe(1);
         expect(JSON.parse(stdout)).toMatchObject({
           command: expectedCmd,
@@ -955,14 +955,11 @@ describe("Grouped CLI flags", () => {
   });
 
   test("import plugin marks the offline plugin for Figma Slides only when the spec asks for slides", () => {
-    const dir = mkdtempSync(join(tmpdir(), "figwright-slides-"));
+    const dir = mkdtempSync(join(tmpdir(), "figrun-slides-"));
 
     const editors = (spec: string) => {
-      writeFileSync(
-        join(dir, "index.ts"),
-        `import { importDesign } from "figwright";\nimportDesign(${spec} as never);\n`,
-      );
-      expect(figwright("import", "plugin", dir, "--json").status).toBe(0);
+      writeFileSync(join(dir, "index.ts"), `import { importDesign } from "figrun";\nimportDesign(${spec} as never);\n`);
+      expect(figrun("import", "plugin", dir, "--json").status).toBe(0);
 
       return JSON.parse(readFileSync(join(dir, "out", "plugin", "manifest.json"), "utf8")).editorType;
     };
@@ -1001,7 +998,7 @@ describe("parity verdicts", () => {
   const encode = (png: PNG) => PNG.sync.write(png).toString("base64");
 
   test("parity --node fails past --max-mismatch, passes within it, and warns when the sizes differ", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "fw-parity-node-"));
+    const dir = mkdtempSync(join(tmpdir(), "fr-parity-node-"));
     const reference = join(dir, "ref.png");
     writeFileSync(reference, PNG.sync.write(solid(10, 10, [0, 0, 255, 255])));
     const quiet = () => {};
@@ -1044,7 +1041,7 @@ describe("parity verdicts", () => {
   });
 
   test("a design's parity applies --max-mismatch to every section", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "fw-parity-dir-"));
+    const dir = mkdtempSync(join(tmpdir(), "fr-parity-dir-"));
     mkdirSync(join(dir, "ref"));
     writeFileSync(join(dir, "ref", "page.png"), PNG.sync.write(solid(10, 20, [0, 0, 255, 255])));
     const build = { name: "Landing", file: file.key, page, owner: "Landing", nodes: ["1:1"] };

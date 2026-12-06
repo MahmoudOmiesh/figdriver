@@ -1,5 +1,5 @@
 name: Bug report
-description: Report a bug or unexpected behavior in figwright
+description: Report a bug or unexpected behavior in figrun
 labels: ["bug"]
 body:
   - type: textarea
@@ -15,15 +15,15 @@ body:
       label: Steps to reproduce
       description: Exact commands, flags, or minimal snippet that reproduces the issue.
       placeholder: |
-        1. Run `npx figwright ...`
+        1. Run `npx figrun ...`
         2. Observe ...
     validations:
       required: true
   - type: input
     id: version
     attributes:
-      label: figwright version
-      description: Output of `npx figwright --version`
+      label: figrun version
+      description: Output of `npx figrun --version`
       placeholder: 0.1.0
     validations:
       required: true
@@ -39,5 +39,5 @@ body:
     id: logs
     attributes:
       label: Error output or logs
-      description: Paste any stderr, `--json` error output, or `npx figwright doctor --json` output (redact private file URLs if needed).
+      description: Paste any stderr, `--json` error output, or `npx figrun doctor --json` output (redact private file URLs if needed).
       render: shell

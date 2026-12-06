@@ -155,14 +155,14 @@ export async function runParity(
 
   if (!existsSync(reference))
     throw new Problem(
-      `No ${reference}. \`figwright import capture\` saves one from a URL or file. For a Figma Make embed, export the CODE_INSTANCE node with \`figwright export ${reference} <id>\`.`,
+      `No ${reference}. \`figrun import capture\` saves one from a URL or file. For a Figma Make embed, export the CODE_INSTANCE node with \`figrun export ${reference} <id>\`.`,
     );
 
   const [file, page, found] = await loadSections(build.nodes);
 
   if (!found.length)
     throw new Problem(
-      `The build of "${build.name}" on page "${build.page.name}" holds no sections. Build it again: figwright import run ${dir} --file ${file.key}`,
+      `The build of "${build.name}" on page "${build.page.name}" holds no sections. Build it again: figrun import run ${dir} --file ${file.key}`,
     );
   say(
     `Comparing the build of ${build.name} that the last run left on page "${build.page.name}"${build.owner === build.name ? "" : ", its draft"}.`,
@@ -186,7 +186,7 @@ export async function runParity(
   };
 }
 
-/** Compares one node, exported by `loadNode`, with a reference PNG of the same scale: no `figwright import run` needed. */
+/** Compares one node, exported by `loadNode`, with a reference PNG of the same scale: no `figrun import run` needed. */
 export async function runNodeParity(
   node: string,
   reference: string,

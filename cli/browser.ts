@@ -7,7 +7,7 @@ import { connect } from "./cdp";
 import { Problem } from "./shared";
 import { fileKeyOf, parseFile, pickCloseTargets, pickFile, type Target } from "./target";
 
-const PROFILE = join(homedir(), ".cache", "figwright-profile");
+const PROFILE = join(homedir(), ".cache", "figrun-profile");
 
 // Loopback only: the debugging port drives the logged-in Figma session.
 export const cdpPort = () => process.env.CDP_PORT ?? "9333";
@@ -88,14 +88,14 @@ export function findPlaywrightChromium(cacheRoots?: string[]) {
 }
 
 function findBrowser(preferPlaywright = false) {
-  const env = process.env.FIGWRIGHT_BROWSER;
+  const env = process.env.FIGRUN_BROWSER;
 
   if (env === "playwright") {
     const pw = findPlaywrightChromium();
 
     if (!pw)
       throw new Problem(
-        "FIGWRIGHT_BROWSER=playwright was set, but no Playwright Chromium was found. Run `npx playwright install chromium` or unset FIGWRIGHT_BROWSER.",
+        "FIGRUN_BROWSER=playwright was set, but no Playwright Chromium was found. Run `npx playwright install chromium` or unset FIGRUN_BROWSER.",
       );
 
     return pw;
@@ -107,7 +107,7 @@ function findBrowser(preferPlaywright = false) {
 
   if (!found)
     throw new Problem(
-      "No Chromium-based browser found on PATH, in standard install folders, or in Playwright's cache. Set FIGWRIGHT_BROWSER to a Chromium binary, or run `npx playwright install chromium`.",
+      "No Chromium-based browser found on PATH, in standard install folders, or in Playwright's cache. Set FIGRUN_BROWSER to a Chromium binary, or run `npx playwright install chromium`.",
     );
 
   return found;
@@ -120,7 +120,7 @@ function spawnEnv() {
     : process.env;
 }
 
-export function isFigwrightProfile(profilePath: string | undefined, profile = PROFILE) {
+export function isFigrunProfile(profilePath: string | undefined, profile = PROFILE) {
   if (!profilePath) return false;
   const same = (a: string, b: string) => (process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b);
 
@@ -142,14 +142,14 @@ export async function launch(url: string) {
   const browser = findBrowser();
 
   const fix =
-    "Set FIGWRIGHT_BROWSER to the path of a Chromium-based browser, such as Chrome, Edge, Brave, Chromium, or `playwright`.";
+    "Set FIGRUN_BROWSER to the path of a Chromium-based browser, such as Chrome, Edge, Brave, Chromium, or `playwright`.";
 
   const child = spawn(
     browser,
     [
       `--user-data-dir=${PROFILE}`,
       // Its own window class, so a window manager can keep it from taking focus without touching the person's browser.
-      "--class=figwright",
+      "--class=figrun",
       "--remote-debugging-address=127.0.0.1",
       `--remote-debugging-port=${port}`,
       url,
@@ -181,9 +181,9 @@ export async function launch(url: string) {
 
 type BrowserVersion = { Browser?: string; webSocketDebuggerUrl?: string };
 
-// Refuses a debugging port another program answers on: the browser must run with figwright's profile, verified via chrome://version.
+// Refuses a debugging port another program answers on: the browser must run with figrun's profile, verified via chrome://version.
 async function verify(port: string): Promise<string> {
-  const fix = `Close that program, or set CDP_PORT to a free port and run figwright browser open.`;
+  const fix = `Close that program, or set CDP_PORT to a free port and run figrun browser open.`;
   const answer = await (await fetch(`http://127.0.0.1:${port}/json/version`)).text();
   let version: BrowserVersion = {};
 
@@ -193,7 +193,7 @@ async function verify(port: string): Promise<string> {
 
   if (!version.webSocketDebuggerUrl?.startsWith(`ws://127.0.0.1:${port}/devtools/browser/`)) {
     throw new Problem(
-      `Port ${port} answers, but not as a Chromium debugging port, so it is not the figwright browser. It answered: ${answer.slice(0, 120).trim() || "nothing"}. ${fix}`,
+      `Port ${port} answers, but not as a Chromium debugging port, so it is not the figrun browser. It answered: ${answer.slice(0, 120).trim() || "nothing"}. ${fix}`,
     );
   }
 
@@ -227,9 +227,9 @@ async function verify(port: string): Promise<string> {
     browser.close();
   }
 
-  if (!isFigwrightProfile(profile)) {
+  if (!isFigrunProfile(profile)) {
     throw new Problem(
-      `The browser on port ${port}, ${version.Browser ?? "of unknown make"}, runs with ${profile ? `the profile ${profile}` : "a profile it does not name"}, so it is not the figwright browser, whose profile is ${PROFILE}. ${fix}`,
+      `The browser on port ${port}, ${version.Browser ?? "of unknown make"}, runs with ${profile ? `the profile ${profile}` : "a profile it does not name"}, so it is not the figrun browser, whose profile is ${PROFILE}. ${fix}`,
     );
   }
 
@@ -243,7 +243,7 @@ async function verifiedBrowserUrl(): Promise<string> {
 
   if (!(await running())) {
     if (verified?.port === port) verified = undefined;
-    throw new Problem(`No debugging browser on port ${port}. Start it with: figwright browser open`);
+    throw new Problem(`No debugging browser on port ${port}. Start it with: figrun browser open`);
   }
 
   if (verified?.port !== port) {
@@ -261,7 +261,7 @@ async function verifiedBrowserUrl(): Promise<string> {
 export async function targets(): Promise<Target[]> {
   await verifiedBrowserUrl();
 
-  // SAFETY: verify() proved the port is the figwright Chromium, whose /json endpoint lists its targets in this form.
+  // SAFETY: verify() proved the port is the figrun Chromium, whose /json endpoint lists its targets in this form.
   return (await fetch(`${cdpBase()}/json`)).json() as Promise<Target[]>;
 }
 
@@ -316,7 +316,7 @@ export async function isolatedTab() {
 export async function ephemeralTab() {
   const browser = findBrowser(true);
   const baseTmp = process.platform !== "win32" && tmpdir().length > 60 ? "/tmp" : tmpdir();
-  const profile = mkdtempSync(join(baseTmp, "figwright-cap-"));
+  const profile = mkdtempSync(join(baseTmp, "figrun-cap-"));
 
   const child = spawn(
     browser,

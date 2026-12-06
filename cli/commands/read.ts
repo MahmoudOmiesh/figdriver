@@ -26,10 +26,10 @@ function summarizeOverflow(layers: Layer[], size: number, pageName?: string, nod
   const more = layers.length > 12 ? [`  … and ${layers.length - 12} more top-level nodes`] : [];
 
   const narrow = nodeId
-    ? `figwright find --under ${nodeId} --type TEXT,INSTANCE`
+    ? `figrun find --under ${nodeId} --type TEXT,INSTANCE`
     : pageName
-      ? `figwright find --page ${JSON.stringify(pageName)} --type TEXT,INSTANCE`
-      : `figwright find --type TEXT,INSTANCE`;
+      ? `figrun find --page ${JSON.stringify(pageName)} --type TEXT,INSTANCE`
+      : `figrun find --type TEXT,INSTANCE`;
 
   return [
     `inspect output is ${kb} KB (over 16 KB limit for terminal display). Top-level layers:`,

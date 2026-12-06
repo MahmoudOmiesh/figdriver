@@ -9,19 +9,19 @@
 ## Setup
 
 ```bash
-git clone https://github.com/MahmoudOmiesh/figwright.git
-cd figwright
+git clone https://github.com/MahmoudOmiesh/figrun.git
+cd figrun
 bun install
 bun run check
 ```
 
-Run the CLI locally with `bun cli/main.ts --help` (or `bun run --silent figwright --help`).
+Run the CLI locally with `bun cli/main.ts --help` (or `bun run --silent figrun --help`).
 
 ## Verification
 
 1. Run `bun run check` (`typecheck`, `oxlint`, `oxfmt --check`, `bun test`). Fix lint issues in code rather than disabling rules.
 2. Run `bun run smoke` after packaging, bundling, `package.json` export, or CLI entrypoint changes.
-3. Update [README.md](README.md), [skills/figwright/](skills/figwright/), and `## Unreleased` in [CHANGELOG.md](CHANGELOG.md) when changing commands, flags, or behavior.
+3. Update [README.md](README.md), [skills/figrun/](skills/figrun/), and `## Unreleased` in [CHANGELOG.md](CHANGELOG.md) when changing commands, flags, or behavior.
 4. See [AGENTS.md](AGENTS.md) for runtime boundaries and when to run `pin` or `e2e`.
 
 ## Releasing (maintainers)

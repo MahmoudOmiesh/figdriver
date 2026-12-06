@@ -12,7 +12,7 @@ export const maxMismatchOf = (flags: { "max-mismatch"?: string }) =>
 export function auditReport(audit: Audit, design: string | null, found = audit.owners.length > 0): AuditReport {
   if (design && !audit.owners.length)
     throw new Problem(
-      `The open file holds no output of the design "${design}", so there is nothing to audit. Build it first: figwright import run <dir>`,
+      `The open file holds no output of the design "${design}", so there is nothing to audit. Build it first: figrun import run <dir>`,
     );
 
   return {

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Renamed the package, CLI, and agent skill from `figwright` to `figrun` (`FIGRUN_FILE`, `FIGRUN_BROWSER`, `~/.cache/figrun-profile`, `fr` eval helpers, `figrun` shared plugin data namespace, `com.figrun` DTCG token extensions, and `skills/figrun/`).
+
 ## 0.4.0
 
 - `<video>` and animated `<canvas>` elements, WebGL included, import as Figma video fills. A `<video>` keeps its original file when fetchable, else records while playing. A moving canvas records a 5-second WebM clip with reduced motion lifted, and canvases that only draw when motion is on now keep both their still frame and clip. `import capture` writes clips to `assets/video/`, reports them in `videos`, and exports `videos` and `VideoName` from `assets.gen.ts`. Figma adds video only to files in a paid team, so elsewhere the element keeps its still frame and `import run` warns. A still canvas or a paused stream whose file cannot be fetched imports as that still.

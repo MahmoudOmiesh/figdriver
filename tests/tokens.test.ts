@@ -202,17 +202,17 @@ describe("token formats", () => {
     const tokens = JSON.parse(text);
 
     expect(count).toBe(4);
-    expect(tokens.Primitives.$extensions).toEqual({ "com.figwright": { id: "c1", modes: ["Light", "Dark"] } });
+    expect(tokens.Primitives.$extensions).toEqual({ "com.figrun": { id: "c1", modes: ["Light", "Dark"] } });
     expect(tokens.Primitives.brand.primary).toEqual({
       $type: "color",
       $value: "#4f46e5",
       $extensions: {
-        "com.figwright": { id: "VariableID:brand/primary", modes: { Light: "#4f46e5", Dark: "#818cf8" } },
+        "com.figrun": { id: "VariableID:brand/primary", modes: { Light: "#4f46e5", Dark: "#818cf8" } },
       },
     });
     expect(tokens.Primitives.radius.md).toMatchObject({ $type: "dimension", $value: "8px" });
     expect(tokens.Primitives.opacity.muted).toMatchObject({ $type: "number", $value: 0.5 });
-    expect(tokens.Primitives.surface.$extensions["com.figwright"].modes).toEqual({
+    expect(tokens.Primitives.surface.$extensions["com.figrun"].modes).toEqual({
       Light: "#ffffff",
       Dark: "{Primitives.brand.primary}",
     });
@@ -258,7 +258,7 @@ describe("token formats", () => {
       ],
     });
     expect(warnings).toEqual([
-      "font/body is left out: figwright imports color, dimension, and number tokens, not fontFamily.",
+      "font/body is left out: figrun imports color, dimension, and number tokens, not fontFamily.",
     ]);
     expect(() => parseTokensFile("{", "dtcg")).toThrow(/not JSON/);
   });
@@ -305,7 +305,7 @@ describe("token formats", () => {
       ],
     });
     expect(warnings).toEqual([
-      '--font is left out of Default: figwright imports colors, lengths, numbers, and var() aliases, not "Inter", sans-serif.',
+      '--font is left out of Default: figrun imports colors, lengths, numbers, and var() aliases, not "Inter", sans-serif.',
       "space-2 keeps no dark value: #000000 is not a number.",
       "ghost is left out: it only aliases variables the file does not define, so its type is unknown. Give it a $type, or define its target.",
     ]);

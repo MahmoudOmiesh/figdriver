@@ -99,7 +99,7 @@ export async function runBrowserOpen(
   const url = arg ?? "https://www.figma.com/files";
   const browser = await launch(url);
   say(
-    `Started ${browser}. Log in to Figma there if it asks, open the design file, then run: figwright doctor --file <its URL>`,
+    `Started ${browser}. Log in to Figma there if it asks, open the design file, then run: figrun doctor --file <its URL>`,
   );
 
   return {
@@ -138,7 +138,7 @@ export async function runBrowserTabs(say: (line: string) => void): Promise<Brows
 
   const warnings = duplicates.map(
     (k) =>
-      `File ${k} is open in ${counts.get(k)} tabs. Run \`figwright browser close --duplicates\` before write commands.`,
+      `File ${k} is open in ${counts.get(k)} tabs. Run \`figrun browser close --duplicates\` before write commands.`,
   );
 
   for (const tab of list) say(`  ${tab.fileKey ? `${tab.fileKey}  ` : ""}${tab.title}  ${tab.url}`);
@@ -201,11 +201,11 @@ export async function runDoctor(
 
   const [status, currentWrite] = await Promise.all([
     inspect(s, "status"),
-    s.evaluate<Write | null>("globalThis.figwrightWrite ?? null"),
+    s.evaluate<Write | null>("globalThis.figrunWrite ?? null"),
   ]).finally(s.close);
 
   const file = fileOf(s, status.file);
-  say(`✓ figwright      ${version}`);
+  say(`✓ figrun      ${version}`);
   say(`✓ browser  attached to ${s.target.url}`);
   say(
     `✓ file     "${status.file}" (${status.editor}), key ${file.key}, ${status.pageCount} page${status.pageCount === 1 ? "" : "s"}, current page "${status.page.name}"`,
@@ -235,7 +235,7 @@ export async function runDoctor(
   say(
     owners.length
       ? `· built    ${owners.join(", ")}. An import run of the same name replaces that output only when it is unedited.`
-      : "· built    nothing from figwright yet",
+      : "· built    nothing from figrun yet",
   );
 
   const writing = currentWrite && {
@@ -248,7 +248,7 @@ export async function runDoctor(
       `${inProgress(currentWrite)}, is still writing to this file. Wait for it to finish before the next write.`,
     );
     say(`! writing  ${warnings[warnings.length - 1]}`);
-  } else say("· writing  no figwright write is in progress in this tab");
+  } else say("· writing  no figrun write is in progress in this tab");
 
   return {
     command: "doctor",

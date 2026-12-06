@@ -1,20 +1,20 @@
-// The release check for reruns, in a live Figma file, so it cannot run in CI: FIGWRIGHT_FILE=<key of an empty scratch file> bun run e2e
+// The release check for reruns, in a live Figma file, so it cannot run in CI: FIGRUN_FILE=<key of an empty scratch file> bun run e2e
 // It runs only in an empty file, which it marks as its own, or one it marked before, and empties the file before and after.
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { KEYS, NS } from "../src/figma/owned";
 
-if (!process.env.FIGWRIGHT_FILE) {
-  console.error("Set FIGWRIGHT_FILE to the key in the URL of an empty scratch Figma file. The check empties it.");
+if (!process.env.FIGRUN_FILE) {
+  console.error("Set FIGRUN_FILE to the key in the URL of an empty scratch Figma file. The check empties it.");
   process.exit(1);
 }
 
 process.chdir(resolve(import.meta.dir, ".."));
 
 const HOME = "Page 1";
-const DRAFT = "Fixture (figwright draft)";
-const temp = join(homedir(), ".cache", `figwright-e2e-${process.pid}`);
+const DRAFT = "Fixture (figrun draft)";
+const temp = join(homedir(), ".cache", `figrun-e2e-${process.pid}`);
 const fixture = join(temp, "fixture");
 
 const FIXTURE_HTML = `<!doctype html>
@@ -73,7 +73,7 @@ const FIXTURE_HTML = `<!doctype html>
 </html>
 `;
 
-const FIXTURE_SPEC = `import { importDesign, type El, type Match } from "figwright";
+const FIXTURE_SPEC = `import { importDesign, type El, type Match } from "figrun";
 import { images } from "./assets.gen";
 import snapshot from "./snapshot.json";
 
@@ -129,7 +129,7 @@ type Result = {
   browser?: string;
 };
 
-async function figwright(...args: string[]): Promise<Result> {
+async function figrun(...args: string[]): Promise<Result> {
   const out = (await Bun.$`bun cli/main.ts ${args} --json`.quiet().nothrow()).stdout.toString();
 
   return JSON.parse(out);
@@ -152,7 +152,7 @@ const PRELUDE = `
 `;
 
 async function tab<T>(body: string): Promise<T> {
-  const r = await figwright("eval", "--page", HOME, "-e", `(async () => { ${PRELUDE} ${body} })()`);
+  const r = await figrun("eval", "--page", HOME, "-e", `(async () => { ${PRELUDE} ${body} })()`);
 
   if (!r.ok) throw new Error(r.error);
 
@@ -167,7 +167,7 @@ const state = () =>
     `return { roots: roots().map((n) => n.id), drafts: figma.root.children.filter((p) => p.name === "${DRAFT}" && owner(p) === "${DRAFT}" && p.children.length).map((p) => p.id) };`,
   );
 
-const run = (...flags: string[]) => figwright("import", "run", fixture, "--page", HOME, ...flags);
+const run = (...flags: string[]) => figrun("import", "run", fixture, "--page", HOME, ...flags);
 
 let failed = 0;
 
@@ -178,7 +178,7 @@ async function check(name: string, test: () => Promise<string | undefined>) {
   if (problem) failed++;
 }
 
-/** Removes the variable collections and styles nobody owns, such as those of a draft figwright let go of, so the wipe accepts the file. */
+/** Removes the variable collections and styles nobody owns, such as those of a draft figrun let go of, so the wipe accepts the file. */
 const DISOWNED = `
   for (const c of await figma.variables.getLocalVariableCollectionsAsync()) if (!owner(c)) c.remove();
   for (const s of [...(await figma.getLocalTextStylesAsync()), ...(await figma.getLocalEffectStylesAsync()), ...(await figma.getLocalPaintStylesAsync())]) if (!owner(s)) s.remove();`;
@@ -213,12 +213,12 @@ async function variant(name: string, edit: (spec: string) => string) {
 
 const named = (name: string) => (spec: string) => spec.replace(`name: "Fixture",`, `name: ${JSON.stringify(name)},`);
 
-/** Records the most pages the file holds while a run builds, in the tab's figwrightPages, read back by `pages`. */
-const COUNT_PAGES = `globalThis.figwrightHook = (key) => { if (key === "check") globalThis.figwrightPages = figma.root.children.length; };`;
+/** Records the most pages the file holds while a run builds, in the tab's figrunPages, read back by `pages`. */
+const COUNT_PAGES = `globalThis.figrunHook = (key) => { if (key === "check") globalThis.figrunPages = figma.root.children.length; };`;
 
 const pages = () =>
   tab<{ most: number; names: string[] }>(
-    `return { most: globalThis.figwrightPages, names: figma.root.children.map((p) => p.name) };`,
+    `return { most: globalThis.figrunPages, names: figma.root.children.map((p) => p.name) };`,
   );
 
 /** Stamps Fixture's output with the fingerprint of what it now holds, as a run does, so an edit made here reads as the run's own. */
@@ -235,13 +235,13 @@ export default async function () {
   roots.forEach((r) => write(r, "fingerprint", f));
 };`,
   );
-  const r = await figwright("eval", entry, "--page", HOME);
+  const r = await figrun("eval", entry, "--page", HOME);
 
   if (!r.ok) throw new Error(r.error);
 }
 
 async function wipe() {
-  const r = await figwright("eval", "scripts/scratch.ts");
+  const r = await figrun("eval", "scripts/scratch.ts");
 
   if (!r.ok) throw new Error(r.error);
 }
@@ -359,11 +359,11 @@ const isScreen = (id: string | null) =>
     `const n = ${JSON.stringify(id)} && (await node(${JSON.stringify(id)})); return !!n && n.type === "FRAME" && roots().includes(n.parent);`,
   );
 
-const claimed = await figwright("eval", "-e", CLAIM);
+const claimed = await figrun("eval", "-e", CLAIM);
 
 if (!claimed.ok || !claimed.result) {
   console.log(
-    `✗ ${claimed.error ?? `FIGWRIGHT_FILE names a file that holds work and that this check did not mark, so it empties nothing. Run it on an empty scratch file.`}`,
+    `✗ ${claimed.error ?? `FIGRUN_FILE names a file that holds work and that this check did not mark, so it empties nothing. Run it on an empty scratch file.`}`,
   );
   process.exit(1);
 }
@@ -372,7 +372,7 @@ try {
   mkdirSync(join(temp, "source"), { recursive: true });
   const sourceHtml = join(temp, "source/index.html");
   writeFileSync(sourceHtml, FIXTURE_HTML);
-  const captured = await figwright("import", "capture", fixture, sourceHtml);
+  const captured = await figrun("import", "capture", fixture, sourceHtml);
 
   if (!captured.ok) throw new Error(`capturing the e2e fixture failed: ${captured.error}`);
   writeFileSync(join(fixture, "index.ts"), FIXTURE_SPEC);
@@ -391,7 +391,7 @@ try {
       const s = figma.createPaintStyle(); s.name = "Untagged"; return [c.id, s.id];`);
 
       const before = await state();
-      const r = await figwright("import", "run", await variant("blank", named("")), "--page", HOME);
+      const r = await figrun("import", "run", await variant("blank", named("")), "--page", HOME);
       const after = await state();
 
       const kept = await tab<boolean>(`
@@ -530,16 +530,16 @@ try {
 
   await check("a write refuses while another runs in the tab, and doctor shows the one running", async () => {
     // The first run waits 10 seconds at its check, so the others start while it holds the tab.
-    await tab(`globalThis.figwrightHook = (key) => key === "check" && new Promise((done) => setTimeout(done, 10000));`);
+    await tab(`globalThis.figrunHook = (key) => key === "check" && new Promise((done) => setTimeout(done, 10000));`);
     const first = run();
     let seen: Result | undefined;
 
-    for (let i = 0; i < 40 && !seen?.writing; i++) seen = await figwright("doctor");
+    for (let i = 0; i < 40 && !seen?.writing; i++) seen = await figrun("doctor");
     const second = await run();
-    const other = await figwright("eval", "-e", "1");
+    const other = await figrun("eval", "-e", "1");
     const done = await first;
-    const after = await figwright("eval", "-e", "1");
-    const idle = await figwright("doctor");
+    const after = await figrun("eval", "-e", "1");
+    const idle = await figrun("doctor");
 
     if (seen?.writing?.command !== "import run")
       return `doctor did not show the run: ${JSON.stringify(seen?.writing ?? seen?.error)}`;
@@ -560,10 +560,10 @@ try {
   await check("an edit made after the build started is refused, drafted, and kept", async () => {
     // A build of the fixture takes about a second, too short to edit in reliably, so the edit runs at the last moment before the check.
     await tab(
-      `globalThis.figwrightHook = async (key) => { if (key === "check") globalThis.figwrightEdited = await (async () => { ${EDITS[0].edit} })(); };`,
+      `globalThis.figrunHook = async (key) => { if (key === "check") globalThis.figrunEdited = await (async () => { ${EDITS[0].edit} })(); };`,
     );
     const r = await run();
-    const x = await tab<string>("return globalThis.figwrightEdited;");
+    const x = await tab<string>("return globalThis.figrunEdited;");
     const kept = await holds(x, EDITS[0].intact);
     await run("--force");
 
@@ -607,7 +607,7 @@ try {
       const before = await state();
       const used = await targetsOf(outside);
       const leads = await prototypeOf(prototype);
-      await tab(`globalThis.figwrightHook = (key) => { if (key === "remove") throw new Error("failed on purpose"); };`);
+      await tab(`globalThis.figrunHook = (key) => { if (key === "remove") throw new Error("failed on purpose"); };`);
       const r = await run();
       const after = await state();
       const now = await targetsOf(outside);
@@ -634,7 +634,7 @@ try {
     await run();
     const before = await state();
     const used = await targetsOf(outside);
-    await tab(`globalThis.figwrightHook = (key) => { if (key === "moved") throw new Error("failed on purpose"); };`);
+    await tab(`globalThis.figrunHook = (key) => { if (key === "moved") throw new Error("failed on purpose"); };`);
     const r = await run();
     const after = await state();
     const now = await targetsOf(outside);
@@ -652,9 +652,7 @@ try {
   await check(
     "a replace that fails after it removed the old output says what stayed and where the new output is, and leaves no empty page",
     async () => {
-      await tab(
-        `globalThis.figwrightHook = (key) => { if (key === "removed") throw new Error("failed on purpose"); };`,
-      );
+      await tab(`globalThis.figrunHook = (key) => { if (key === "removed") throw new Error("failed on purpose"); };`);
       const r = await run();
       const after = await state();
       const names = (await pages()).names;
@@ -711,7 +709,7 @@ try {
 
   await check("the same name on another page is refused", async () => {
     const before = await state();
-    const r = await figwright("import", "run", fixture, "--page", "Other");
+    const r = await figrun("import", "run", fixture, "--page", "Other");
     const after = await state();
 
     if (r.outcome !== "refuse-other-page") return `outcome ${r.outcome}`;
@@ -731,9 +729,9 @@ try {
       );
 
       const before = await state();
-      const r = await figwright("import", "run", dir, "--page", HOME);
+      const r = await figrun("import", "run", dir, "--page", HOME);
       const after = await state();
-      const parity = await figwright("import", "parity", dir);
+      const parity = await figrun("import", "parity", dir);
 
       const inDraft = await tab<boolean>(`
       const draft = await node(${JSON.stringify(r.draft?.id)}); const ids = ${JSON.stringify((parity.sections ?? []).map((x) => x.id))};
@@ -757,7 +755,7 @@ try {
       // No capture loses an element inside a section today, so the hook loses one at the check.
       const lost = "body > section.hero > p.hero__note: 1 text run reached no Figma layer.";
       await tab(
-        `globalThis.figwrightHook = (key, summary) => { if (key === "check") summary.lost.push(${JSON.stringify(lost)}); };`,
+        `globalThis.figrunHook = (key, summary) => { if (key === "check") summary.lost.push(${JSON.stringify(lost)}); };`,
       );
       const before = await state();
       const r = await run();
@@ -816,7 +814,7 @@ try {
       `const made = []; while (figma.root.children.length < 2) { const p = figma.createPage(); p.name = "Other"; made.push(p.id); } return made;`,
     );
 
-    await figwright("import", "run", join(temp, "fallback"), "--page", HOME);
+    await figrun("import", "run", join(temp, "fallback"), "--page", HOME);
     const before = await pages();
     await tab(COUNT_PAGES);
     const r = await run();
@@ -836,7 +834,7 @@ try {
   await check("a run onto a page the file does not have makes its build page into that page", async () => {
     const before = await pages();
     await tab(COUNT_PAGES);
-    const r = await figwright("import", "run", await variant("fresh", named("Fixture Fresh")), "--page", "Fresh");
+    const r = await figrun("import", "run", await variant("fresh", named("Fixture Fresh")), "--page", "Fresh");
     const after = await pages();
 
     const holds =
@@ -857,7 +855,7 @@ try {
 
   await check("a write refuses while the file is open in a second tab, and names the tabs", async () => {
     const port = process.env.CDP_PORT ?? "9333";
-    const key = process.env.FIGWRIGHT_FILE!.match(/[A-Za-z0-9]{10,}/)![0];
+    const key = process.env.FIGRUN_FILE!.match(/[A-Za-z0-9]{10,}/)![0];
 
     // SAFETY: the port is the debugging browser's, and Chrome answers /json/new with the target it opened.
     const second = (await (
@@ -865,7 +863,7 @@ try {
     ).json()) as { id: string };
 
     try {
-      const r = await figwright("eval", "-e", "1");
+      const r = await figrun("eval", "-e", "1");
 
       if (r.ok || !r.error?.includes("open in 2 tabs") || !r.error.includes("second-tab"))
         return `it was not refused: ${r.error ?? JSON.stringify(r.result)}`;
@@ -874,7 +872,7 @@ try {
     }
   });
 
-  await check("the check refuses a file it did not mark that holds figwright output, and empties nothing", async () => {
+  await check("the check refuses a file it did not mark that holds figrun output, and empties nothing", async () => {
     await tab(`figma.root.setSharedPluginData(ns, "e2e", "");`);
     const before = await state();
     const child = await Bun.$`bun scripts/e2e.ts`.quiet().nothrow();

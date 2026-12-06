@@ -44,7 +44,7 @@ export type Audit = OwnedAudit;
 
 export type AuditReport = Audit & { found: boolean; clean: boolean };
 
-/** What `figwright import run` records in <dir>/out/design.json, so `import audit` and `import parity` compare that build. */
+/** What `figrun import run` records in <dir>/out/design.json, so `import audit` and `import parity` compare that build. */
 export type BuiltDesign = { name: string; file: string; page: PageRef; owner: string; nodes: string[] };
 
 export type Screen = { name: string; id: string; file: string };

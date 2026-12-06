@@ -1,6 +1,6 @@
 # Figma Plugin API traps
 
-Read before writing raw Plugin API code in `figwright eval`. Prefer the `fw` helpers in [recipes.md](recipes.md) where they fit.
+Read before writing raw Plugin API code in `figrun eval`. Prefer the `fr` helpers in [recipes.md](recipes.md) where they fit.
 
 ## General
 
@@ -9,31 +9,31 @@ Read before writing raw Plugin API code in `figwright eval`. Prefer the `fw` hel
 - Return JSON-serializable values from `eval`, such as ids and plain objects. Live node proxies do not serialize.
 - `figma.mixed` is a Symbol. `eval` returns it as `"MIXED"`, but a template string throws on it. Guard with `value === figma.mixed`.
 - `getPluginData` and `setPluginData` throw without a plugin ID. Use `getSharedPluginData` and `setSharedPluginData`.
-- Leaf nodes such as `TEXT`, `VECTOR`, and `RECTANGLE` have no `findAll`. Use `fw.find`, or check `"findAll" in node` first.
+- Leaf nodes such as `TEXT`, `VECTOR`, and `RECTANGLE` have no `findAll`. Use `fr.find`, or check `"findAll" in node` first.
 - `exportAsync({ format: "JSON_REST_V1" })` omits vector paths. Read `vectorNetwork` for geometry.
 - `getVariableByIdAsync` still resolves removed variables. Confirm with `getLocalVariablesAsync()`.
-- `clone()` copies shared plugin data, and instances inherit it from their main component. Skip `INSTANCE` nodes when you search for figwright output.
+- `clone()` copies shared plugin data, and instances inherit it from their main component. Skip `INSTANCE` nodes when you search for figrun output.
 - Before `page.remove()`, move local components that `await comp.getInstancesAsync()` reports in use.
 
 ## Async API
 
 - Look nodes up with `await figma.getNodeByIdAsync(id)`.
-- Use `await instance.getMainComponentAsync()` or `await fw.mainOf(instance)`. `instance.mainComponent` is deprecated.
+- Use `await instance.getMainComponentAsync()` or `await fr.mainOf(instance)`. `instance.mainComponent` is deprecated.
 - An un-awaited `*Async` call returns a Promise, so its fields read as `undefined`.
 
 ## Text
 
 - Load fonts before you set `characters` or `fontName`. For mixed styles, load every font in `node.getRangeAllFontNames(0, node.characters.length)`.
 - Style names vary by family, such as `"Semi Bold"` in Inter and `"SemiBold"` in Readex Pro. List them with:
-  `npx figwright eval --read-only -e '(await figma.listAvailableFontsAsync()).filter((f) => f.fontName.family === "Inter").map((f) => f.fontName.style)'`
-- Assigning `characters` flattens mixed spans to one style. Use `fw.replaceText(node, next, { replace: "old" })`.
+  `npx figrun eval --read-only -e '(await figma.listAvailableFontsAsync()).filter((f) => f.fontName.family === "Inter").map((f) => f.fontName.style)'`
+- Assigning `characters` flattens mixed spans to one style. Use `fr.replaceText(node, next, { replace: "old" })`.
 - Setting `textTruncation` resets `maxLines` to `1`. Set `textTruncation` first.
 - Figma glyphs render wider and about 1px taller than Chromium. Set `textAutoResize = "WIDTH_AND_HEIGHT"` on single-line text so it stays on one line.
 
 ## Layout
 
 - Setting `layoutMode` resets both axis sizing modes to `"AUTO"`. Set sizing modes after `layoutMode` and before `resize()`.
-- `layoutSizingHorizontal = "FILL"` throws until the child sits in an auto-layout frame. Append first, or use `fw.placeInstance`.
+- `layoutSizingHorizontal = "FILL"` throws until the child sits in an auto-layout frame. Append first, or use `fr.placeInstance`.
 - Grid tracks created while the grid hugs default to `HUG`. Switch columns to `FLEX` after you set the grid width.
 - `strokeAlign = "INSIDE"` shrinks the inner width of wrapped rows. Subtract the stroke weight from fixed child widths.
 - Negative padding throws. Use parent padding or absolute positioning.
@@ -45,7 +45,7 @@ Read before writing raw Plugin API code in `figwright eval`. Prefer the `fw` hel
 - An instance whose text equals the property default carries no override and follows main edits. Give `TEXT` properties a placeholder default.
 - A `TEXT` or `INSTANCE_SWAP` property shared across variants copies the first variant's value to all of them. Compare overrides against the live instance.
 - Swapping an icon through `INSTANCE_SWAP` drops its color overrides and renames the layer. Snapshot fills and strokes, then reapply them.
-- `setProperties` cannot set `SLOT` properties. Use `fw.setSlot(instance, name, callback)`.
+- `setProperties` cannot set `SLOT` properties. Use `fr.setSlot(instance, name, callback)`.
 - `instance.rescale()` detaches text styles. Use a size variant or an explicit frame.
 - Binding a `TEXT` property rewrites the text in one style. Leave mixed-style text unbound.
 - `isExposedInstance` throws until the instance sits inside its parent component.
@@ -54,7 +54,7 @@ Read before writing raw Plugin API code in `figwright eval`. Prefer the `fw` hel
 
 - A page allows one flow starting point per node. Replace entries in `flowStartingPoints` in place of appending. The first reaction on a top-level frame creates one.
 - `setBoundVariableForPaint` needs the variable's resolved RGB as the base color. Black renders black inside instances.
-- Keep translucent paints, where `(p.opacity ?? 1) < 1`, unbound. Figma renders bound solid paints at 100% opacity inside instances. `fw.bindColor` handles both traps.
+- Keep translucent paints, where `(p.opacity ?? 1) < 1`, unbound. Figma renders bound solid paints at 100% opacity inside instances. `fr.bindColor` handles both traps.
 - `BACKGROUND_BLUR` requires `blurType`.
 - Figma's gradient renderer sorts `gradientStops` unstably in float32 above ~16 stops, which can swap equal-position hard stops. Keep stop positions strictly increasing by at least `1e-5`.
-- A Figma Make embed is a `CODE_INSTANCE`. It has no `resize`, and iframe screenshots fail. `figwright export` works. See [import.md](import.md).
+- A Figma Make embed is a `CODE_INSTANCE`. It has no `resize`, and iframe screenshots fail. `figrun export` works. See [import.md](import.md).
