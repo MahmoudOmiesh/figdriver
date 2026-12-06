@@ -202,7 +202,7 @@ export function starter(name: string, snapshot: Snapshot) {
       "const at = (tag: string, box: number[]): Match => (el) => el.tag === tag && el.box.every((v, i) => v === box[i]);\n",
   ];
 
-  return `import { importDesign, type Match } from "figrun";
+  return `import { importDesign, type Match } from "figdriver";
 import { images, videos } from "./assets.gen";
 import snapshot from "./snapshot.json";
 
@@ -363,7 +363,7 @@ async function makeEmbed(getTarget: () => Promise<Target>, wanted: string | unde
 
       if (!found)
         throw new Problem(
-          `${previews.length} Figma Make previews are running, and figrun could not tell which one draws ${wanted}. Keep only that embed's preview running, then capture again.`,
+          `${previews.length} Figma Make previews are running, and figdriver could not tell which one draws ${wanted}. Keep only that embed's preview running, then capture again.`,
         );
       preview = found;
     }
@@ -508,7 +508,7 @@ async function captureInto(
 
     if (reference) {
       files.push(reference);
-      say(`${reference}  the page as the browser drew it, for \`figrun import parity ${dir}\``);
+      say(`${reference}  the page as the browser drew it, for \`figdriver import parity ${dir}\``);
     }
 
     const skippedImages = skipped.map(({ url, reason }) => ({ url: stable(url), reason }));
@@ -523,7 +523,7 @@ async function captureInto(
 
     if (spec) {
       files.push(spec);
-      say(`${spec}  a starter spec. Next: figrun import outline ${dir}, then fill in its sections and components`);
+      say(`${spec}  a starter spec. Next: figdriver import outline ${dir}, then fill in its sections and components`);
     }
 
     return {

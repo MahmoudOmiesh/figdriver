@@ -112,7 +112,7 @@ return out;
 
 describe("bundled eval", () => {
   test("maps a thrown error's stack frames back to the .ts files and lines of a multi-file bundle", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "fr-eval-map-"));
+    const dir = mkdtempSync(join(tmpdir(), "fd-eval-map-"));
 
     try {
       writeFileSync(
@@ -134,7 +134,7 @@ describe("bundled eval", () => {
       }
 
       expect(stack).toContain("boom 1");
-      expect(stack).toContain("figrun-eval.js:");
+      expect(stack).toContain("figdriver-eval.js:");
       const mapped = mapStack(stack);
       expect(mapped).toMatch(/at explode \(\S*lib\.ts:4:\d+\)/);
       expect(mapped).toMatch(/\S*main\.ts:5:\d+/);
@@ -143,12 +143,12 @@ describe("bundled eval", () => {
     }
   });
 
-  test("the inspect bundle installs the fr helpers that eval scripts call", async () => {
+  test("the inspect bundle installs the fd helpers that eval scripts call", async () => {
     const ctx = createContext({});
     runInContext(await bundle(`${SRC}/figma/inspect.ts`), ctx);
 
     for (const name of ["find", "mainOf", "replaceText", "setProps", "setSlot", "placeInstance", "bindColor"])
-      expect(runInContext(`typeof fr.${name}`, ctx)).toBe("function");
+      expect(runInContext(`typeof fd.${name}`, ctx)).toBe("function");
   });
 });
 

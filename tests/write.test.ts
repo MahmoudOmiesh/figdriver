@@ -105,7 +105,7 @@ const server = Bun.serve({
 afterAll(() => server.stop(true));
 
 const session = () => connect({ url: FILE, webSocketDebuggerUrl: `ws://127.0.0.1:${server.port}` });
-const held = () => runInContext("globalThis.figrunWrite ?? null", tab.page);
+const held = () => runInContext("globalThis.figdriverWrite ?? null", tab.page);
 
 describe("a write", () => {
   test("runs its code and releases the tab once the code's promise settles", async () => {
@@ -115,7 +115,7 @@ describe("a write", () => {
     const value = await s.write(
       "eval",
       async () => {},
-      "Promise.resolve().then(() => globalThis.figrunWrite.command)",
+      "Promise.resolve().then(() => globalThis.figdriverWrite.command)",
       5,
     );
 
@@ -171,13 +171,16 @@ describe("a write", () => {
 
   test("fails immediately with a --wait hint when locked, and queues cleanly when wait is enabled", async () => {
     tab.page = page(FILE);
-    runInContext(`globalThis.figrunWrite = { id: "other", command: "run", started: Date.now(), lease: 0 }`, tab.page);
+    runInContext(
+      `globalThis.figdriverWrite = { id: "other", command: "run", started: Date.now(), lease: 0 }`,
+      tab.page,
+    );
     const s = await session();
 
     await expect(s.write("eval", async () => {}, "1 + 1", 5, false)).rejects.toThrow(/--wait/);
 
     const notices: string[] = [];
-    setTimeout(() => runInContext("delete globalThis.figrunWrite", tab.page), 120);
+    setTimeout(() => runInContext("delete globalThis.figdriverWrite", tab.page), 120);
 
     const value = await s.write(
       "eval",
@@ -189,14 +192,17 @@ describe("a write", () => {
     );
 
     expect(value).toBe(5);
-    expect(notices.some((n) => n.includes("Waiting for figrun run"))).toBe(true);
+    expect(notices.some((n) => n.includes("Waiting for figdriver run"))).toBe(true);
     expect(held()).toBeNull();
 
-    runInContext(`globalThis.figrunWrite = { id: "other2", command: "eval", started: Date.now(), lease: 0 }`, tab.page);
+    runInContext(
+      `globalThis.figdriverWrite = { id: "other2", command: "eval", started: Date.now(), lease: 0 }`,
+      tab.page,
+    );
     const idleNotices: string[] = [];
-    setTimeout(() => runInContext("delete globalThis.figrunWrite", tab.page), 120);
+    setTimeout(() => runInContext("delete globalThis.figdriverWrite", tab.page), 120);
     await s.waitIdle(5, (line) => idleNotices.push(line));
-    expect(idleNotices.some((n) => n.includes("Waiting for figrun eval"))).toBe(true);
+    expect(idleNotices.some((n) => n.includes("Waiting for figdriver eval"))).toBe(true);
     s.close();
   });
 

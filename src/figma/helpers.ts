@@ -1,7 +1,7 @@
 import { textSpan, type TextTarget } from "../core/text";
 import { propertyValues } from "./read";
 
-// `fr` in `figrun eval` scripts: the Plugin API edits that are easy to get subtly wrong, done the way figma-api.md says.
+// `fd` in `figdriver eval` scripts: the Plugin API edits that are easy to get subtly wrong, done the way figma-api.md says.
 
 type NodeType = BaseNode["type"];
 
@@ -223,7 +223,7 @@ async function bindColor(ref: SceneNode | string, variableRef: Variable | string
   return { id: node.id, field, index, variable: variable.id };
 }
 
-export const fr = {
+export const fd = {
   /** The page `eval` runs on: --page's, or the current one. */
   get page() {
     return figma.currentPage;

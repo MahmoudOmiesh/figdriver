@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const repo = resolve(import.meta.dirname, "..");
-const root = mkdtempSync(join(tmpdir(), "figrun-smoke-"));
+const root = mkdtempSync(join(tmpdir(), "figdriver-smoke-"));
 
 type ExecError = Error & { stdout?: string; stderr?: string };
 
@@ -77,7 +77,7 @@ const FIXTURE_HTML = `<!doctype html>
 </html>
 `;
 
-const FIXTURE_SPEC = `import { importDesign, type Match } from "figrun";
+const FIXTURE_SPEC = `import { importDesign, type Match } from "figdriver";
 import { images } from "./assets.gen";
 import snapshot from "./snapshot.json";
 
@@ -120,11 +120,11 @@ function writeFixture(dir: string) {
 }
 
 function runImportGuide(app: string, run: string) {
-  const guide = readFileSync(join(repo, "skills/figrun/references/import.md"), "utf8").replaceAll("\r\n", "\n");
+  const guide = readFileSync(join(repo, "skills/figdriver/references/import.md"), "utf8").replaceAll("\r\n", "\n");
   const block = guide.match(/```bash\n([^]*?)```/)?.[1];
 
   if (!block) throw new Error("the skill's import guide has no bash block");
-  const env: NodeJS.ProcessEnv = { CDP_PORT: "1", FIGRUN_BROWSER: "/nonexistent-figrun-browser" };
+  const env: NodeJS.ProcessEnv = { CDP_PORT: "1", FIGDRIVER_BROWSER: "/nonexistent-figdriver-browser" };
 
   for (const line of block
     .trim()
@@ -137,11 +137,11 @@ function runImportGuide(app: string, run: string) {
       continue;
     }
 
-    if (!line.startsWith("npx figrun "))
+    if (!line.startsWith("npx figdriver "))
       throw new Error(`the "Import a page" block runs ${line}, which this check does not know`);
 
     try {
-      execSync(`${run} ${line.slice("npx figrun ".length)}`, {
+      execSync(`${run} ${line.slice("npx figdriver ".length)}`, {
         cwd: app,
         encoding: "utf8",
         stdio: "pipe",
@@ -168,18 +168,18 @@ try {
   ).replaceAll("\\", "/");
 
   const cases: Case[] = [
-    { pm: "npm", how: "npm install, npx figrun", install: `npm install "${tarball}"`, run: "npx figrun" },
-    { pm: "pnpm", how: "pnpm add, pnpm exec figrun", install: `pnpm add "${tarball}"`, run: "pnpm exec figrun" },
+    { pm: "npm", how: "npm install, npx figdriver", install: `npm install "${tarball}"`, run: "npx figdriver" },
+    { pm: "pnpm", how: "pnpm add, pnpm exec figdriver", install: `pnpm add "${tarball}"`, run: "pnpm exec figdriver" },
     {
       pm: yarn,
-      how: "yarn add, yarn figrun",
-      install: `${yarn} add "figrun@file:${tarball}"`,
-      run: `${yarn} figrun`,
+      how: "yarn add, yarn figdriver",
+      install: `${yarn} add "figdriver@file:${tarball}"`,
+      run: `${yarn} figdriver`,
     },
-    { pm: "bun", how: "bun add, bunx figrun", install: `bun add "${tarball}"`, run: "bunx figrun" },
+    { pm: "bun", how: "bun add, bunx figdriver", install: `bun add "${tarball}"`, run: "bunx figdriver" },
     { pm: "npm", how: "npx <tarball>", run: `npx -y "file:${tarball}"` },
     { pm: "pnpm", how: "pnpm dlx <tarball>", run: `pnpm dlx "${tarball}"` },
-    { pm: yarn, how: "yarn dlx <tarball>", run: `${yarn} dlx -p "figrun@file:${tarball}" figrun` },
+    { pm: yarn, how: "yarn dlx <tarball>", run: `${yarn} dlx -p "figdriver@file:${tarball}" figdriver` },
   ];
 
   for (const [i, { pm, how, install, run }] of cases.entries()) {
@@ -209,7 +209,7 @@ try {
       writeFixture(join(app, "landing"));
 
       if (pm === "pnpm" && install) {
-        // Packed, as a registry would serve them, so pnpm links figrun-inner beside figrun-outer in its store, not where the spec can see it.
+        // Packed, as a registry would serve them, so pnpm links figdriver-inner beside figdriver-outer in its store, not where the spec can see it.
         const pack = (name: string, pkg: { dependencies?: { [name: string]: string } }, code: string) => {
           const dir = join(app, "pkgs", name);
           mkdirSync(dir, { recursive: true });
@@ -223,13 +223,16 @@ try {
           return join(dir, `${name}-1.0.0.tgz`).replaceAll("\\", "/");
         };
 
-        const inner = pack("figrun-inner", {}, "export const word = 'inner';");
+        const inner = pack("figdriver-inner", {}, "export const word = 'inner';");
         sh(
-          `pnpm add "${pack("figrun-outer", { dependencies: { "figrun-inner": `file:${inner}` } }, "export { word } from 'figrun-inner';")}"`,
+          `pnpm add "${pack("figdriver-outer", { dependencies: { "figdriver-inner": `file:${inner}` } }, "export { word } from 'figdriver-inner';")}"`,
           app,
         );
         const spec = join(app, "landing/index.ts");
-        writeFileSync(spec, `import { word } from "figrun-outer";\nconsole.log(word);\n${readFileSync(spec, "utf8")}`);
+        writeFileSync(
+          spec,
+          `import { word } from "figdriver-outer";\nconsole.log(word);\n${readFileSync(spec, "utf8")}`,
+        );
       }
 
       sh(`${run} import plugin ./landing`, app);
@@ -238,9 +241,9 @@ try {
         if (!existsSync(join(app, "landing/out", file))) throw new Error(`no landing/out/${file}`);
       }
 
-      if (!readFileSync(join(app, "landing/out/landing.js"), "utf8").includes("figrunResult"))
-        throw new Error("landing.js does not define figrunResult");
-      const installed = join(app, "node_modules/figrun");
+      if (!readFileSync(join(app, "landing/out/landing.js"), "utf8").includes("figdriverResult"))
+        throw new Error("landing.js does not define figdriverResult");
+      const installed = join(app, "node_modules/figdriver");
 
       if (pm === "npm" && install) {
         const shipped = readdirSync(installed).sort().join();
@@ -262,11 +265,11 @@ try {
         );
         writeFileSync(
           join(app, "check-result.ts"),
-          `import type { RunResult } from "figrun/result";\nexport type Check = RunResult["outcome"];\n`,
+          `import type { RunResult } from "figdriver/result";\nexport type Check = RunResult["outcome"];\n`,
         );
         writeFileSync(
           join(app, "check-nodenext.ts"),
-          `import type { ImportSpec } from "figrun";\nexport type Name = ImportSpec["name"];\n`,
+          `import type { ImportSpec } from "figdriver";\nexport type Name = ImportSpec["name"];\n`,
         );
         sh("npm install typescript", app);
         sh("npx tsc --noEmit", app);
@@ -288,7 +291,7 @@ try {
 
         const imported = (() => {
           try {
-            return sh(`node --input-type=module -e "await import('figrun')"`, app);
+            return sh(`node --input-type=module -e "await import('figdriver')"`, app);
           } catch (e) {
             if (!(e instanceof Error)) throw e;
 

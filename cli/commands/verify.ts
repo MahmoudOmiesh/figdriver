@@ -116,7 +116,7 @@ export async function runExport(
 
       if (!built.length)
         throw new Problem(
-          `${file.name} holds no screens built by figrun. Pass --page <name> to export any page's frames, or build first with \`figrun import run <dir> --file ${file.key}\`.`,
+          `${file.name} holds no screens built by figdriver. Pass --page <name> to export any page's frames, or build first with \`figdriver import run <dir> --file ${file.key}\`.`,
         );
 
       return [file, current, built] as const;
@@ -161,7 +161,7 @@ export async function runNodeParityCommand(
   say: (line: string) => void,
 ): Promise<ParityResult> {
   if (!nodeId || !reference)
-    throw new Problem("Pass both a node id and a reference PNG: figrun parity <node-id> <reference.png>");
+    throw new Problem("Pass both a node id and a reference PNG: figdriver parity <node-id> <reference.png>");
 
   const id = parseNodeId(nodeId);
   const options: ExportOptions = { bounds: flags.bounds === "render" ? "render" : "layout" };

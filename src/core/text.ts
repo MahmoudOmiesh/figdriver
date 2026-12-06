@@ -1,4 +1,4 @@
-/** Which part of a text node's characters `fr.replaceText` replaces: a `[start, end)` range, the first match of `replace`, or all. */
+/** Which part of a text node's characters `fd.replaceText` replaces: a `[start, end)` range, the first match of `replace`, or all. */
 export type TextTarget = { replace?: string | RegExp; range?: [number, number] };
 
 /** The `[start, end)` span of `text` that `target` names. Throws when the range is out of bounds or the pattern does not occur. */

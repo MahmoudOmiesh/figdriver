@@ -64,7 +64,7 @@ export function blockers(
   };
 }
 
-export const drafted = (name: string) => `${name} (figrun draft)`;
+export const drafted = (name: string) => `${name} (figdriver draft)`;
 
 export function why(
   outcome: Exclude<Outcome, "replace" | "failed">,
@@ -77,10 +77,10 @@ export function why(
 
   const reason = {
     "refuse-other-page": `Page "${otherPage}" already holds ${name}'s output, and shares its variables and styles. Run on that page, or give the spec a new name. --force builds here anyway and replaces those variables and styles.`,
-    "refuse-edited": `${name}'s output on this page changed since figrun built it${edits.length ? ` (edited: ${list(edits)})` : ""}. To keep those edits, give the spec a new name and run again. --force replaces it, edits included.`,
+    "refuse-edited": `${name}'s output on this page changed since figdriver built it${edits.length ? ` (edited: ${list(edits)})` : ""}. To keep those edits, give the spec a new name and run again. --force replaces it, edits included.`,
     "refuse-in-use": `Layers outside ${name}'s output use parts of it that the new build has nothing of the same name for: ${list(inUse)}. Restore those names in the spec, map each old name to its new one in the spec's renames, or move the layers off them. --force replaces it anyway, and those layers keep pointing at the removed parts.`,
     "keep-and-draft": ambiguous.length
-      ? `Layers outside ${name}'s output use parts that share their name with another part of the old output or the new build, so figrun cannot tell which new part takes each one's place: ${list(ambiguous)}. ${name}'s previous output was left as it was. Give those parts names of their own, or move the layers off them, and run again.`
+      ? `Layers outside ${name}'s output use parts that share their name with another part of the old output or the new build, so figdriver cannot tell which new part takes each one's place: ${list(ambiguous)}. ${name}'s previous output was left as it was. Give those parts names of their own, or move the layers off them, and run again.`
       : `The build has the problems listed above, so ${name}'s previous output was left as it was. Fix the spec and run again.`,
   }[outcome];
 

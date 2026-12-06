@@ -1,5 +1,5 @@
 name: Feature request
-description: Propose a new command, flag, or capability for figrun
+description: Propose a new command, flag, or capability for figdriver
 labels: ["enhancement"]
 body:
   - type: textarea
@@ -20,4 +20,4 @@ body:
     id: alternatives
     attributes:
       label: Alternatives considered
-      description: Workarounds (for example `figrun eval`) or other approaches you tried.
+      description: Workarounds (for example `figdriver eval`) or other approaches you tried.

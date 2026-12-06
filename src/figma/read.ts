@@ -392,7 +392,7 @@ export async function layers(
 
     if (!n)
       throw new Error(
-        `No node with id ${id} in this file. \`figrun inspect\` lists the pages and components with their ids.`,
+        `No node with id ${id} in this file. \`figdriver inspect\` lists the pages and components with their ids.`,
       );
     roots.push(n);
   }
@@ -566,7 +566,7 @@ export async function findNodes(query: FindQuery): Promise<FindResults> {
 
     if (!n)
       throw new Error(
-        `No node with id ${query.node} in this file. \`figrun inspect\` lists the pages and components with their ids.`,
+        `No node with id ${query.node} in this file. \`figdriver inspect\` lists the pages and components with their ids.`,
       );
     roots.push(n);
   } else if (query.page === "all") roots.push(...figma.root.children);

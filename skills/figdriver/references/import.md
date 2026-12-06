@@ -1,18 +1,18 @@
 # Import a web page
 
 ```bash
-export FIGRUN_FILE="<link>"
-npx figrun import capture ./landing https://example.com
-npx figrun import outline ./landing
-npx figrun import run ./landing
-npx figrun import parity ./landing
+export FIGDRIVER_FILE="<link>"
+npx figdriver import capture ./landing https://example.com
+npx figdriver import outline ./landing
+npx figdriver import run ./landing
+npx figdriver import parity ./landing
 ```
 
 1. `import capture` writes `snapshot.json`, `assets/` (`img/`, `icons/`, `video/`), `assets.gen.ts`, `ref/page.png`, and a starter `index.ts`. `!` lines list dropped or approximated CSS.
    - For a Figma Make embed, omit the source and export `ref/page.png` before `import run` hides it:
      ```bash
-     npx figrun find --type CODE_INSTANCE
-     npx figrun export ./landing/ref/page.png <id>
+     npx figdriver find --type CODE_INSTANCE
+     npx figdriver export ./landing/ref/page.png <id>
      ```
 2. `import outline` prints tags, classes, tokens, and `icon="..."` fragments. SVGs tagged `vector, imported in its own colors` need no `icons` entry.
 3. Edit `./landing/index.ts` using the [spec format](#spec-format).
@@ -26,7 +26,7 @@ To design from scratch, write local HTML following [authoring rules](#authoring-
 Predicates take `(el: El, parent?: El) => boolean` where `el` is `{ kind: "frame" | "text" | "image" | "svg", tag, cls: string[], box: [x, y, w, h], style, label? }`.
 
 ```ts
-import { importDesign, type Match } from "figrun";
+import { importDesign, type Match } from "figdriver";
 import { images, videos } from "./assets.gen";
 import snapshot from "./snapshot.json";
 
@@ -74,7 +74,7 @@ importDesign({
 
 `import run` stages on a temporary page and replaces earlier output with the same `name` only when the build is clean, the earlier output is unedited on the same page, and every external reference migrates.
 
-- Edits, another page, or unmigrated references leave the new build on `<name> (figrun draft)` and exit 1. `--force` overrides a refusal after user approval.
+- Edits, another page, or unmigrated references leave the new build on `<name> (figdriver draft)` and exit 1. `--force` overrides a refusal after user approval.
 - Fallbacks, lost content, or audit failures always stay on the draft page and ignore `--force`.
 
 ## Limits
@@ -82,6 +82,6 @@ importDesign({
 - Figma Starter allows 3 pages (staging needs 1 spare page) and 1 variable mode per collection (`import run` warns and keeps light values).
 - Transforms support `translateY` and rotation only. Files stay sRGB, so wide-gamut colors clip to sRGB as Chromium draws them.
 - SVG, WebP, AVIF, and GIF images rasterize to PNG.
-- A `<video>` or a moving `<canvas>` becomes a video fill, a 5-second WebM clip for a canvas or live stream. Figma adds video only to files in a paid team. Elsewhere `import run` warns and shows a still of the frame. A video with no frame loaded yet (or a cross-origin video that cannot be read back) uses its poster. In a Figma Make embed, which figrun does not load itself, a WebGL canvas that draws once without `preserveDrawingBuffer` reads back blank and is left out with a warning.
+- A `<video>` or a moving `<canvas>` becomes a video fill, a 5-second WebM clip for a canvas or live stream. Figma adds video only to files in a paid team. Elsewhere `import run` warns and shows a still of the frame. A video with no frame loaded yet (or a cross-origin video that cannot be read back) uses its poster. In a Figma Make embed, which figdriver does not load itself, a WebGL canvas that draws once without `preserveDrawingBuffer` reads back blank and is left out with a warning.
 - Translucent color tokens stay raw paints, since Figma draws bound solid paints at 100% opacity in instances.
-- Under Yarn Plug'n'Play, specs import only `figrun` and relative files.
+- Under Yarn Plug'n'Play, specs import only `figdriver` and relative files.

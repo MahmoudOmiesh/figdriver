@@ -12,7 +12,7 @@ export function swapIn(moves: [from: string, to: string][]) {
   if (!moves.length) return;
   const base = dirname(resolve(moves[0][1]));
   mkdirSync(base, { recursive: true });
-  const backup = mkdtempSync(join(base, ".figrun-old-"));
+  const backup = mkdtempSync(join(base, ".figdriver-old-"));
   const done: { to: string; old: string; had: boolean }[] = [];
 
   try {

@@ -1,35 +1,35 @@
 # Edit recipes
 
-`eval --help` lists every `fr` helper signature. Each node or variable argument takes a live object or an id string. Wrap `.ts` and `--bundle` scripts in `export default async function () { ... }`.
+`eval --help` lists every `fd` helper signature. Each node or variable argument takes a live object or an id string. Wrap `.ts` and `--bundle` scripts in `export default async function () { ... }`.
 
-## `fr` helpers
+## `fd` helpers
 
-Prefer `fr` over raw Plugin API calls. The helpers load fonts, skip leaf nodes, and avoid the paint-binding traps in [figma-api.md](figma-api.md).
+Prefer `fd` over raw Plugin API calls. The helpers load fonts, skip leaf nodes, and avoid the paint-binding traps in [figma-api.md](figma-api.md).
 
-- `fr.replaceText` keeps the styles of spans around the replaced text. Assigning `characters` flattens them.
-- `fr.setProps` takes the exact `Name#id` keys that `find` prints.
-- If `inspect` shows `references.characters` on a text node inside an instance, call `fr.setProps` on the parent instance in place of editing `characters`.
-- `fr.placeInstance` places a component set's default variant. It appends before it applies `fillX` and `fillY`.
-- `fr.bindColor` refuses translucent paints unless you pass `force: true`.
+- `fd.replaceText` keeps the styles of spans around the replaced text. Assigning `characters` flattens them.
+- `fd.setProps` takes the exact `Name#id` keys that `find` prints.
+- If `inspect` shows `references.characters` on a text node inside an instance, call `fd.setProps` on the parent instance in place of editing `characters`.
+- `fd.placeInstance` places a component set's default variant. It appends before it applies `fillX` and `fillY`.
+- `fd.bindColor` refuses translucent paints unless you pass `force: true`.
 
 ```js
-const [summary] = await fr.find(null, (n) => n.type === "TEXT" && n.name === "Summary");
-await fr.replaceText(summary, "Annual billing saves 20%", { replace: "Monthly billing" });
+const [summary] = await fd.find(null, (n) => n.type === "TEXT" && n.name === "Summary");
+await fd.replaceText(summary, "Annual billing saves 20%", { replace: "Monthly billing" });
 
-const card = await fr.placeInstance("1:6294", "1:6341", {
+const card = await fd.placeInstance("1:6294", "1:6341", {
   index: 2,
   fillX: true,
   props: { "Plan#1:308": "Enterprise", "Price#1:309": "$299" },
 });
-await fr.setProps("I1:6351;1:6313", { Variant: "Secondary", "Show icon#1:305": false, "Label#1:304": "Contact Sales" });
-await fr.bindColor(card, "VariableID:1:6251");
+await fd.setProps("I1:6351;1:6313", { Variant: "Secondary", "Show icon#1:305": false, "Label#1:304": "Contact Sales" });
+await fd.bindColor(card, "VariableID:1:6251");
 return card.id;
 ```
 
 ## Record top-level bounds before an edit
 
 ```bash
-npx figrun eval --read-only -e 'fr.page.children.map((n) => [n.id, n.type, n.name, n.x, n.y, n.width, n.height, n.visible])'
+npx figdriver eval --read-only -e 'fd.page.children.map((n) => [n.id, n.type, n.name, n.x, n.y, n.width, n.height, n.visible])'
 ```
 
 ## Token rules
@@ -44,7 +44,7 @@ npx figrun eval --read-only -e 'fr.page.children.map((n) => [n.id, n.type, n.nam
 
 ```js
 const [navbarId, cardId, bgId] = ["1:6300", "1:6294", "VariableID:1:6251"];
-const right = Math.max(0, ...fr.page.children.map((n) => n.x + n.width));
+const right = Math.max(0, ...fd.page.children.map((n) => n.x + n.width));
 
 const screen = figma.createFrame();
 screen.name = "Pricing";
@@ -54,9 +54,9 @@ screen.counterAxisSizingMode = "FIXED";
 screen.resize(1440, screen.height);
 screen.x = right + 200;
 screen.y = 0;
-await fr.bindColor(screen, bgId);
+await fd.bindColor(screen, bgId);
 
-await fr.placeInstance(navbarId, screen, { fillX: true });
+await fd.placeInstance(navbarId, screen, { fillX: true });
 
 const row = figma.createFrame();
 row.name = "Plans";
@@ -74,7 +74,7 @@ for (const [title, body] of [
   ["Growth", "For several teams and services."],
   ["Scale", "For an engineering org."],
 ]) {
-  await fr.placeInstance(cardId, row, { fillX: true, props: { "Title#1:308": title, "Body#1:309": body } });
+  await fd.placeInstance(cardId, row, { fillX: true, props: { "Title#1:308": title, "Body#1:309": body } });
 }
 return screen.id;
 ```
@@ -82,5 +82,5 @@ return screen.id;
 ## Remove one import's nodes from the current page
 
 ```bash
-npx figrun eval -e 'for (const n of fr.page.children) if (n.type !== "INSTANCE" && n.getSharedPluginData("figrun", "owner") === "Acme") n.remove();'
+npx figdriver eval -e 'for (const n of fd.page.children) if (n.type !== "INSTANCE" && n.getSharedPluginData("figdriver", "owner") === "Acme") n.remove();'
 ```

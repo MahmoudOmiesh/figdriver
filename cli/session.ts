@@ -31,7 +31,7 @@ async function ensureInspect(s: Session) {
 }
 
 export async function inspect<K extends keyof InspectApi>(s: Session, name: K, ...args: Parameters<InspectApi[K]>) {
-  const call = `figrun.${name}(${args.map((a) => JSON.stringify(a)).join(", ")})`;
+  const call = `figdriver.${name}(${args.map((a) => JSON.stringify(a)).join(", ")})`;
 
   if (!injected.has(s)) {
     await ensureInspect(s);
@@ -42,7 +42,7 @@ export async function inspect<K extends keyof InspectApi>(s: Session, name: K, .
   try {
     return await s.evaluate<Awaited<ReturnType<InspectApi[K]>>>(call, 300);
   } catch (e) {
-    if (!(e instanceof Problem) || !/figrun is not defined/.test(e.message)) throw e;
+    if (!(e instanceof Problem) || !/figdriver is not defined/.test(e.message)) throw e;
     await ensureInspect(s);
 
     return s.evaluate<Awaited<ReturnType<InspectApi[K]>>>(call, 300);
@@ -56,7 +56,7 @@ export const fileOf = (s: Session, name: string): FileRef => ({
 });
 
 export const target = (flags: CommonFlags, command: string, writes: boolean) =>
-  figmaTarget(flags.file ?? process.env.FIGRUN_FILE, command, writes);
+  figmaTarget(flags.file ?? process.env.FIGDRIVER_FILE, command, writes);
 
 export const waitLog = (line: string) => console.error(line);
 
@@ -139,11 +139,11 @@ export const pageSourceLabel = (page: string | undefined) =>
 /** "Ann is" or "Ann, Bo are": who else the file says is in it. */
 export const usersAre = (users: string[]) => `${users.join(", ")} ${users.length === 1 ? "is" : "are"}`;
 
-/** `page` names the page a page audit read, which reports every layer on it rather than what figrun built. */
+/** `page` names the page a page audit read, which reports every layer on it rather than what figdriver built. */
 export function reportAudit(a: AuditReport, say: (line: string) => void, page?: PageRef) {
   const where = page && `page "${page.name}" (${page.id})`;
 
-  if (!a.found) return say(where ? `audit: ${where} holds no layers` : "audit: found nothing built by figrun");
+  if (!a.found) return say(where ? `audit: ${where} holds no layers` : "audit: found nothing built by figdriver");
   say(
     `audit: ${a.frames} frames, ${a.texts} texts, ${a.instances} instances, ${where ? `on ${where}` : `built by ${a.owners.join(", ")}`}`,
   );

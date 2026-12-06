@@ -14,7 +14,7 @@ export default async function wipe() {
   foreign.push(...[...collections, ...styles].flatMap((x) => (ownerOf(x) ? [] : [`"${x.name}"`])));
 
   if (foreign.length)
-    throw new Error(`Not a scratch file. It holds work figrun did not build: ${foreign.slice(0, 6).join(", ")}`);
+    throw new Error(`Not a scratch file. It holds work figdriver did not build: ${foreign.slice(0, 6).join(", ")}`);
 
   const fresh = figma.createPage();
   fresh.name = "Page 1";

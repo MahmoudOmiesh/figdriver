@@ -103,13 +103,13 @@ export function pickFile<T extends Pick<Target, "title" | "url">>(
 
   if (writes)
     throw new Problem(
-      `${command} writes to a Figma file, so name it with --file <URL or key>, or set FIGRUN_FILE. ${open}`,
+      `${command} writes to a Figma file, so name it with --file <URL or key>, or set FIGDRIVER_FILE. ${open}`,
     );
 
   if (files.length === 1) return files[0];
   throw new Problem(
     files.length
-      ? `Several Figma files are open. Name one with --file <URL or key>, or set FIGRUN_FILE. ${open}`
+      ? `Several Figma files are open. Name one with --file <URL or key>, or set FIGDRIVER_FILE. ${open}`
       : open,
   );
 }

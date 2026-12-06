@@ -219,7 +219,7 @@ const pathOf = (e: Entry) => [e.collection.name, ...e.v.name.split("/")].map(seg
 
 /**
  * W3C design tokens: a group per collection, a token per color or number variable, the default mode as `$value`, and every mode under
- * `$extensions["com.figrun"].modes` beside the variable's id.
+ * `$extensions["com.figdriver"].modes` beside the variable's id.
  */
 function dtcgOf(collections: Collection[], options: TokenOptions) {
   const selected = pick(collections, options.collection);
@@ -235,7 +235,7 @@ function dtcgOf(collections: Collection[], options: TokenOptions) {
   const ref = (t: Entry) => (chosen.has(t.collection) && exportable(t.v) ? `{${pathOf(t).join(".")}}` : undefined);
 
   for (const c of selected) {
-    const group = { $extensions: { "com.figrun": { id: c.id, modes: c.modes } } } satisfies Group;
+    const group = { $extensions: { "com.figdriver": { id: c.id, modes: c.modes } } } satisfies Group;
     root[segment(c.name)] = group;
 
     for (const v of c.variables) {
@@ -263,7 +263,7 @@ function dtcgOf(collections: Collection[], options: TokenOptions) {
       parent[name] = {
         $type: dtcgType(v),
         $value: modes[c.modes[0]],
-        $extensions: { "com.figrun": { id: v.id, modes, scopes: v.scopes, web: v.codeSyntax?.WEB } },
+        $extensions: { "com.figdriver": { id: v.id, modes, scopes: v.scopes, web: v.codeSyntax?.WEB } },
       };
       count++;
     }
@@ -386,7 +386,7 @@ function parseCss(content: string, collection: string) {
 
       if (value === undefined) {
         warnings.push(
-          `${property} is left out of ${mode}: figrun imports colors, lengths, numbers, and var() aliases, not ${raw.trim()}.`,
+          `${property} is left out of ${mode}: figdriver imports colors, lengths, numbers, and var() aliases, not ${raw.trim()}.`,
         );
         continue;
       }
@@ -401,7 +401,7 @@ function parseCss(content: string, collection: string) {
 }
 
 const extensionOf = (x: Json) => {
-  const ext = isGroup(x) && isGroup(x.$extensions) ? x.$extensions["com.figrun"] : undefined;
+  const ext = isGroup(x) && isGroup(x.$extensions) ? x.$extensions["com.figdriver"] : undefined;
 
   return isGroup(ext) ? ext : undefined;
 };
@@ -410,7 +410,7 @@ const textsOf = (x: Json) => (Array.isArray(x) ? x.flatMap((s) => textOf(s) ?? [
 
 /**
  * Color, dimension and number tokens. A file `tokens export --format dtcg` wrote holds a group per collection: `collection` picks one,
- * and its modes come back from `$extensions["com.figrun"]`. Any other file is one collection with one mode.
+ * and its modes come back from `$extensions["com.figdriver"]`. Any other file is one collection with one mode.
  */
 function parseDtcg(content: string, collection: string | undefined) {
   let root: Json;
@@ -465,7 +465,7 @@ function parseDtcg(content: string, collection: string | undefined) {
     const kind = type === "color" ? "COLOR" : type === "dimension" || type === "number" ? "FLOAT" : undefined;
 
     if (type !== undefined && !kind) {
-      warnings.push(`${tokenName} is left out: figrun imports color, dimension, and number tokens, not ${type}.`);
+      warnings.push(`${tokenName} is left out: figdriver imports color, dimension, and number tokens, not ${type}.`);
       continue;
     }
 
@@ -479,7 +479,7 @@ function parseDtcg(content: string, collection: string | undefined) {
 
       if (value !== undefined) values.set(mode, value);
       else if (raw !== undefined)
-        warnings.push(`${tokenName} keeps no ${mode} value: figrun cannot read ${JSON.stringify(raw)}.`);
+        warnings.push(`${tokenName} keeps no ${mode} value: figdriver cannot read ${JSON.stringify(raw)}.`);
     }
 
     drafts.set(tokenName, { values, type: kind, scopes: textsOf(ext?.scopes), web: textOf(ext?.web) });

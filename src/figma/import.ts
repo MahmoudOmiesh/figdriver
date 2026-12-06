@@ -924,9 +924,9 @@ async function importInto(
 type Slot = Omit<Options, "hook"> & { calls: (() => Promise<Imported>)[] };
 
 export function importDesign(spec: ImportSpec) {
-  // SAFETY: `figrun run` sets figrunImport, and `bun run e2e` sets figrunHook, in these shapes. Either may be unset.
-  const holder = globalThis as { figrunImport?: Slot; figrunHook?: Hook };
-  const slot = holder.figrunImport;
+  // SAFETY: `figdriver run` sets figdriverImport, and `bun run e2e` sets figdriverHook, in these shapes. Either may be unset.
+  const holder = globalThis as { figdriverImport?: Slot; figdriverHook?: Hook };
+  const slot = holder.figdriverImport;
 
   // Read when the run starts, so a spec that cannot build rejects it before the file changes.
   const start = async (options: Options) => {
@@ -940,8 +940,8 @@ export function importDesign(spec: ImportSpec) {
 
   if (slot) {
     slot.calls.push(() => {
-      const hook = holder.figrunHook;
-      delete holder.figrunHook;
+      const hook = holder.figdriverHook;
+      delete holder.figdriverHook;
 
       return start({ force: slot.force, page: slot.page, hook });
     });
@@ -958,5 +958,5 @@ export function importDesign(spec: ImportSpec) {
     );
   }
 
-  Object.assign(globalThis, { figrunResult: result });
+  Object.assign(globalThis, { figdriverResult: result });
 }

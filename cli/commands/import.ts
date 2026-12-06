@@ -35,8 +35,8 @@ const DEFAULT_RUN_TIMEOUT = 900;
 
 // Starts the single run queued by the spec so a spec calling importDesign zero or multiple times writes nothing.
 const START = `(() => {
-  const slot = globalThis.figrunImport;
-  delete globalThis.figrunImport;
+  const slot = globalThis.figdriverImport;
+  delete globalThis.figdriverImport;
   const calls = slot ? slot.calls.length : 0;
   if (calls !== 1) throw new Error(calls ? "index.ts calls importDesign " + calls + " times, so nothing was built. Call it once, at the top level of index.ts." : "index.ts never called importDesign, so nothing was built. Call it once, at the top level of index.ts.");
   return slot.calls[0]();
@@ -53,7 +53,7 @@ function builtDesign(dir: string): BuiltDesign {
 
   if (!existsSync(manifest))
     throw new Problem(
-      `No ${manifest}, which names the design. Run it first: figrun import run ${dir} --file <Figma URL or key>`,
+      `No ${manifest}, which names the design. Run it first: figdriver import run ${dir} --file <Figma URL or key>`,
     );
 
   return JSON.parse(readFileSync(manifest, "utf8"));
@@ -84,7 +84,7 @@ export function runImportCapture(
 export function runImportOutline(dir: string | undefined, flags: { depth?: string }) {
   const file = `${folderOf(dir)}/snapshot.json`;
 
-  if (!existsSync(file)) throw new Problem(`No ${file}. Capture the page first: figrun import capture ${dir} <url>`);
+  if (!existsSync(file)) throw new Problem(`No ${file}. Capture the page first: figdriver import capture ${dir} <url>`);
   const snapshot: Snapshot = JSON.parse(readFileSync(file, "utf8"));
   console.log(outline(snapshot, flags.depth ? Number(flags.depth) : undefined));
 }
@@ -121,7 +121,7 @@ export async function runDesign(
 
     for (const warning of warnings) say(`! ${warning}`);
     await s.evaluate(
-      `globalThis.figrunImport = ${JSON.stringify({ force: flags.force === true, page: status.missing ?? undefined, calls: [] })}`,
+      `globalThis.figdriverImport = ${JSON.stringify({ force: flags.force === true, page: status.missing ?? undefined, calls: [] })}`,
     );
     await s.evaluate(readFileSync(out, "utf8"));
   };
@@ -179,7 +179,7 @@ export async function runDesign(
         ? []
         : await exportScreens(s, `${dir}/out/screens`, owner, {}, true, say).catch((e: Error) => {
             warnings.push(
-              `The screens could not be exported: ${e.message}. The file holds the build as this result says. Retry with figrun export ${dir}/out/screens --screens --file ${file.key}`,
+              `The screens could not be exported: ${e.message}. The file holds the build as this result says. Retry with figdriver export ${dir}/out/screens --screens --file ${file.key}`,
             );
 
             return null;
@@ -263,7 +263,7 @@ export async function runImportParityCommand(
       withFigma(flags, "import parity", async (s, file, page) => {
         if (file.key !== build.file) {
           throw new Problem(
-            `${dir}/out/design.json records a build in the Figma file ${build.file}, but the open file is ${file.name} (${file.key}). Name that file with --file, or run \`figrun import run ${dir}\` here first.`,
+            `${dir}/out/design.json records a build in the Figma file ${build.file}, but the open file is ${file.name} (${file.key}). Name that file with --file, or run \`figdriver import run ${dir}\` here first.`,
           );
         }
 

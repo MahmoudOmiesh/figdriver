@@ -14,7 +14,7 @@ import type {
   TabStatus,
 } from "../core/protocol";
 import { otherUsers } from "../core/users";
-import { fr } from "./helpers";
+import { fd } from "./helpers";
 import { ownerOf, read } from "./owned";
 import { findNodes, inventory, layers, resolvePage } from "./read";
 import { auditOf, treeOf } from "./review";
@@ -91,7 +91,7 @@ function capabilitiesOf(): EditorCapabilities {
   };
 }
 
-/** `includeOwners` lists what figrun built, which loads every page, so only commands that report it ask. */
+/** `includeOwners` lists what figdriver built, which loads every page, so only commands that report it ask. */
 async function status(page: string | null = null, missing = false, includeOwners = true): Promise<TabStatus> {
   let absent: string | null = null;
 
@@ -124,7 +124,7 @@ async function audit(design: string | null, rules: AuditRules = "run"): Promise<
   return { owners: [...new Set(roots.map(ownerOf))], ...(await auditOf(roots, rules)) };
 }
 
-/** A page's top-level layers audited with `rules`: hand-authored pages included, not only what figrun built. */
+/** A page's top-level layers audited with `rules`: hand-authored pages included, not only what figdriver built. */
 async function auditPage(page: string, rules: AuditRules): Promise<PageAudit> {
   const target = resolvePage(page);
   await target.loadAsync();
@@ -251,4 +251,4 @@ const api: InspectApi = {
   importTokens,
 };
 
-Object.assign(globalThis, { figrun: api, fr });
+Object.assign(globalThis, { figdriver: api, fd });

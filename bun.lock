@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "figrun",
+      "name": "figdriver",
       "dependencies": {
         "acorn": "^8.19.0",
         "esbuild-wasm": "^0.28.2",

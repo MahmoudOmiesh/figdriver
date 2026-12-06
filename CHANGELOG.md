@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Renamed the package, CLI, and agent skill from `figwright` to `figrun` (`FIGRUN_FILE`, `FIGRUN_BROWSER`, `~/.cache/figrun-profile`, `fr` eval helpers, `figrun` shared plugin data namespace, `com.figrun` DTCG token extensions, and `skills/figrun/`).
+- Renamed the package, CLI, and agent skill from `figwright` to `figdriver` (`FIGDRIVER_FILE`, `FIGDRIVER_BROWSER`, `~/.cache/figdriver-profile`, `fd` eval helpers, `figdriver` shared plugin data namespace, `com.figdriver` DTCG token extensions, and `skills/figdriver/`).
 
 ## 0.4.0
 

@@ -98,8 +98,8 @@ jobs:
           DIST_TAG: ${{ needs.verify.outputs.dist_tag }}
         run: |
           set -euo pipefail
-          if npm view "figrun@${VERSION}" version >/dev/null 2>&1; then
-            echo "figrun@${VERSION} is already published on npm; skipping."
+          if npm view "figdriver@${VERSION}" version >/dev/null 2>&1; then
+            echo "figdriver@${VERSION} is already published on npm; skipping."
             exit 0
           fi
           npm publish --provenance --access public --tag "${DIST_TAG}"

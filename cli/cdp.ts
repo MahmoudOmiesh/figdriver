@@ -27,11 +27,11 @@ const WAIT_LOG_MS = 15_000;
 const MAX_RESPONSIVE_MISSES = 40;
 
 export const inProgress = (w: Write, now = Date.now()) =>
-  `figrun ${w.command}, started ${Math.max(0, Math.round((now - w.started) / 1000))}s ago`;
+  `figdriver ${w.command}, started ${Math.max(0, Math.round((now - w.started) / 1000))}s ago`;
 
 const stillRunning = (command: string, seconds: number) =>
   new Problem(
-    `${command} did not finish within ${seconds}s and may still be writing to the file. Run figrun doctor before you retry: it shows a write still in progress.`,
+    `${command} did not finish within ${seconds}s and may still be writing to the file. Run figdriver doctor before you retry: it shows a write still in progress.`,
   );
 
 function formatConsole(event: ConsoleEvent): string | null {
@@ -75,7 +75,7 @@ async function pollUntil<T>(
 
       if (Date.now() >= deadline)
         throw new Timeout(
-          `The tab did not respond within ${Math.round(seconds)}s. Keep the browser window visible or run figrun doctor to check it.`,
+          `The tab did not respond within ${Math.round(seconds)}s. Keep the browser window visible or run figdriver doctor to check it.`,
         );
       notify("Waiting for the Figma tab to respond...");
       await sleep(Math.min(WAIT_POLL_MS, Math.max(0, deadline - Date.now())));
@@ -158,7 +158,7 @@ export async function connect<T extends Pick<Target, "url" | "webSocketDebuggerU
         pending.delete(id);
         reject(
           new Timeout(
-            `The tab did not answer ${method} within ${seconds}s. Another figrun command may be busy on this tab (pass --wait to wait for it), or the browser window is hidden and throttled: keep it visible and rerun.`,
+            `The tab did not answer ${method} within ${seconds}s. Another figdriver command may be busy on this tab (pass --wait to wait for it), or the browser window is hidden and throttled: keep it visible and rerun.`,
           ),
         );
       }, seconds * 1000);
@@ -223,7 +223,7 @@ export async function connect<T extends Pick<Target, "url" | "webSocketDebuggerU
 
     try {
       await pollUntil<void>(seconds, onWait, async (slice) => {
-        const held = await evaluate<Write | null>("globalThis.figrunWrite ?? null", slice);
+        const held = await evaluate<Write | null>("globalThis.figdriverWrite ?? null", slice);
 
         if (!held) return { done: true, value: undefined };
         lastHeld = held;
@@ -233,7 +233,7 @@ export async function connect<T extends Pick<Target, "url" | "webSocketDebuggerU
     } catch (e) {
       if (lastHeld && e instanceof Timeout)
         throw new Problem(
-          `${inProgress(lastHeld)}, is still writing to this file after waiting ${seconds}s. Run figrun doctor to check it, or reload the Figma tab if no figrun command is running.`,
+          `${inProgress(lastHeld)}, is still writing to this file after waiting ${seconds}s. Run figdriver doctor to check it, or reload the Figma tab if no figdriver command is running.`,
         );
       throw e;
     }
@@ -248,13 +248,13 @@ export async function connect<T extends Pick<Target, "url" | "webSocketDebuggerU
     onWait?: (line: string) => void,
   ): Promise<R> {
     const id = JSON.stringify(crypto.randomUUID());
-    const release = `if (globalThis.figrunWrite?.id === ${id}) { clearTimeout(globalThis.figrunWrite.lease); delete globalThis.figrunWrite; }`;
+    const release = `if (globalThis.figdriverWrite?.id === ${id}) { clearTimeout(globalThis.figdriverWrite.lease); delete globalThis.figdriverWrite; }`;
     const leaseSeconds = Math.max(LEASE_SECONDS, seconds);
 
     const acquireExpr = `(() => {
-      if (globalThis.figrunWrite && globalThis.figrunWrite.id !== ${id}) return { held: globalThis.figrunWrite };
-      if (globalThis.figrunWrite?.id === ${id}) clearTimeout(globalThis.figrunWrite.lease);
-      globalThis.figrunWrite = { id: ${id}, command: ${JSON.stringify(command)}, started: Date.now(), lease: setTimeout(() => { ${release} }, ${leaseSeconds * 1000}) };
+      if (globalThis.figdriverWrite && globalThis.figdriverWrite.id !== ${id}) return { held: globalThis.figdriverWrite };
+      if (globalThis.figdriverWrite?.id === ${id}) clearTimeout(globalThis.figdriverWrite.lease);
+      globalThis.figdriverWrite = { id: ${id}, command: ${JSON.stringify(command)}, started: Date.now(), lease: setTimeout(() => { ${release} }, ${leaseSeconds * 1000}) };
       return { href: location.href };
     })()`;
 
@@ -262,7 +262,7 @@ export async function connect<T extends Pick<Target, "url" | "webSocketDebuggerU
 
     const lockBusy = (held: Write) =>
       new Problem(
-        `${inProgress(held)}, is still writing to this file. Pass --wait to wait for it, or retry once figrun doctor no longer lists it. Two writes at once can undo each other. If no figrun command is running, reload the Figma tab to clear it.`,
+        `${inProgress(held)}, is still writing to this file. Pass --wait to wait for it, or retry once figdriver doctor no longer lists it. Two writes at once can undo each other. If no figdriver command is running, reload the Figma tab to clear it.`,
       );
 
     let taken: { held?: Write; href?: string };
@@ -299,7 +299,7 @@ export async function connect<T extends Pick<Target, "url" | "webSocketDebuggerU
     if (fileKeyOf(taken.href!) !== fileKeyOf(t.url)) {
       await releaseNow();
       throw new Problem(
-        `The tab figrun matched to ${t.url} now shows ${taken.href}, so nothing was written. Open the file there again, then retry.`,
+        `The tab figdriver matched to ${t.url} now shows ${taken.href}, so nothing was written. Open the file there again, then retry.`,
       );
     }
 
@@ -311,7 +311,7 @@ export async function connect<T extends Pick<Target, "url" | "webSocketDebuggerU
     }
 
     // In the same evaluate as the code, so the code never runs in a page the tab navigated to while `before` ran.
-    const guard = `if (globalThis.figrunWrite?.id !== ${id}) throw new Error("The Figma tab navigated or reloaded while figrun prepared the ${command}, so nothing was written. Retry.");`;
+    const guard = `if (globalThis.figdriverWrite?.id !== ${id}) throw new Error("The Figma tab navigated or reloaded while figdriver prepared the ${command}, so nothing was written. Retry.");`;
     let r: Evaluated;
 
     try {
@@ -337,7 +337,7 @@ export async function connect<T extends Pick<Target, "url" | "webSocketDebuggerU
         {
           objectId: r.result.objectId,
           awaitPromise: true,
-          functionDeclaration: `function () { if (globalThis.figrunWrite?.id === ${id}) clearTimeout(globalThis.figrunWrite.lease); return this.finally(() => { ${release} }); }`,
+          functionDeclaration: `function () { if (globalThis.figdriverWrite?.id === ${id}) clearTimeout(globalThis.figdriverWrite.lease); return this.finally(() => { ${release} }); }`,
         },
         seconds,
       );
@@ -382,11 +382,11 @@ const FIGMA_PROBE = `(() => {
 
 const NO_FIGMA_API =
   "The Figma tab has no plugin API: `figma` is undefined. Either the file is still loading, or this account only has view access. " +
-  "If it is view-only, duplicate the file to your drafts (or request edit access) and pass the copy's URL. `figrun browser screenshot out/tab.png` shows the tab state.";
+  "If it is view-only, duplicate the file to your drafts (or request edit access) and pass the copy's URL. `figdriver browser screenshot out/tab.png` shows the tab state.";
 
 const VIEW_ONLY_ERROR =
   "This Figma file is view-only, so the plugin API (`figma`) is unavailable. " +
-  "Duplicate the file to your drafts (or request edit access) and pass the copy's URL. `figrun browser screenshot out/tab.png` can still screenshot the tab.";
+  "Duplicate the file to your drafts (or request edit access) and pass the copy's URL. `figdriver browser screenshot out/tab.png` can still screenshot the tab.";
 
 export async function figma(target: Target, wait = false, waitSeconds = 600, onWait?: (line: string) => void) {
   const session = await connect(target);

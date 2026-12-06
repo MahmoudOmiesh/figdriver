@@ -1,4 +1,4 @@
-export const NS = "figrun";
+export const NS = "figdriver";
 
 export const KEYS = {
   owner: "owner",
