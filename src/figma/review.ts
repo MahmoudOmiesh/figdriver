@@ -200,6 +200,11 @@ export async function treeOf(roots: SceneNode[], owner?: string) {
       scale: p.scaleMode,
       transform: p.imageTransform?.map((row) => row.map(round)),
     }),
+    ...(p.type === "VIDEO" && {
+      video: p.videoHash,
+      scale: p.scaleMode,
+      transform: p.videoTransform?.map((row) => row.map(round)),
+    }),
     ...("gradientStops" in p && {
       transform: p.gradientTransform.map((row) => row.map(round)),
       stops: p.gradientStops.map((s) => [

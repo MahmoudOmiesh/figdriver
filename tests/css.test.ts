@@ -1,10 +1,20 @@
 import { describe, expect, test } from "bun:test";
-import { approximations, blendModeOf, gradientOf, hexOf, parseColor, shadowOf, shadowsOf } from "../src/core/css";
+import {
+  approximations,
+  blendModeOf,
+  gradientOf,
+  hexOf,
+  parseColor,
+  shadowOf,
+  shadowsOf,
+  svgWithSrgbColors,
+} from "../src/core/css";
 import { STYLE } from "./fixture";
 
 describe("parseColor", () => {
   test("reads the forms a browser reports and the hex forms a stylesheet declares, and gives nothing for a value that is not a color", () => {
     expect(parseColor("rgb(255, 0, 0)")).toEqual({ r: 1, g: 0, b: 0, a: 1 });
+    expect(parseColor("RGB(255, 0, 0)")).toEqual({ r: 1, g: 0, b: 0, a: 1 });
     expect(parseColor("rgba(0, 0, 255, 0.5)")).toEqual({ r: 0, g: 0, b: 1, a: 0.5 });
     expect(parseColor("rgb(0 255 0 / 0.25)")).toEqual({ r: 0, g: 1, b: 0, a: 0.25 });
     expect(parseColor("transparent")).toEqual({ r: 0, g: 0, b: 0, a: 0 });
@@ -12,6 +22,7 @@ describe("parseColor", () => {
     expect(hexOf(parseColor("#fa0")!)).toBe("#ffaa00");
     expect(parseColor("var(--navy)")).toBeUndefined();
     expect(parseColor("none")).toBeUndefined();
+    expect(parseColor("rgb(foo bar baz)")).toBeUndefined();
   });
 
   // Chromium keeps oklch() and oklab() in computed styles, so Tailwind v4 pages report them. Expected bytes are what Chromium paints.
@@ -22,8 +33,25 @@ describe("parseColor", () => {
     ["oklch(0.9 0.4 150)", [0, 255, 0]],
     ["oklab(0.5 0.1 -0.1)", [129, 69, 154]],
     ["hsl(200 50% 50%)", [64, 149, 191]],
+    ["hsl(200 50 50)", [64, 149, 191]],
+    ["hsl(-180 100% 50%)", [0, 255, 255]],
     ["hsl(200grad 50% 50%)", [64, 191, 191]],
     ["hsl(10, 80%, 30%)", [138, 36, 14]],
+    ["hwb(200 10% 20%)", [26, 145, 204]],
+    ["hwb(200 10 20)", [26, 145, 204]],
+    // Chromium reports color-mix() results and wide-gamut colors in these spaces.
+    ["lab(50 40 30)", [187, 88, 70]],
+    ["lab(41.9277 74.5607 -21.0676)", [193, 0, 136]],
+    ["lch(60 50 120)", [118, 156, 62]],
+    ["color(srgb 0.2 0.4 0.8)", [51, 102, 204]],
+    ["color(srgb-linear 0.2 0.5 0.1)", [124, 188, 89]],
+    ["color(display-p3 0.275 0.306 0.8)", [68, 78, 212]],
+    ["color(DISPLAY-P3 0.6 0.4 0.3)", [162, 99, 71]],
+    ["color(a98-rgb 0.3 0.6 0.4)", [0, 154, 99]],
+    ["color(prophoto-rgb 0.4 0.5 0.3)", [107, 151, 83]],
+    ["color(rec2020 0.5 0.3 0.2)", [163, 83, 61]],
+    ["color(xyz-d65 0.3 0.2 0.1)", [206, 84, 81]],
+    ["color(xyz-d50 0.3 0.2 0.1)", [198, 86, 96]],
   ])("reads %s as Chromium paints it", (css, bytes) => {
     const c = parseColor(css)!;
     [c.r, c.g, c.b].forEach((v, i) => expect(Math.abs(Math.round(v * 255) - bytes[i])).toBeLessThanOrEqual(1));
@@ -32,6 +60,8 @@ describe("parseColor", () => {
   test("reads the alpha of a modern color", () => {
     expect(parseColor("oklch(0.7 0.1 120 / 0.5)")!.a).toBe(0.5);
     expect(parseColor("rgb(0 255 0 / 25%)")!.a).toBe(0.25);
+    expect(parseColor("color(srgb 1 0 0 / 0.6)")!.a).toBe(0.6);
+    expect(parseColor("lab(50 40 30 / 0.4)")!.a).toBe(0.4);
   });
 });
 
@@ -66,16 +96,11 @@ describe("gradientOf", () => {
     expect(clear.color).toEqual({ r: 1, g: 0, b: 0, a: 0 });
   });
 
-  test("reads pixel stops, double-position stops and color hints", () => {
-    const red = { r: 1, g: 0, b: 0, a: 1 },
-      blue = { r: 0, g: 0, b: 1, a: 1 };
-
+  test("reads pixel and double-position stops, leaving Figma to hold the end colors", () => {
     expect(stops("linear-gradient(90deg, rgb(255, 0, 0) 0px, rgb(0, 0, 255) 50px 100px)")).toEqual([
-      { position: 0, color: red },
-      { position: 0.25, color: blue },
-      { position: 0.5, color: blue },
+      { position: 0, color: { r: 1, g: 0, b: 0, a: 1 } },
+      { position: 0.25, color: { r: 0, g: 0, b: 1, a: 1 } },
     ]);
-    expect(stops("linear-gradient(90deg, rgb(255, 0, 0), 30%, rgb(0, 0, 255))").map((s) => s.position)).toEqual([0, 1]);
   });
 
   test("a corner keyword aims the gradient so its middle line joins the other two corners", () => {
@@ -92,12 +117,121 @@ describe("gradientOf", () => {
     expect(along(1, 1)).toBeCloseTo(0.5);
   });
 
+  /** The 8-bit color Figma paints over white at `x` of 360 px along a gradient that runs left to right. */
+  const paintedAt = (css: string, x: number) => {
+    const all = gradientOf(css, 360, 10)!.gradientStops;
+    const p = (x + 0.5) / 360;
+
+    const i = Math.min(
+      Math.max(
+        1,
+        all.findIndex((s) => s.position >= p),
+      ),
+      all.length - 1,
+    );
+
+    const [lo, hi] = [all[i - 1], all[i]];
+    const t = Math.min(1, Math.max(0, (p - lo.position) / (hi.position - lo.position || 1)));
+    const mix = (k: "r" | "g" | "b" | "a") => lo.color[k] + (hi.color[k] - lo.color[k]) * t;
+
+    return (["r", "g", "b"] as const).map((k) => Math.round((mix(k) * mix("a") + 1 - mix("a")) * 255));
+  };
+
+  // Expected bytes are what Chromium paints at that pixel. `scripts/gradients.ts` checks every pixel of many more gradients.
+  test.each([
+    ["linear-gradient(to right in oklab, rgb(255, 0, 0), rgb(0, 0, 255))", 126, [175, 80, 132]],
+    ["linear-gradient(to right in oklch longer hue, rgb(255, 0, 0), rgb(0, 0, 255))", 126, [129, 126, 0]],
+    ["linear-gradient(to right in oklch longer hue, rgb(255, 0, 0), rgb(0, 0, 255))", 234, [0, 146, 117]],
+    ["linear-gradient(to right in srgb-linear, rgb(255, 0, 0), rgb(0, 0, 255))", 180, [187, 0, 188]],
+    ["linear-gradient(to right in srgb-linear, rgb(255, 0, 0), rgb(0, 0, 255))", 1, [255, 0, 14]],
+    ["linear-gradient(to right in lch, rgb(255, 255, 0), rgb(0, 0, 255))", 126, [255, 102, 43]],
+    // Stops in a modern color space blend in oklab when the gradient names no space.
+    ["linear-gradient(to right, oklch(0.6 0.2 260), oklch(0.8 0.15 150))", 126, [57, 160, 214]],
+    // A missing (`none`) hue carries forward from the other stop.
+    ["linear-gradient(to right in oklch, oklch(0.6 0.2 none), oklch(0.8 0.2 150))", 126, [0, 181, 75]],
+    // Alpha blends premultiplied, so a fading stop does not tint its neighbor.
+    ["linear-gradient(to right, rgba(255, 0, 0, 0.8), rgba(0, 0, 255, 0.2))", 180, [230, 128, 153]],
+    ["linear-gradient(to right, rgb(255, 0, 0), 20%, rgb(0, 0, 255))", 72, [127, 0, 128]],
+    ["linear-gradient(to right, rgb(255, 0, 0), 20%, rgb(0, 0, 255))", 18, [194, 0, 61]],
+    ["linear-gradient(to right, rgb(255, 0, 0) -50%, rgb(0, 0, 255) 150%)", 18, [185, 0, 70]],
+    ["repeating-linear-gradient(to right, rgb(255, 0, 0) 0px 10px, rgb(0, 0, 255) 10px 20px)", 234, [0, 0, 255]],
+    ["repeating-linear-gradient(to right, rgb(255, 0, 0) 0px 10px, rgb(0, 0, 255) 10px 20px)", 126, [255, 0, 0]],
+  ])("paints %s at x=%d as Chromium does", (css, x, bytes) => {
+    paintedAt(css, x).forEach((v, i) => expect(Math.abs(v - bytes[i])).toBeLessThanOrEqual(1));
+  });
+
+  test("keeps hard-stop positions strictly increasing so Figma's float32 gradient sort never swaps them", () => {
+    const g = gradientOf("repeating-linear-gradient(45deg, rgb(255, 0, 0), rgb(0, 0, 255) 30px)", 420, 56)!;
+    expect(g.gradientStops.length).toBeGreaterThan(16);
+
+    for (let i = 1; i < g.gradientStops.length; i++)
+      expect(g.gradientStops[i].position - g.gradientStops[i - 1].position).toBeGreaterThanOrEqual(1e-6);
+  });
+
+  test("places a gradient inside its background-size and background-position sub-rectangle", () => {
+    const leftEdge = gradientOf(
+      "linear-gradient(to left, rgba(0, 0, 0, 0) 0%, rgb(0, 0, 0) 100%)",
+      1200,
+      900,
+      "5% 100%",
+      "0% 0%",
+    )!;
+
+    const rightEdge = gradientOf(
+      "linear-gradient(to right, rgba(0, 0, 0, 0) 0%, rgb(0, 0, 0) 100%)",
+      1200,
+      900,
+      "5% 100%",
+      "100% 0%",
+    )!;
+
+    const along = (g: typeof leftEdge, u: number, v: number) =>
+      g.gradientTransform[0][0] * u + g.gradientTransform[0][1] * v + g.gradientTransform[0][2];
+
+    expect(along(leftEdge, 0, 0.5)).toBeCloseTo(1);
+    expect(along(leftEdge, 0.05, 0.5)).toBeCloseTo(0);
+    expect(along(leftEdge, 0.5, 0.5)).toBeLessThan(0);
+
+    expect(along(rightEdge, 0.5, 0.5)).toBeLessThan(0);
+    expect(along(rightEdge, 0.95, 0.5)).toBeCloseTo(0);
+    expect(along(rightEdge, 1, 0.5)).toBeCloseTo(1);
+  });
+
+  test("a repeating radial gradient keeps repeating out to the box's farthest corner", () => {
+    const g = gradientOf("repeating-radial-gradient(closest-side, rgb(255, 0, 0), rgb(0, 0, 255) 50%)", 200, 100)!;
+    // The ending ellipse has radii of 100 and 50 px, so a corner sits √2 of a radius out: 0.83 of the way into its repeat.
+    const corner = g.gradientStops.at(-1)!;
+    expect(corner.position).toBe(1);
+    expect(corner.color.b).toBeCloseTo((Math.SQRT2 - 1) / 0.5, 2);
+  });
+
+  test("reads stops whose colors Chromium reports as color() or lab()", () => {
+    expect(
+      stops("linear-gradient(to left bottom, color(display-p3 0.275 0.306 0.8) 0%, lab(50 40 30) 100%)").length,
+    ).toBeGreaterThanOrEqual(2);
+  });
+
   test("a stop it cannot read, or a gradient Figma cannot draw, leaves the layer out instead of drawing a wrong one", () => {
     expect(
       gradientOf("linear-gradient(90deg, rgb(255, 0, 0) calc(10% + 5px), rgb(0, 0, 255))", 200, 100),
     ).toBeUndefined();
-    expect(gradientOf("linear-gradient(90deg, lab(50 20 -30), rgb(0, 0, 255))", 200, 100)).toBeUndefined();
-    expect(gradientOf("repeating-linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255) 10px)", 200, 100)).toBeUndefined();
+    expect(gradientOf("linear-gradient(90deg, currentcolor, rgb(0, 0, 255))", 200, 100)).toBeUndefined();
+    expect(gradientOf("linear-gradient(in hsv, rgb(255, 0, 0), rgb(0, 0, 255))", 200, 100)).toBeUndefined();
+    expect(gradientOf("linear-gradient(in oklch)", 200, 100)).toBeUndefined();
+    expect(gradientOf("radial-gradient(in oklch)", 200, 100)).toBeUndefined();
+    expect(gradientOf("conic-gradient(in oklch)", 200, 100)).toBeUndefined();
+    expect(gradientOf("linear-gradient(to right, rgb(255, 0, 0) .px, rgb(0, 0, 255))", 200, 100)).toBeUndefined();
+    expect(gradientOf("repeating-linear-gradient(rgb(255, 0, 0) 10px, rgb(0, 0, 255) 10px)", 200, 100)).toBeUndefined();
+    expect(
+      gradientOf("repeating-linear-gradient(rgb(255, 0, 0) 0px, rgb(0, 0, 255) 0.01px)", 2000, 100),
+    ).toBeUndefined();
+    expect(
+      gradientOf(
+        "repeating-linear-gradient(to right in oklch longer hue, rgb(255, 0, 0) 0px, rgb(0, 0, 255) 2px)",
+        1000,
+        100,
+      ),
+    ).toBeUndefined();
     expect(gradientOf("radial-gradient(squircle, rgb(255, 0, 0), rgb(0, 0, 255))", 200, 100)).toBeUndefined();
     expect(gradientOf('url("a.png")', 200, 100)).toBeUndefined();
     expect(gradientOf("linear-gradient(90deg, rgb(255, 0, 0), rgb(0, 0, 255))", 0, 0)).toBeUndefined();
@@ -177,7 +311,8 @@ test("approximations name the CSS Figma drops, and keep quiet about what it draw
   expect(notes({ mixBlendMode: "plus-darker-ish" })).toEqual(["mix-blend-mode: plus-darker-ish (dropped)"]);
   expect(notes({ transform: "matrix(2, 0, 0, 2, 0, 0)" })).toHaveLength(1);
   expect(notes({ transform: "matrix(0.866025, 0.5, -0.5, 0.866025, 0, 0)" })).toEqual([]);
-  expect(notes({ bgImage: "repeating-linear-gradient(rgb(0, 0, 0), rgb(1, 1, 1) 4px)" })).toHaveLength(1);
+  expect(notes({ bgImage: "repeating-linear-gradient(rgb(0, 0, 0), rgb(1, 1, 1) 4px)" })).toEqual([]);
+  expect(notes({ bgImage: "repeating-linear-gradient(rgb(0, 0, 0) 4px, rgb(1, 1, 1) 4px)" })).toHaveLength(1);
 });
 
 describe("shadowOf", () => {
@@ -197,4 +332,15 @@ describe("shadowOf", () => {
     expect(shadowOf("rgba(0, 0, 0, 0.1) 0px 1px 2px 0px, rgba(0, 0, 0, 0.2) 0px 4px 8px 0px")).toBeUndefined();
     expect(shadowOf("rgba(0, 0, 0, 0.1) 0px 1px 2px 0px inset")).toBeUndefined();
   });
+});
+
+test("svgWithSrgbColors converts CSS Color 4 SVG attributes to sRGB while leaving sRGB and references alone", () => {
+  const input =
+    '<svg><path fill="lab(50 40 30)" stroke="color(display-p3 0.275 0.306 0.8)"/><stop stop-color="oklch(0.623 0.214 259.815 / 0.5)"/><rect fill="url(#g)" stroke="none"/></svg>';
+
+  const out = svgWithSrgbColors(input);
+  expect(out).toContain('fill="#bb5846"');
+  expect(out).toContain('stroke="#444ed4"');
+  expect(out).toContain('stop-color="rgba(43, 127, 255, 0.5)"');
+  expect(out).toContain('fill="url(#g)" stroke="none"');
 });

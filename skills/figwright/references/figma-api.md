@@ -56,4 +56,5 @@ Read before writing raw Plugin API code in `figwright eval`. Prefer the `fw` hel
 - `setBoundVariableForPaint` needs the variable's resolved RGB as the base color. Black renders black inside instances.
 - Keep translucent paints, where `(p.opacity ?? 1) < 1`, unbound. Figma renders bound solid paints at 100% opacity inside instances. `fw.bindColor` handles both traps.
 - `BACKGROUND_BLUR` requires `blurType`.
+- Figma's gradient renderer sorts `gradientStops` unstably in float32 above ~16 stops, which can swap equal-position hard stops. Keep stop positions strictly increasing by at least `1e-5`.
 - A Figma Make embed is a `CODE_INSTANCE`. It has no `resize`, and iframe screenshots fail. `figwright export` works. See [import.md](import.md).

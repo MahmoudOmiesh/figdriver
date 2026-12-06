@@ -79,7 +79,13 @@ export type El =
       /** Bounds of the glyph lines, narrower than `box` when a block stretches. */
       content: Box;
     })
-  | (Common & { kind: "image"; image: string })
+  | (Common & {
+      kind: "image";
+      /** The asset drawn, and for a `<video>` or moving `<canvas>` the frame it showed at capture. */
+      image: string;
+      /** The video asset of a `<video>`, or a clip of a moving `<canvas>`, which Figma plays where a file can hold video. */
+      video?: string;
+    })
   | (Common & { kind: "svg"; svg: string });
 
 export type FrameEl = Extract<El, { kind: "frame" }>;
@@ -106,7 +112,12 @@ export type Capture = {
   bytes: Record<string, string>;
   skipped: { url: string; reason: string }[];
   notes?: string[];
+  /** Whether the page has `<video>` or `<canvas>` elements waiting for `designClips()`. */
+  hasClips?: boolean;
 };
+
+/** What `designClips()` records once motion is back on: assets and bytes by name, as a capture holds them. */
+export type Clips = Pick<Capture, "bytes" | "skipped"> & { assets: Snapshot["assets"] };
 
 /** `parent` is the parent in the normalized tree, so synthetic stacks can sit between an element and its DOM parent. */
 export type Match = (el: El, parent?: El) => boolean;
@@ -134,6 +145,11 @@ export type ImportSpec = {
   snapshot: Snapshot;
   /** Base64 bytes by asset name, from the design's assets.gen.ts. */
   images: Record<string, string>;
+  /**
+   * Base64 video bytes by asset name, from the design's assets.gen.ts. Figma plays them only in a paid team's file, so elsewhere
+   * each video shows its still frame from `images`.
+   */
+  videos?: Record<string, string>;
   /** The page's top-level parts, in order. Each becomes a component under "Section/", and the rebuilt page stacks their instances. */
   sections: { name: string; match: Match }[];
   /** Reusable parts. When two rules match one element, the first listed wins, and every rule here wins over `sections`. */

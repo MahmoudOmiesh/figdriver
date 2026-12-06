@@ -8,7 +8,16 @@ import { parseColor, shadowsOf } from "../src/core/css";
 import { isSimpleIcon } from "../src/core/foundations";
 import { gridCellCollisions } from "../src/core/layout";
 import { nameOf, titleCase } from "../src/core/naming";
-import { selectorOf, truncateList, walk, type Capture, type El, type Snapshot } from "../src/core/snapshot";
+import {
+  selectorOf,
+  truncateList,
+  walk,
+  withoutImages,
+  type Capture,
+  type Clips,
+  type El,
+  type Snapshot,
+} from "../src/core/snapshot";
 import { ephemeralTab, isolatedTab, running, targets } from "./browser";
 import { bundle, SRC, writeAssets } from "./bundle";
 import { connect, figma, type Session } from "./cdp";
@@ -32,6 +41,9 @@ const MIME = new Map(
     ".gif": "image/gif",
     ".webp": "image/webp",
     ".avif": "image/avif",
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
+    ".mov": "video/quicktime",
     ".ico": "image/x-icon",
     ".woff": "font/woff",
     ".woff2": "font/woff2",
@@ -107,7 +119,7 @@ export function lint(snapshot: Snapshot) {
     for (const color of [el.style.bg, el.style.borderColor, ...(el.kind === "text" ? el.runs.map((r) => r.color) : [])])
       if (color && !parseColor(color))
         note(
-          `Color ${color.split("(")[0]}(). The importer cannot read it, so it is dropped. Use rgb, hex, hsl, oklch or oklab`,
+          `Color ${color.split("(")[0]}(). The importer cannot read it, so it is dropped. Use a CSS Color 4 color such as rgb, hex, hsl, hwb, lab, lch, oklab, oklch, or color()`,
           el,
         );
 
@@ -191,7 +203,7 @@ export function starter(name: string, snapshot: Snapshot) {
   ];
 
   return `import { importDesign, type Match } from "figwright";
-import { images } from "./assets.gen";
+import { images, videos } from "./assets.gen";
 import snapshot from "./snapshot.json";
 
 ${helpers.filter(Boolean).join("")}
@@ -199,12 +211,30 @@ importDesign({
   name: ${JSON.stringify(titleCase(name))},
   snapshot,
   images,
+  videos,
   sections: [
 ${top.map((el, i) => `    { name: ${JSON.stringify(unique[i])}, match: ${rule(el)} },\n`).join("")}  ],
   components: [],
 });
 `;
 }
+
+// A WebGL canvas clears its pixels once it shows a frame, so one that draws only once reads back blank. Keeping the drawing buffer
+// lets the capture copy what it shows.
+const KEEP_WEBGL_PIXELS = `{
+  const getContext = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (type, options) {
+    return getContext.call(this, type, /webgl/.test(type) ? { ...options, preserveDrawingBuffer: true } : options);
+  };
+}`;
+
+/** Where each kind of captured asset is written under `assets/`, `{}` standing for its name. */
+const EXTENSIONS = new Map([
+  ["image/jpeg", "img/{}.jpg"],
+  ["video/mp4", "video/{}.mp4"],
+  ["video/webm", "video/{}.webm"],
+  ["video/quicktime", "video/{}.mov"],
+]);
 
 async function navigate(page: Session, url: string) {
   const { errorText } = await page.send<{ errorText?: string }>("Page.navigate", { url });
@@ -355,12 +385,34 @@ type Captured = {
   snapshot: string;
   tokens: number;
   images: string[];
+  videos: string[];
   skippedImages: { url: string; reason: string }[];
   reference: string | null;
   starter: string | null;
   warnings: string[];
   files: string[];
 };
+
+/** The whole page as the browser draws it, wider than the viewport when side-by-side screens extend past it. */
+async function screenshotOf(page: Session) {
+  const [w, h] = await page.evaluate<[number, number]>(
+    "[document.documentElement.scrollWidth, document.documentElement.scrollHeight]",
+  );
+
+  return captureScreenshot(
+    async (x, y, width, height) => {
+      const { data } = await page.send<{ data: string }>(
+        "Page.captureScreenshot",
+        { format: "png", captureBeyondViewport: true, clip: { x, y, width, height, scale: 1 } },
+        60,
+      );
+
+      return Buffer.from(data, "base64");
+    },
+    w,
+    h,
+  );
+}
 
 /** Captures what `page` shows into `dir`: the snapshot, its images, the reference screenshot for a browser tab, and a starter spec. */
 async function captureInto(
@@ -376,44 +428,66 @@ async function captureInto(
 
   try {
     await page.evaluate(await bundle(`${SRC}/page/capture.ts`));
-    const { snapshot, bytes, skipped, notes } = await page.evaluate<Capture>("designCapture", 180);
+    const { snapshot, bytes, skipped, notes, hasClips } = await page.evaluate<Capture>("designCapture", 180);
+    // The reference shows the page as the snapshot read it, before motion turns back on for the clips.
+    let shot = screenshot ? await screenshotOf(page) : undefined;
+
+    if (hasClips) {
+      // Clips record with motion on: a page that honors reduced motion holds its canvases and videos still until it lifts.
+      await page.send("Emulation.setEmulatedMedia", {
+        features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
+      });
+      await sleep(1000);
+      const clips = await page.evaluate<Clips>("designClips()", 120);
+
+      // If a motion-gated canvas drew only after reduced motion lifted, refresh the reference so parity sees it too.
+      if (screenshot && Object.values(clips.assets).some((a) => !a.mime.startsWith("video/")))
+        shot = await screenshotOf(page);
+      await page.send("Emulation.setEmulatedMedia", {
+        features: screenshot ? [{ name: "prefers-reduced-motion", value: "reduce" }] : [],
+      });
+      Object.assign(snapshot.assets, clips.assets);
+      Object.assign(bytes, clips.bytes);
+      skipped.push(...clips.skipped);
+    }
+
+    snapshot.root = withoutImages(snapshot.root, (name) => !snapshot.assets[name]);
+
+    // Prune any asset no surviving element references, such as a clip whose still frame failed.
+    const used = new Set<string>();
+    walk(snapshot.root, (el) => {
+      if (el.kind === "image") {
+        used.add(el.image);
+
+        if (el.video) used.add(el.video);
+      } else if (el.kind === "frame") for (const name of el.bgImages) used.add(name);
+    });
+
+    for (const name of Object.keys(snapshot.assets)) if (!used.has(name)) delete snapshot.assets[name];
 
     if (embed !== undefined) snapshot.embed = embed;
 
-    const moved = ["assets/img", "snapshot.json", "assets.gen.ts"];
+    // The video folder moves in even when empty, so a recapture drops videos the page no longer has.
+    const moved = ["assets/img", "assets/video", "snapshot.json", "assets.gen.ts"];
     mkdirSync(`${stage}/assets/img`, { recursive: true });
+    mkdirSync(`${stage}/assets/video`, { recursive: true });
 
-    const images = Object.entries(snapshot.assets).map(([name, asset]) => {
-      const file = `assets/img/${name}.${asset.mime === "image/jpeg" ? "jpg" : "png"}`;
+    const images: string[] = [];
+    const videos: string[] = [];
+
+    for (const [name, asset] of Object.entries(snapshot.assets)) {
+      const file = `assets/${EXTENSIONS.get(asset.mime) ?? "img/{}.png"}`.replace("{}", name);
       write(`${stage}/${file}`, Buffer.from(bytes[name], "base64"));
 
-      return `${dir}/${file}`;
-    });
+      if (asset.mime.startsWith("video/")) videos.push(`${dir}/${file}`);
+      else images.push(`${dir}/${file}`);
+    }
 
     write(`${stage}/snapshot.json`, stable(JSON.stringify(snapshot)));
-    writeAssets(dir, `${stage}/assets.gen.ts`, `${stage}/assets/img`);
+    writeAssets(dir, `${stage}/assets.gen.ts`, `${stage}/assets`);
 
-    if (screenshot) {
-      // Capture full scrollable bounds because side-by-side screens extend wider than the viewport.
-      const [w, h] = await page.evaluate<[number, number]>(
-        "[document.documentElement.scrollWidth, document.documentElement.scrollHeight]",
-      );
-
-      const png = await captureScreenshot(
-        async (x, y, width, height) => {
-          const { data } = await page.send<{ data: string }>(
-            "Page.captureScreenshot",
-            { format: "png", captureBeyondViewport: true, clip: { x, y, width, height, scale: 1 } },
-            60,
-          );
-
-          return Buffer.from(data, "base64");
-        },
-        w,
-        h,
-      );
-
-      write(`${stage}/ref/page.png`, png);
+    if (shot) {
+      write(`${stage}/ref/page.png`, shot);
       moved.push("ref/page.png");
     }
 
@@ -425,9 +499,10 @@ async function captureInto(
     }
 
     swapIn(moved.map((path) => [`${stage}/${path}`, `${dir}/${path}`]));
-    const files = [...images, `${dir}/snapshot.json`, `${dir}/assets.gen.ts`];
+    const files = [...images, ...videos, `${dir}/snapshot.json`, `${dir}/assets.gen.ts`];
+    const media = `${images.length} images${videos.length ? `, ${videos.length} video${videos.length > 1 ? "s" : ""}` : ""}`;
     say(
-      `${dir}/snapshot.json  ${snapshot.viewport.join("×")}, ${images.length} images, ${Object.keys(snapshot.tokens).length} tokens`,
+      `${dir}/snapshot.json  ${snapshot.viewport.join("×")}, ${media}, ${Object.keys(snapshot.tokens).length} tokens`,
     );
     const reference = screenshot ? `${dir}/ref/page.png` : null;
 
@@ -439,7 +514,7 @@ async function captureInto(
     const skippedImages = skipped.map(({ url, reason }) => ({ url: stable(url), reason }));
 
     const warnings = [
-      ...skippedImages.map(({ url, reason }) => `Image ${url} was left out: ${reason}.`),
+      ...skippedImages.map(({ url, reason }) => `${url} was left out: ${reason}.`),
       ...(notes ?? []),
       ...lint(snapshot),
     ];
@@ -457,6 +532,7 @@ async function captureInto(
       snapshot: `${dir}/snapshot.json`,
       tokens: Object.keys(snapshot.tokens).length,
       images,
+      videos,
       skippedImages,
       reference,
       starter: spec,
@@ -499,6 +575,9 @@ export async function runCapture(
       tab = (await running()) ? await isolatedTab() : await ephemeralTab();
       page = tab.page;
       await page.front();
+      // The page domain must be on for a script to run before the page's own.
+      await page.send("Page.enable");
+      await page.send("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_WEBGL_PIXELS });
 
       for (const [i, [width, height]] of viewports.entries()) {
         // Fixed viewport, 1x scale, and reduced motion make repeated captures deterministic.
@@ -532,6 +611,7 @@ export async function runCapture(
       viewport: first.viewport,
       tokens: first.tokens,
       images: first.images,
+      videos: first.videos,
       skippedImages: first.skippedImages,
       reference: first.reference,
       starter: first.starter,

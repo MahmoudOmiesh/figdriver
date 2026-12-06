@@ -72,7 +72,7 @@ export type Collection = {
 
 export type PaintSummary =
   | { color: string; variable?: string; visible?: false }
-  | { type: string; visible?: false; opacity?: number; stops?: string[]; image?: string | null };
+  | { type: string; visible?: false; opacity?: number; stops?: string[]; image?: string | null; video?: string | null };
 
 export type EffectSummary = {
   type: string;

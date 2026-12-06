@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { PNG } from "pngjs";
 import { findPlaywrightChromium, isFigwrightProfile } from "../cli/browser";
+import { writeAssets } from "../cli/bundle";
 import { bestOverlap, captureScreenshot, lint, starter, viewportsOf } from "../cli/capture";
 import { COMMANDS, usage, type CommandEntry } from "../cli/main";
 import { outline } from "../cli/outline";
@@ -579,6 +580,123 @@ describe("CLI contract", () => {
     expect(spec).toContain('{ name: "Settings", match: has("screen--settings") }');
     expect(spec).toContain('match: has("site")');
   });
+
+  test("assets.gen.ts exports captured stills as images and clips as videos, keyed by file name", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "figwright-assets-"));
+
+    try {
+      for (const [file, bytes] of [
+        ["img/hero.png", "png"],
+        ["img/photo.jpg", "jpg"],
+        ["video/canvas-video.webm", "webm"],
+        ["video/intro.mp4", "mp4"],
+        ["video/notes.txt", "txt"],
+      ]) {
+        mkdirSync(join(dir, "assets", file, ".."), { recursive: true });
+        writeFileSync(join(dir, "assets", file), bytes);
+      }
+
+      writeAssets(dir);
+      const { images, videos } = await import(join(dir, "assets.gen.ts"));
+      const base64 = (s: string) => Buffer.from(s).toString("base64");
+      expect(images).toEqual({ hero: base64("png"), photo: base64("jpg") });
+      expect(videos).toEqual({ "canvas-video": base64("webm"), intro: base64("mp4") });
+      expect(readFileSync(join(dir, "assets.gen.ts"), "utf8")).toContain(
+        "export type VideoName = keyof typeof videos;",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("import capture preserves static WebGL, records moving and motion-gated canvases, and treats transparent oklch() as clear", () => {
+    const dir = mkdtempSync(join(tmpdir(), "figwright-capture-media-"));
+    const html = join(dir, "index.html");
+    const out = join(dir, "out");
+
+    writeFileSync(
+      html,
+      `<!doctype html>
+<html>
+<head><style>
+  body { margin: 0; background: #111827; }
+  canvas { display: block; width: 120px; height: 80px; }
+  #rm-canvas { background: #1e293b; }
+  .note { width: 120px; height: 40px; background: oklch(0.5 0.2 240 / 0); color: #ffffff; }
+</style></head>
+<body>
+  <canvas id="static-gl" width="120" height="80"></canvas>
+  <canvas id="anim-gl" width="120" height="80"></canvas>
+  <canvas id="rm-canvas" width="120" height="80"></canvas>
+  <div class="note"><span>Hello</span></div>
+  <div class="logo"><a style="display: contents" href="#"><svg width="24" height="24" viewBox="0 0 24 24"><path fill="oklch(0.623 0.214 259.815)" d="M0 0h24v24H0z"/></svg></a></div>
+  <script>
+    const gl1 = document.getElementById("static-gl").getContext("webgl2");
+    gl1.clearColor(0.2, 0.8, 0.4, 1);
+    gl1.clear(gl1.COLOR_BUFFER_BIT);
+
+    const gl2 = document.getElementById("anim-gl").getContext("webgl2");
+    let t = 0;
+    function loop2() {
+      t += 0.05;
+      gl2.clearColor((Math.sin(t) + 1) / 2, 0.2, 0.8, 1);
+      gl2.clear(gl2.COLOR_BUFFER_BIT);
+      requestAnimationFrame(loop2);
+    }
+    loop2();
+
+    const rm = document.getElementById("rm-canvas").getContext("2d");
+    const mq = matchMedia("(prefers-reduced-motion: reduce)");
+    let x = 0;
+    function loop3() {
+      if (!mq.matches) {
+        rm.clearRect(0, 0, 120, 80);
+        rm.fillStyle = "#f43f5e";
+        rm.fillRect((x += 2) % 100, 20, 20, 40);
+      }
+      requestAnimationFrame(loop3);
+    }
+    loop3();
+  </script>
+</body>
+</html>`,
+    );
+
+    try {
+      const result = figwright("import", "capture", out, html, "--json");
+
+      if (result.status !== 0 && result.stderr.includes("No Chromium-based browser found")) return;
+      expect(result.status).toBe(0);
+
+      const parsed: { ok: boolean; images: string[]; videos: string[]; skippedImages: unknown[] } = JSON.parse(
+        result.stdout,
+      );
+
+      expect(parsed.ok).toBe(true);
+      expect(parsed.images).toHaveLength(3);
+      expect(parsed.videos).toHaveLength(2);
+      expect(parsed.skippedImages).toEqual([]);
+
+      const snapshot: {
+        root: {
+          children: { tag: string; kind: string; image?: string; video?: string; children?: { kind: string }[] }[];
+        };
+        assets: Record<string, { mime: string }>;
+      } = JSON.parse(readFileSync(join(out, "snapshot.json"), "utf8"));
+
+      expect(snapshot.root.children.map((c) => [c.tag, c.kind, Boolean(c.image), Boolean(c.video)])).toEqual([
+        ["canvas", "image", true, false],
+        ["canvas", "image", true, true],
+        ["canvas", "image", true, true],
+        ["div", "text", false, false],
+        ["div", "frame", false, false],
+      ]);
+      expect(snapshot.root.children[4].children?.map((c) => c.kind)).toEqual(["svg"]);
+      expect(Object.keys(snapshot.assets)).toHaveLength(5);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 
   test("parity composites a rebuilt section's clear parts over the color it sat on in the page", () => {
     const solid = (w: number, h: number, rgba: number[]) => {

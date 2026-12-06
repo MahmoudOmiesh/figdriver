@@ -1,4 +1,4 @@
-import { blendModeOf, blurOf, gradientOf, hexOf, parseColor, rgb, splitTop } from "../core/css";
+import { blendModeOf, blurOf, gradientOf, hexOf, parseColor, rgb, splitTop, svgWithSrgbColors } from "../core/css";
 import {
   filled,
   iconKey,
@@ -223,6 +223,7 @@ export function createKit(
 
   const { iconSet, iconComps } = createIconLibrary(owner, theme, iconNames, solid);
   const imageHashes = new Map<string, string>();
+  const videoHashes = new Map<string, string>();
   const guesses = new Map<string, { among: string[]; at: Set<string> }>();
 
   function imagePaint(name: string, scaleMode: ImagePaint["scaleMode"]): ImagePaint {
@@ -273,40 +274,83 @@ export function createKit(
     return solid(token);
   }
 
-  function imageFill(name: string, fit: string, position: string, w: number, h: number): ImagePaint {
-    const paint = imagePaint(name, fit === "contain" ? "FIT" : "FILL");
-    const [iw, ih] = spec.snapshot.assets[name].size;
+  /**
+   * Adds each video the build uses to the file, once. Figma takes video only in a paid team's file outside Drafts, so after a
+   * plan refusal every remaining video shows its still frame and one warning says why.
+   */
+  async function uploadVideos(used?: ReadonlySet<string>) {
+    for (const [name, bytes] of Object.entries(spec.videos ?? {})) {
+      if (used && !used.has(name)) continue;
 
-    if (fit === "fill" && Math.abs(iw / ih - w / h) > 0.01)
-      return {
-        ...paint,
-        scaleMode: "CROP",
-        imageTransform: [
-          [1, 0, 0],
-          [0, 1, 0],
-        ],
-      };
+      try {
+        videoHashes.set(name, (await figma.createVideoAsync(figma.base64Decode(bytes))).hash);
+      } catch (e) {
+        const msg = messageOf(e);
+
+        if (/paid|pro team|drafts|permission|plan/i.test(msg)) {
+          warnings.add(`Videos show their still frame, since Figma would not add one to this file: ${msg}`);
+
+          return;
+        }
+
+        warnings.add(`Video "${name}" shows its still frame, since Figma rejected it: ${msg}`);
+      }
+    }
+  }
+
+  function mediaScale([iw, ih]: [number, number], fit: string, position: string, w: number, h: number) {
+    const base = fit === "contain" ? ("FIT" as const) : ("FILL" as const);
+
+    if (!iw || !ih || !w || !h) return { scaleMode: base };
+
+    if (fit === "fill" && Math.abs(iw / ih - w / h) > 0.01) {
+      const transform: Transform = [
+        [1, 0, 0],
+        [0, 1, 0],
+      ];
+
+      return { scaleMode: "CROP" as const, transform };
+    }
+
     const [fx = 0.5, fy = 0.5] = position.split(" ").map((v) => (v.endsWith("%") ? parseFloat(v) / 100 : 0.5));
 
-    if (fit !== "cover" || (fx === 0.5 && fy === 0.5)) return paint;
+    if (fit !== "cover" || (fx === 0.5 && fy === 0.5)) return { scaleMode: base };
     const scale = Math.max(w / iw, h / ih);
     const [dw, dh] = [iw * scale, ih * scale];
 
-    return {
-      ...paint,
-      scaleMode: "CROP",
-      imageTransform: [
-        [w / dw, 0, (-(w - dw) * fx) / dw],
-        [0, h / dh, (-(h - dh) * fy) / dh],
-      ],
-    };
+    const transform: Transform = [
+      [w / dw, 0, (-(w - dw) * fx) / dw],
+      [0, h / dh, (-(h - dh) * fy) / dh],
+    ];
+
+    return { scaleMode: "CROP" as const, transform };
+  }
+
+  function imageFill(name: string, fit: string, position: string, w: number, h: number): ImagePaint {
+    const { scaleMode, transform } = mediaScale(spec.snapshot.assets[name].size, fit, position, w, h);
+
+    return { ...imagePaint(name, scaleMode), ...(transform && { imageTransform: transform }) };
   }
 
   function fillsOf(el: El): Paint[] {
     const s = el.style;
     const [, , w, h] = el.box;
 
-    if (el.kind === "image") return [imageFill(el.image, s.objectFit, "50% 50%", w, h)];
+    if (el.kind === "image") {
+      const bg = solidOf(s.bg, el);
+      const videoHash = el.video && videoHashes.get(el.video);
+      let media: Paint;
+
+      if (videoHash && el.video) {
+        const videoSize = spec.snapshot.assets[el.video]?.size;
+        const size = videoSize?.[0] && videoSize[1] ? videoSize : spec.snapshot.assets[el.image].size;
+        const { scaleMode, transform } = mediaScale(size, s.objectFit, "50% 50%", w, h);
+        media = { type: "VIDEO", videoHash, scaleMode, ...(transform && { videoTransform: transform }) };
+      } else media = imageFill(el.image, s.objectFit, "50% 50%", w, h);
+
+      return bg ? [bg, media] : [media];
+    }
+
     const out: Paint[] = [];
     const bg = solidOf(s.bg, el);
 
@@ -321,10 +365,12 @@ export function createKit(
 
     const layers = splitTop(s.bgImage).map((layer, i) => {
       if (layer === "none") return;
+      const layerSize = sizes[i % sizes.length];
+      const layerPos = positions[i % positions.length];
 
       if (layer.startsWith("url(") && el.kind === "frame")
-        return imageFill(el.bgImages[url++], sizes[i] ?? sizes[0], positions[i] ?? positions[0], w, h);
-      const paint = gradientOf(layer, w, h);
+        return imageFill(el.bgImages[url++], layerSize, layerPos, w, h);
+      const paint = gradientOf(layer, w, h, layerSize, layerPos);
 
       if (!paint) warnings.add(`${selectorOf(el)}: background ${layer} cannot be drawn in Figma and was left out.`);
 
@@ -466,7 +512,7 @@ export function createKit(
 
   /** An SVG that is no icon, such as a logo or a chart, as a vector frame in its own colors, bound to tokens where they match. */
   function buildComplexSvg(el: SvgEl) {
-    const f = figma.createNodeFromSvg(el.svg);
+    const f = figma.createNodeFromSvg(svgWithSrgbColors(el.svg));
     f.resize(Math.max(el.box[2], 0.01), Math.max(el.box[3], 0.01));
     f.fills = [];
 
@@ -499,6 +545,7 @@ export function createKit(
     iconComponent: (el: SvgEl) => (isSimpleIcon(el) ? iconComps.get(iconKey(el)) : undefined),
     buildComplexSvg,
     solidOf,
+    uploadVideos,
     applyBox,
     styleRuns,
     tintIcon,

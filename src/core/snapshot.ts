@@ -5,6 +5,7 @@ export type {
   Asset,
   Box,
   Capture,
+  Clips,
   El,
   FrameEl,
   ImageEl,
@@ -47,7 +48,7 @@ export function withoutImages(e: FrameEl, missing: (name: string) => boolean): F
 export function withoutImages(e: El, missing: (name: string) => boolean): El;
 export function withoutImages(e: El, missing: (name: string) => boolean): El {
   if (e.kind === "image") {
-    if (!missing(e.image)) return e;
+    if (!missing(e.image)) return e.video && missing(e.video) ? { ...e, video: undefined } : e;
 
     return {
       tag: e.tag,

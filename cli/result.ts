@@ -96,6 +96,7 @@ export type CaptureResult = Common & {
   viewport: [number, number];
   tokens: number;
   images: string[];
+  videos: string[];
   skippedImages: SkippedImage[];
   reference: string | null;
   starter: string | null;

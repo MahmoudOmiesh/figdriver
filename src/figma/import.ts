@@ -56,7 +56,7 @@ const boxKey = ({ style: s, ...el }: El) =>
     s.bgSize,
     s.bgPos,
     s.objectFit,
-    el.kind === "frame" ? el.bgImages : el.kind === "image" ? el.image : 0,
+    el.kind === "frame" ? el.bgImages : el.kind === "image" ? [el.image, el.video] : 0,
     s.border,
     s.borderColor,
     s.borderStyle,
@@ -511,6 +511,17 @@ async function importInto(
   const parentOf = new Map<El, FrameEl>();
   walk(root, (el, parent) => parent?.kind === "frame" && parentOf.set(el, parent));
   const kit = createKit(spec, foundations, parentOf, warnings);
+
+  const usedVideos = new Set<string>();
+  const recordVideos = (node: El) => walk(node, (el) => el.kind === "image" && el.video && usedVideos.add(el.video));
+
+  for (const variants of rules.mains.values()) for (const main of variants.values()) recordVideos(main);
+  walk(root, (el) => {
+    const a = assignments.get(el);
+
+    if (a && sectionRules.includes(a.rule)) recordVideos(el);
+  });
+  await kit.uploadVideos(usedVideos);
 
   const iconOf = new Map<string, ComponentNode>();
   const reached = new Set<El>();

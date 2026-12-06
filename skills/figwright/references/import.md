@@ -8,7 +8,7 @@ npx figwright import run ./landing
 npx figwright import parity ./landing
 ```
 
-1. `import capture` writes `snapshot.json`, `assets/`, `assets.gen.ts`, `ref/page.png`, and a starter `index.ts`. `!` lines list dropped or approximated CSS.
+1. `import capture` writes `snapshot.json`, `assets/` (`img/`, `icons/`, `video/`), `assets.gen.ts`, `ref/page.png`, and a starter `index.ts`. `!` lines list dropped or approximated CSS.
    - For a Figma Make embed, omit the source and export `ref/page.png` before `import run` hides it:
      ```bash
      npx figwright find --type CODE_INSTANCE
@@ -27,7 +27,7 @@ Predicates take `(el: El, parent?: El) => boolean` where `el` is `{ kind: "frame
 
 ```ts
 import { importDesign, type Match } from "figwright";
-import { images } from "./assets.gen";
+import { images, videos } from "./assets.gen";
 import snapshot from "./snapshot.json";
 
 const has =
@@ -39,6 +39,7 @@ importDesign({
   name: "Acme",
   snapshot,
   images,
+  videos,
   sections: [{ name: "Hero", match: has("hero") }],
   components: [
     {
@@ -59,7 +60,7 @@ importDesign({
 - `booleans` maps a property name to a `Match` for an optional child, such as `(el) => el.kind === "svg"` for an optional icon. The first occurrence of each variant must contain the optional child.
 - `text` sets default `TEXT` property values (BEM names like `card__title` derive `Title` automatically).
 - `icons` maps an `outline` markup fragment to a name for monochrome SVGs up to 64px.
-- Optional fields: `font` (default `Inter`), `spacing`, `radii`, `grid` (`{ count, gutter, margin }`), `links` (requires `screens: true`), `replace` (hides Make embed, default `true`), `renames`, `annotations`, `slides`.
+- Optional fields: `videos` (from `assets.gen.ts`), `font` (default `Inter`), `spacing`, `radii`, `grid` (`{ count, gutter, margin }`), `links` (requires `screens: true`), `replace` (hides Make embed, default `true`), `renames`, `annotations`, `slides`.
 
 ## Authoring rules
 
@@ -79,7 +80,8 @@ importDesign({
 ## Limits
 
 - Figma Starter allows 3 pages (staging needs 1 spare page) and 1 variable mode per collection (`import run` warns and keeps light values).
-- Transforms support `translateY` and rotation only. `repeating-*` gradients, `lab()`, `lch()`, and `color()` drop. Out-of-gamut colors clip to sRGB.
+- Transforms support `translateY` and rotation only. Files stay sRGB, so wide-gamut colors clip to sRGB as Chromium draws them.
 - SVG, WebP, AVIF, and GIF images rasterize to PNG.
+- A `<video>` or a moving `<canvas>` becomes a video fill, a 5-second WebM clip for a canvas or live stream. Figma adds video only to files in a paid team. Elsewhere `import run` warns and shows a still of the frame. A video with no frame loaded yet (or a cross-origin video that cannot be read back) uses its poster. In a Figma Make embed, which figwright does not load itself, a WebGL canvas that draws once without `preserveDrawingBuffer` reads back blank and is left out with a warning.
 - Translucent color tokens stay raw paints, since Figma draws bound solid paints at 100% opacity in instances.
 - Under Yarn Plug'n'Play, specs import only `figwright` and relative files.

@@ -73,10 +73,16 @@ export const svgInner = (svg: string) => svg.replace(/^<svg[^>]*>|<\/svg>$/g, ""
 
 export const iconKey = (el: SvgEl) => svgInner(el.svg).replace(/ (stroke|fill|style|color)="[^"]*"/g, "");
 
-export const svgColor = (el: SvgEl) =>
-  el.svg.match(/stroke="(rgba?\([^)]+\)|#\w+)"/)?.[1] ??
-  el.svg.match(/fill="(rgba?\([^)]+\)|#\w+)"/)?.[1] ??
-  "rgb(0, 0, 0)";
+const svgPaint = (svg: string, attr: "stroke" | "fill") => {
+  for (const [, value] of svg.matchAll(new RegExp(` ${attr}="([^"]*)"`, "g"))) {
+    if (value === "none" || value === "transparent") continue;
+    const c = parseColor(value);
+
+    if (c && c.a > 0) return value;
+  }
+};
+
+export const svgColor = (el: SvgEl) => svgPaint(el.svg, "stroke") ?? svgPaint(el.svg, "fill") ?? "rgb(0, 0, 0)";
 
 export const viewBox = (el: SvgEl) => el.svg.match(/viewBox="([^"]+)"/)?.[1] ?? `0 0 ${el.box[2]} ${el.box[3]}`;
 
@@ -103,7 +109,7 @@ export function isSimpleIcon(el: SvgEl) {
   return paints.size <= 1;
 }
 
-export const filled = (el: SvgEl) => !/stroke="(rgb|#)/.test(el.svg);
+export const filled = (el: SvgEl) => !svgPaint(el.svg, "stroke");
 export const strokeWidth = (el: SvgEl) => parseFloat(el.svg.match(/stroke-width="([\d.]+)"/)?.[1] ?? "2");
 
 export type PaintUse = "fill" | "text" | "stroke";

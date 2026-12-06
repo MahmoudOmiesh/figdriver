@@ -64,6 +64,7 @@ async function paintOf(p: Paint, name: Names): Promise<PaintSummary> {
     stops:
       "gradientStops" in p ? p.gradientStops.map((s) => `${colorOf(s.color)} ${round(s.position * 100)}%`) : undefined,
     image: p.type === "IMAGE" ? p.imageHash : undefined,
+    video: p.type === "VIDEO" ? p.videoHash : undefined,
   };
 }
 

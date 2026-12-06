@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.4.0
+
+- `<video>` and animated `<canvas>` elements, WebGL included, import as Figma video fills. A `<video>` keeps its original file when fetchable, else records while playing. A moving canvas records a 5-second WebM clip with reduced motion lifted, and canvases that only draw when motion is on now keep both their still frame and clip. `import capture` writes clips to `assets/video/`, reports them in `videos`, and exports `videos` and `VideoName` from `assets.gen.ts`. Figma adds video only to files in a paid team, so elsewhere the element keeps its still frame and `import run` warns. A still canvas or a paused stream whose file cannot be fetched imports as that still.
+- Every CSS Color 4 color imports across fills, strokes, text, shadows, variables, and SVGs: `lab()`, `lch()`, `hwb()`, `oklab()`, `oklch()`, and `color()` in any predefined space, including `display-p3` and `rec2020`. Out-of-gamut colors clip to sRGB as Chromium draws them.
+- Gradients blend the way the browser draws them. They honor `in <space>`, hue methods, `none` components, and layer `background-size` and `background-position`, default to oklab when a stop uses a modern color, blend alpha premultiplied, and follow color hints. Figwright adds as many Figma stops as it takes to stay within one 8-bit step, keeps hard-stop positions strictly increasing for Figma's renderer, and imports `repeating-*` gradients instead of dropping them.
+- `import capture` hoists visible children out of `display: contents` wrappers instead of dropping them, and waits up to 30 seconds for headless Chromium cold startup.
+
 ## 0.3.0
 
 ### Grouped CLI and per-command help

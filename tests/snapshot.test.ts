@@ -13,6 +13,21 @@ describe("withoutImages", () => {
     expect(result.children[1].kind).toBe("frame");
   });
 
+  test("keeps an image's still when its video clip was not captured, and drops only the video", () => {
+    const img: ImageEl = {
+      ...frame("canvas", [0, 0, 100, 100]),
+      kind: "image",
+      image: "canvas",
+      video: "canvas-video",
+    };
+
+    const root = frame("div", [0, 0, 100, 100], {}, [img]);
+
+    const result = withoutImages(root, (name) => name === "canvas-video");
+    expect(result.children[0]).toMatchObject({ kind: "image", image: "canvas", video: undefined });
+    expect(withoutImages(root, () => false).children[0]).toMatchObject({ video: "canvas-video" });
+  });
+
   test("preserves shared single bgSize and bgPos when dropping the first of multiple background layers", () => {
     const el: FrameEl = {
       ...frame("div", [0, 0, 300, 200], {

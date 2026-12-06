@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { colorModesOf, colorTokens, fontStyle, foundationsOf, isSimpleIcon } from "../src/core/foundations";
+import {
+  colorModesOf,
+  colorTokens,
+  filled,
+  fontStyle,
+  foundationsOf,
+  isSimpleIcon,
+  svgColor,
+} from "../src/core/foundations";
 import type { El, SvgEl } from "../src/core/snapshot";
 import type { ImportSpec } from "../src/core/spec";
 import { block, icon, page, words } from "./fixture";
@@ -193,6 +201,24 @@ describe("isSimpleIcon", () => {
     const { theme, iconNames } = derive(block("nav", [logo, icon("M5 12h14")]));
     expect(Object.keys(theme.icons)).toEqual(["Icon"]);
     expect(iconNames.size).toBe(1);
+  });
+
+  test("stroked and filled icons in CSS Color 4 keep their paint kind and color", () => {
+    const stroked = svg(
+      `<svg><path fill="none" stroke="oklch(0.623 0.214 259.815)" stroke-width="2" d="M0 0h24"/></svg>`,
+    );
+
+    const solid = svg(
+      `<svg><path fill="color(display-p3 0.275 0.306 0.8)" stroke="oklch(0 0 0 / 0)" d="M0 0h24"/></svg>`,
+    );
+
+    expect(isSimpleIcon(stroked)).toBe(true);
+    expect(filled(stroked)).toBe(false);
+    expect(svgColor(stroked)).toBe("oklch(0.623 0.214 259.815)");
+
+    expect(isSimpleIcon(solid)).toBe(true);
+    expect(filled(solid)).toBe(true);
+    expect(svgColor(solid)).toBe("color(display-p3 0.275 0.306 0.8)");
   });
 });
 
