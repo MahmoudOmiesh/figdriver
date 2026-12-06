@@ -1,5 +1,3 @@
-// The release check for reruns, in a live Figma file, so it cannot run in CI: FIGDRIVER_FILE=<key of an empty scratch file> bun run e2e
-// It runs only in an empty file, which it marks as its own, or one it marked before, and empties the file before and after.
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -135,7 +133,6 @@ async function figdriver(...args: string[]): Promise<Result> {
   return JSON.parse(out);
 }
 
-/** Tab code: Fixture's output on the home page, its layers outside instances, and a mark for a person's work that lets the wipe remove it. */
 const PRELUDE = `
   const ns = ${JSON.stringify(NS)};
   const owner = (n) => n.getSharedPluginData(ns, ${JSON.stringify(KEYS.owner)});
@@ -178,20 +175,16 @@ async function check(name: string, test: () => Promise<string | undefined>) {
   if (problem) failed++;
 }
 
-/** Removes the variable collections and styles nobody owns, such as those of a draft figdriver let go of, so the wipe accepts the file. */
 const DISOWNED = `
   for (const c of await figma.variables.getLocalVariableCollectionsAsync()) if (!owner(c)) c.remove();
   for (const s of [...(await figma.getLocalTextStylesAsync()), ...(await figma.getLocalEffectStylesAsync()), ...(await figma.getLocalPaintStylesAsync())]) if (!owner(s)) s.remove();`;
 
-/** What an edit returns for its check: the id of the layer it changed, or that id and the value it set. */
 type Mark = string | [id: string, value: number];
 
-/** Whether an edit's check holds. A layer the check reads that no longer exists counts as the edit being gone. */
 const holds = (x: Mark, intact: string) => tab<boolean>(`const x = ${JSON.stringify(x)}; ${intact}`).catch(() => false);
 
 const same = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
-/** Tab code: whether the file carries the mark this check sets, and when it is empty, sets it. */
 const CLAIM = `(async () => {
   if (figma.root.getSharedPluginData(${JSON.stringify(NS)}, "e2e") === "scratch") return true;
   await figma.loadAllPagesAsync();
@@ -201,7 +194,6 @@ const CLAIM = `(async () => {
   return empty;
 })()`;
 
-/** A copy of the fixture whose spec `edit` changes. */
 async function variant(name: string, edit: (spec: string) => string) {
   const dir = join(temp, name);
   mkdirSync(temp, { recursive: true });
@@ -213,7 +205,6 @@ async function variant(name: string, edit: (spec: string) => string) {
 
 const named = (name: string) => (spec: string) => spec.replace(`name: "Fixture",`, `name: ${JSON.stringify(name)},`);
 
-/** Records the most pages the file holds while a run builds, in the tab's figdriverPages, read back by `pages`. */
 const COUNT_PAGES = `globalThis.figdriverHook = (key) => { if (key === "check") globalThis.figdriverPages = figma.root.children.length; };`;
 
 const pages = () =>
@@ -221,7 +212,6 @@ const pages = () =>
     `return { most: globalThis.figdriverPages, names: figma.root.children.map((p) => p.name) };`,
   );
 
-/** Stamps Fixture's output with the fingerprint of what it now holds, as a run does, so an edit made here reads as the run's own. */
 async function stamp() {
   const entry = join(temp, "stamp.ts");
   mkdirSync(temp, { recursive: true });
@@ -285,7 +275,6 @@ const EDITS: { name: string; edit: string; intact: string }[] = [
   },
 ];
 
-/** A person's work that uses Fixture's parts from outside its output, on its own page and in its own collection and style. */
 const OUTSIDE = `
   const page = figma.createPage(); page.name = "Elsewhere";
   const frame = person(figma.createFrame()); frame.name = "Person's work"; page.appendChild(frame);
@@ -307,7 +296,6 @@ const OUTSIDE = `
 
 type Outside = { instance: string; rect: string; text: string; accent: string; paint: string; old: string[] };
 
-/** For each of a person's layers, variables and styles, the Fixture part it now uses, or why it uses none. */
 const pointsAt = (o: Outside) =>
   tab<Record<string, string>>(`
     const o = ${JSON.stringify(o)};
@@ -326,7 +314,6 @@ const pointsAt = (o: Outside) =>
       "paint style bound to a variable": paint ? current(paint.paints[0]?.boundVariables?.color?.id, variables.has(paint.paints[0]?.boundVariables?.color?.id)) : "deleted",
     };`);
 
-/** The id of the Fixture part each of a person's layers, variables and styles uses. */
 const targetsOf = (o: Outside) =>
   tab<string[]>(`
     const o = ${JSON.stringify(o)};
@@ -334,7 +321,6 @@ const targetsOf = (o: Outside) =>
     return [(await instance.getMainComponentAsync()).id, rect.fills[0].boundVariables.color.id, text.textStyleId,
       Object.values((await figma.variables.getVariableByIdAsync(o.accent)).valuesByMode)[0].id, (await figma.getStyleByIdAsync(o.paint)).paints[0].boundVariables.color.id];`);
 
-/** A person's prototype on the home page: a frame that links to Fixture's screen, a flow of the design's name that starts at it, and a flow that starts at the screen. */
 const PROTOTYPE = `
   const screen = roots().flatMap((r) => (r.type === "SECTION" ? r.children : [])).find((n) => n.type === "FRAME");
   const mine = person(figma.createFrame()); mine.name = "Person's prototype"; mine.x = -1000;
@@ -346,14 +332,12 @@ const PROTOTYPE = `
 
 type Prototype = { mine: string; screen: string };
 
-/** Where the person's link and flows lead: [link destination, start of the flow named Fixture, start of the flow named Tour]. */
 const prototypeOf = (p: Prototype) =>
   tab<(string | null)[]>(`
     const mine = await node("${p.mine}");
     const flow = (name) => figma.currentPage.flowStartingPoints.find((f) => f.name === name)?.nodeId ?? null;
     return [mine?.reactions[0]?.actions?.[0]?.destinationId ?? null, flow("Fixture"), flow("Tour")];`);
 
-/** Whether `id` is the screen of Fixture's current output. */
 const isScreen = (id: string | null) =>
   tab<boolean>(
     `const n = ${JSON.stringify(id)} && (await node(${JSON.stringify(id)})); return !!n && n.type === "FRAME" && roots().includes(n.parent);`,
@@ -482,7 +466,6 @@ try {
     const kept = await tab<{ name: string; owner: string; text: string } | null>(`
       const p = await node("${draft}"); const t = await node("${x}"); return p && t && { name: p.name, owner: owner(p), text: t.characters };`);
 
-    // The kept draft and the variables and styles it uses are now a person's, so this check removes them before it ends.
     await tab(`(await node("${draft}"))?.remove(); ${DISOWNED}`);
     await run("--force");
 
@@ -503,7 +486,6 @@ try {
     const first = await run();
     const draft = first.draft?.id;
 
-    // Placed on Page 1 outside Fixture's output so the test stays within Figma Starter's 3-page limit.
     const mine = await tab<{ frame: string; instance: string; main: string }>(`
       const main = (await node("${draft}")).findAll((n) => n.type === "COMPONENT" && n.parent.type === "COMPONENT_SET")[0];
       const frame = person(figma.createFrame()); frame.name = "Uses the draft"; figma.currentPage.appendChild(frame);
@@ -529,7 +511,6 @@ try {
   });
 
   await check("a write refuses while another runs in the tab, and doctor shows the one running", async () => {
-    // The first run waits 10 seconds at its check, so the others start while it holds the tab.
     await tab(`globalThis.figdriverHook = (key) => key === "check" && new Promise((done) => setTimeout(done, 10000));`);
     const first = run();
     let seen: Result | undefined;
@@ -558,7 +539,6 @@ try {
   });
 
   await check("an edit made after the build started is refused, drafted, and kept", async () => {
-    // A build of the fixture takes about a second, too short to edit in reliably, so the edit runs at the last moment before the check.
     await tab(
       `globalThis.figdriverHook = async (key) => { if (key === "check") globalThis.figdriverEdited = await (async () => { ${EDITS[0].edit} })(); };`,
     );
@@ -630,7 +610,6 @@ try {
   );
 
   await check("a replace that fails after it moved part of a person's work moves that part back", async () => {
-    // A clean run first removes the draft the last check left, so `committed` holds only what this replace did.
     await run();
     const before = await state();
     const used = await targetsOf(outside);
@@ -722,7 +701,6 @@ try {
   await check(
     "a build with fallbacks is drafted and leaves the previous output, and parity compares the draft",
     async () => {
-      // A feature icon joins the Primary buttons, and no icon can be built as a button.
       const dir = await variant("fallback", (spec) =>
         spec.replace(
           `match: has("button")`,
@@ -754,7 +732,6 @@ try {
   await check(
     "a build that loses an element inside a section is drafted, names it, and leaves the previous output",
     async () => {
-      // No capture loses an element inside a section today, so the hook loses one at the check.
       const lost = "body > section.hero > p.hero__note: 1 text run reached no Figma layer.";
       await tab(
         `globalThis.figdriverHook = (key, summary) => { if (key === "check") summary.lost.push(${JSON.stringify(lost)}); };`,
@@ -777,7 +754,6 @@ try {
   await check(
     "a part someone uses that shares its name with another part of the old output is kept, and the build drafted",
     async () => {
-      // Reuse the existing Elsewhere page so the check fits within Figma Starter's 3-page limit.
       const mine = await tab<{ frame: string; main: string; instance: string }>(`
       const main = roots().flatMap((r) => r.findAll((n) => n.type === "COMPONENT" && n.parent.type !== "COMPONENT_SET" && n.name === "Nav Link"))[0];
       main.parent.appendChild(main.clone());

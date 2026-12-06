@@ -10,7 +10,7 @@ import { bestOverlap, captureScreenshot, lint, starter, viewportsOf } from "../c
 import { COMMANDS, usage, type CommandEntry } from "../cli/main";
 import { outline } from "../cli/outline";
 import { compareSection, runNodeParity, runParity } from "../cli/parity";
-import { screenFiles } from "../cli/shared";
+import { screenFiles } from "../cli/commands/verify";
 import {
   fileKeyOf,
   isFigmaFile,
@@ -22,7 +22,7 @@ import {
 } from "../cli/target";
 import { assetSlug, nameOf, textName } from "../src/core/naming";
 import type { SectionShot } from "../src/core/protocol";
-import { otherUsers } from "../src/core/users";
+import { otherUsers } from "../src/core/inspect";
 import { variableColors } from "../src/figma/review";
 import { block, frame, icon, page, words } from "./fixture";
 
@@ -806,7 +806,7 @@ describe("CLI docs and usage parity", () => {
 
     const missing: string[] = [];
 
-    for (const file of ["README.md", "index.js", "index.d.ts", ...skills]) {
+    for (const file of ["README.md", "AGENTS.md", "CONTRIBUTING.md", "index.js", "index.d.ts", ...skills]) {
       const text = readFileSync(join(root, file), "utf8");
 
       for (const [named, cmd, sub] of text.matchAll(/(?:npx |`)figdriver ([a-z][\w-]*)(?: ([a-z][\w-]*))?/g)) {
@@ -815,6 +815,25 @@ describe("CLI docs and usage parity", () => {
         if (!entry || (entry.kind === "group" && sub !== undefined && !(sub in entry.subcommands)))
           missing.push(`${file}: ${named}`);
       }
+    }
+
+    const claudeSettings: { permissions?: { allow?: string[] } } = JSON.parse(
+      readFileSync(join(root, ".claude/settings.json"), "utf8"),
+    );
+
+    for (const rule of claudeSettings.permissions?.allow ?? []) {
+      const match = rule.match(
+        /^Bash\(bun (?:cli\/main\.ts|figdriver|run --silent figdriver) ([a-z][\w-]*)(?: ([a-z][\w-]*))?/,
+      );
+
+      if (!match) continue;
+      const [, cmd, sub] = match;
+
+      if (cmd === "tree") continue;
+      const entry = commands.get(cmd);
+
+      if (!entry || (entry.kind === "group" && sub !== undefined && !(sub in entry.subcommands)))
+        missing.push(`.claude/settings.json: ${rule}`);
     }
 
     expect(missing).toEqual([]);
@@ -859,6 +878,25 @@ describe("Grouped CLI flags", () => {
         ["export", ["export", "out", "1:2", "--bounds", "edge"], /--bounds takes render or layout, not "edge"/],
         ["export", ["export", "out", "--format", "webp", "--screens"], /--format takes png, svg, pdf, jpg/],
         ["export", ["export", "out", "--format", "pdf", "--scale", "2", "--screens"], /--scale sizes png and jpg/],
+        ["export", ["export", "out", "--screens", "--images"], /--images extracts original image fills/],
+        [
+          "export",
+          ["export", "out", "1:2", "--images", "--format", "png"],
+          /leave out --format, --scale, and --bounds/,
+        ],
+        ["export", ["export", "out", "1:2", "--images", "--scale", "2"], /leave out --format, --scale, and --bounds/],
+        [
+          "export",
+          ["export", "out", "1:2", "--images", "--bounds", "layout"],
+          /leave out --format, --scale, and --bounds/,
+        ],
+        ["export", ["export", "out.png", "1:2", "--images"], /--images writes a folder/],
+        ["inspect", ["inspect", "--compact"], /--depth, --include, --expand-instances, and --compact describe layers/],
+        [
+          "inspect",
+          ["inspect", "--node", "1:2", "--compact", "--expand-instances"],
+          /Pass either --compact .* or --expand-instances, not both/,
+        ],
         ["audit", ["audit", "--ruleset", "strict"], /--ruleset takes run or authored/],
         ["audit", ["audit", "dir"], /audit takes no arguments/],
         ["import audit", ["import", "audit", "--page", "Cover"], /import audit takes no --page/],
@@ -915,6 +953,8 @@ describe("Grouped CLI flags", () => {
         ["export", ["export", join(dir, "shots"), "--page", "Cover", "--format", "svg", "--bounds", "layout"]],
         ["export", ["export", join(dir, "frame.pdf"), "1:23"]],
         ["export", ["export", join(dir, "out"), "--screens", "--format", "jpg", "--scale", "2", "--bounds", "layout"]],
+        ["export", ["export", join(dir, "assets"), "1:23", "--images"]],
+        ["inspect", ["inspect", "--node", "1:23", "--compact"]],
         ["audit", ["audit", "--page", "Cover", "--ruleset", "run"]],
         ["parity", ["parity", "1-2", ref, "--max-mismatch", "1.5", "--bounds", "render"]],
         ["import capture", ["import", "capture", join(dir, "make"), "--embed", "1-2"]],

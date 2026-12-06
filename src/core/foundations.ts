@@ -3,8 +3,7 @@ import { textRole, titleCase } from "./naming";
 import { walk, type El, type Run, type SvgEl } from "./snapshot";
 import type { ImportSpec } from "./spec";
 
-export type TextStyleSpec = {
-  /** The family, when a run sets one other than the page's main family, which takes the spec's `font`. */
+type TextStyleSpec = {
   family?: string;
   size: number;
   line: number;
@@ -13,9 +12,9 @@ export type TextStyleSpec = {
   case?: "ORIGINAL" | "UPPER" | "LOWER" | "TITLE" | "SMALL_CAPS" | "SMALL_CAPS_FORCED";
 };
 
-export type ColorRef = { token: string } | RGB;
+type ColorRef = { token: string } | RGB;
 
-export type ShadowLayer = {
+type ShadowLayer = {
   type: "DROP_SHADOW" | "INNER_SHADOW";
   color: ColorRef;
   alpha: number;
@@ -25,18 +24,15 @@ export type ShadowLayer = {
   spread: number;
 };
 
-/** One effect style: every layer of a `box-shadow`, outer and inset, in CSS order. */
-export type ElevationSpec = { name: string; shadows: ShadowLayer[] };
+type ElevationSpec = { name: string; shadows: ShadowLayer[] };
 
-export type IconSpec = { svg: string; filled: boolean };
+type IconSpec = { svg: string; filled: boolean };
 
 export type Theme = {
   font: string;
   colors: Record<string, string>;
   colorAliases: Record<string, string>;
-  /** The `--name` each color variable came from, for its WEB code syntax. */
   cssNames: Record<string, string>;
-  /** Color values by mode name, for the variables a mode changes, from the snapshot's `themes`. */
   colorModes: Record<string, Record<string, string>>;
   spacing: Record<string, number>;
   radii: Record<string, number>;
@@ -69,7 +65,7 @@ export const typeKey = (r: Run) =>
 
 export const runKey = (r: Run) => `${typeKey(r)}|${r.color}|${r.underline}|${!!r.strike}|${r.href ?? ""}`;
 
-export const svgInner = (svg: string) => svg.replace(/^<svg[^>]*>|<\/svg>$/g, "");
+const svgInner = (svg: string) => svg.replace(/^<svg[^>]*>|<\/svg>$/g, "");
 
 export const iconKey = (el: SvgEl) => svgInner(el.svg).replace(/ (stroke|fill|style|color)="[^"]*"/g, "");
 
@@ -88,10 +84,6 @@ export const viewBox = (el: SvgEl) => el.svg.match(/viewBox="([^"]+)"/)?.[1] ?? 
 
 const PAINT = / (?:fill|stroke)="([^"]*)"/g;
 
-/**
- * A small one-color drawing, which becomes a recolorable icon component. Anything else, such as a logo, a chart or an illustration,
- * keeps its own colors as a vector frame.
- */
 export function isSimpleIcon(el: SvgEl) {
   if (el.box[2] > 64 || el.box[3] > 64 || /<(defs|linearGradient|radialGradient|text|image|filter)\b/.test(el.svg))
     return false;
@@ -114,7 +106,6 @@ export const strokeWidth = (el: SvgEl) => parseFloat(el.svg.match(/stroke-width=
 
 export type PaintUse = "fill" | "text" | "stroke";
 
-/** The token a `var(--name)` chain ends at, or `name` itself when it holds a value. A loop or a missing token ends the chain. */
 function targetIn(tokens: Record<string, string>, name: string, seen = new Set<string>()): string {
   const ref = tokens[name]?.match(/^var\(--([\w-]+)\)$/)?.[1];
 
@@ -128,32 +119,40 @@ const opaqueHex = (css: string | undefined) => {
 };
 
 export function colorTokens(tokens: Record<string, string>) {
-  const targetOf = (name: string) => targetIn(tokens, name);
+  const targets = new Map<string, string>();
+  const aliased = new Set<string>();
 
-  const aliased = new Set(
-    Object.keys(tokens)
-      .filter((n) => targetOf(n) !== n)
-      .map((n) => targetOf(n)),
-  );
+  for (const name of Object.keys(tokens)) {
+    const target = targetIn(tokens, name);
+    targets.set(name, target);
+
+    if (target !== name) aliased.add(target);
+  }
 
   const varName = (name: string) => (aliased.has(name) ? `palette/${name}` : name);
   const colors: Record<string, string> = {};
   const colorAliases: Record<string, string> = {};
   const cssNames: Record<string, string> = {};
 
-  for (const name of Object.keys(tokens)) {
-    const hex = opaqueHex(tokens[targetOf(name)]);
+  for (const [name, target] of targets) {
+    const hex = opaqueHex(tokens[target]);
 
     if (!hex) continue;
-    colors[varName(name)] = hex;
-    cssNames[varName(name)] = name;
+    const key = varName(name);
+    colors[key] = hex;
+    cssNames[key] = name;
 
-    if (targetOf(name) !== name) colorAliases[name] = varName(targetOf(name));
+    if (target !== name) colorAliases[name] = varName(target);
   }
 
   const tokensByHex = new Map<string, string[]>();
 
-  for (const [name, hex] of Object.entries(colors)) tokensByHex.set(hex, [...(tokensByHex.get(hex) ?? []), name]);
+  for (const [name, hex] of Object.entries(colors)) {
+    const list = tokensByHex.get(hex);
+
+    if (list) list.push(name);
+    else tokensByHex.set(hex, [name]);
+  }
 
   const declaredFor = (hex: string, declared?: string) =>
     declared && colors[varName(declared)] === hex ? varName(declared) : undefined;
@@ -182,10 +181,6 @@ export function colorTokens(tokens: Record<string, string>) {
   return { colors, colorAliases, cssNames, tokenFor, guessedAmong };
 }
 
-/**
- * Each mode's color values, for the variables it changes. A mode that changes an alias's target the same way leaves the alias alone,
- * since the alias follows its target into the mode.
- */
 export function colorModesOf(
   tokens: Record<string, string>,
   themes: Record<string, Record<string, string>>,
@@ -212,7 +207,6 @@ export function colorModesOf(
   return modes;
 }
 
-/** The family most of the page's text is set in, by characters. The spec's `font` takes its place. */
 function mainFamily(root: El) {
   const chars = new Map<string, number>();
   walk(root, (el) => {
@@ -226,10 +220,6 @@ function mainFamily(root: El) {
 
 const ROLE_ORDER = ["Heading", "Body", "Eyebrow", "Label", "Button", "Link", "Text"];
 
-/**
- * `styleOf` names a run's weight and slant in a family's own style names. `available` says whether Figma has a family; a run in one it
- * lacks is set in `font`, and the family is listed in `missingFamilies`.
- */
 export function foundationsOf(
   spec: ImportSpec,
   root: El,
@@ -344,7 +334,6 @@ export function foundationsOf(
   for (const { name, el } of icons.values()) {
     const solid = filled(el);
     themeIcons[name] = { svg: name, filled: solid };
-    // A filled shape keeps its own aspect ratio; a line icon is drawn on the usual 24px square.
     const [w, h] = solid ? [el.box[2], el.box[3]] : [24, 24];
     const paint = solid ? `fill="#000000" stroke="none"` : `fill="none" stroke="#000000"`;
     svgs[name] =

@@ -9,8 +9,7 @@ import { fileKeyOf, parseFile, pickCloseTargets, pickFile, type Target } from ".
 
 const PROFILE = join(homedir(), ".cache", "figdriver-profile");
 
-// Loopback only: the debugging port drives the logged-in Figma session.
-export const cdpPort = () => process.env.CDP_PORT ?? "9333";
+const cdpPort = () => process.env.CDP_PORT ?? "9333";
 const cdpBase = () => `http://127.0.0.1:${cdpPort()}`;
 
 const SYSTEM_BROWSERS = [
@@ -113,7 +112,6 @@ function findBrowser(preferPlaywright = false) {
   return found;
 }
 
-// Chromium's SingletonSocket fails on Linux when TMPDIR pushes the socket path past sun_path's 108-byte limit.
 function spawnEnv() {
   return process.platform !== "win32" && (process.env.TMPDIR ?? "").length > 60
     ? { ...process.env, TMPDIR: "/tmp" }
@@ -148,7 +146,6 @@ export async function launch(url: string) {
     browser,
     [
       `--user-data-dir=${PROFILE}`,
-      // Its own window class, so a window manager can keep it from taking focus without touching the person's browser.
       "--class=figdriver",
       "--remote-debugging-address=127.0.0.1",
       `--remote-debugging-port=${port}`,
@@ -181,7 +178,6 @@ export async function launch(url: string) {
 
 type BrowserVersion = { Browser?: string; webSocketDebuggerUrl?: string };
 
-// Refuses a debugging port another program answers on: the browser must run with figdriver's profile, verified via chrome://version.
 async function verify(port: string): Promise<string> {
   const fix = `Close that program, or set CDP_PORT to a free port and run figdriver browser open.`;
   const answer = await (await fetch(`http://127.0.0.1:${port}/json/version`)).text();
@@ -276,7 +272,6 @@ export async function figmaTarget(wanted: string | undefined, command: string, w
   );
 }
 
-// A blank tab in a fresh browser context, with its own cookies and storage, so the page it loads never sees the Figma login.
 export async function isolatedTab() {
   const webSocketDebuggerUrl = await verifiedBrowserUrl();
   const browser = await connect({ url: "the browser", webSocketDebuggerUrl });
@@ -312,7 +307,6 @@ export async function isolatedTab() {
   }
 }
 
-// Ephemeral headless Chromium on a free port with an empty temp profile, so `capture` needs neither a running browser nor a Figma login.
 export async function ephemeralTab() {
   const browser = findBrowser(true);
   const baseTmp = process.platform !== "win32" && tmpdir().length > 60 ? "/tmp" : tmpdir();
@@ -361,7 +355,6 @@ export async function ephemeralTab() {
   try {
     const portFile = join(profile, "DevToolsActivePort");
 
-    // Cold Chromium startup on slow or freshly provisioned Linux hosts can take over 15s before writing DevToolsActivePort.
     for (let i = 0; i < 300 && !failed && !port; i++) {
       if (existsSync(portFile)) port = readFileSync(portFile, "utf8").split("\n")[0]?.trim();
 
@@ -417,10 +410,6 @@ export async function stopBrowser() {
   return true;
 }
 
-/**
- * Focuses the tab that shows `url`, or opens one, in a window of its own with `newWindow`. A Figma file's tab is reused even then,
- * since write commands refuse a file open in two tabs.
- */
 export async function openTab(url: string, newWindow = false) {
   const webSocketDebuggerUrl = await verifiedBrowserUrl();
   const pages = (await targets()).filter((t) => t.type === "page");

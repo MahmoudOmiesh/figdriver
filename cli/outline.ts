@@ -1,13 +1,8 @@
-// A captured page as an indented tree of tags and classes: what a spec's `match` rules and `icons` keys are written against.
 import { iconKey, isSimpleIcon } from "../src/core/foundations";
 import { selectorOf, textOf, walk, type El, type Snapshot, type SvgEl } from "../src/core/snapshot";
 
 const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}…` : s);
 
-/**
- * Siblings with the same signature print once. The copy is left out of a text's signature, but not its tag and classes, so cards that
- * differ only in copy collapse and a heading never folds into the paragraph after it. Icons are kept in, so every icon prints.
- */
 const signature = (el: El): string =>
   el.kind === "frame"
     ? `${selectorOf(el)}(${el.children.map(signature).join(",")})`
@@ -17,7 +12,6 @@ const signature = (el: El): string =>
         ? iconKey(el)
         : selectorOf(el);
 
-/** What a spec's `icons` keys match: a fragment of an icon's normalized markup, its first path where it has one. */
 const iconFragment = (el: SvgEl) => clip(iconKey(el).match(/ d="([^"]*)"/)?.[1] ?? iconKey(el), 28);
 
 function detail(el: El) {
@@ -65,7 +59,6 @@ export function outline(snapshot: Snapshot, maxDepth = Infinity) {
 
   visit(snapshot.root, 0);
   const tokens = Object.entries(snapshot.tokens).map(([name, value]) => `  --${name}: ${value}`);
-  // Every distinct icon, however deep, so a spec's `icons` can be written without a deeper outline.
   const icons = new Map<string, { fragment: string; count: number }>();
   walk(snapshot.root, (el) => {
     if (el.kind !== "svg" || !isSimpleIcon(el)) return;

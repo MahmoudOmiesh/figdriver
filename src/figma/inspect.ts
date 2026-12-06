@@ -2,21 +2,33 @@ import type {
   ActiveUserRef,
   AuditRules,
   EditorCapabilities,
+  ExportedNodes,
   ExportOptions,
+  ImageFillAsset,
+  ImageFillExport,
+  ImageFillRef,
   InspectApi,
-  InspectOptions,
+  NodeImageFills,
+  NodeTarget,
   OwnedAudit,
   PageAudit,
-  PageFrames,
-  PageLayers,
   ScreenShot,
   SectionShot,
   TabStatus,
 } from "../core/protocol";
-import { otherUsers } from "../core/users";
+import { otherUsers } from "../core/inspect";
 import { fd } from "./helpers";
 import { ownerOf, read } from "./owned";
-import { findNodes, inventory, layers, resolvePage } from "./read";
+import {
+  collections,
+  compactLayers,
+  findNodes,
+  hasImageFilters,
+  inventory,
+  layers,
+  resolvePage,
+  resolveTarget,
+} from "./read";
 import { auditOf, treeOf } from "./review";
 import { importTokens } from "./tokens";
 
@@ -31,7 +43,6 @@ async function ownedRoots(design: string | null) {
   return roots;
 }
 
-// SVG and PDF exports reject a constraint, so only raster formats scale.
 function settingsOf({ scale = 1, format = "png", bounds = "render" }: ExportOptions): ExportSettings {
   const useAbsoluteBounds = bounds === "layout";
   const constraint = { type: "SCALE", value: scale } as const;
@@ -65,7 +76,6 @@ function currentUser(): ActiveUserRef | null {
   }
 }
 
-/** Other active sessions in the file, or null where the editor does not say: the typings document `activeUsers` for FigJam only. */
 function users(me: ActiveUserRef | null) {
   try {
     const active = figma.activeUsers;
@@ -76,7 +86,6 @@ function users(me: ActiveUserRef | null) {
   }
 }
 
-/** What the open editor can do, by its type and the API it exposes. Dev Mode reads only. */
 function capabilitiesOf(): EditorCapabilities {
   const editor = figma.editorType;
 
@@ -91,7 +100,6 @@ function capabilitiesOf(): EditorCapabilities {
   };
 }
 
-/** `includeOwners` lists what figdriver built, which loads every page, so only commands that report it ask. */
 async function status(page: string | null = null, missing = false, includeOwners = true): Promise<TabStatus> {
   let absent: string | null = null;
 
@@ -124,7 +132,6 @@ async function audit(design: string | null, rules: AuditRules = "run"): Promise<
   return { owners: [...new Set(roots.map(ownerOf))], ...(await auditOf(roots, rules)) };
 }
 
-/** A page's top-level layers audited with `rules`: hand-authored pages included, not only what figdriver built. */
 async function auditPage(page: string, rules: AuditRules): Promise<PageAudit> {
   const target = resolvePage(page);
   await target.loadAsync();
@@ -153,54 +160,101 @@ async function screens(design: string | null, options: ExportOptions): Promise<S
   return out;
 }
 
-/**
- * The screens of a page: Slides in the file's slide grid order; elsewhere top-level frames and slides, the frames in each section, and in
- * FigJam a section that holds no frame as itself.
- */
-function screensOf(page: PageNode): SceneNode[] {
-  if (figma.editorType === "slides" && "getSlideGrid" in figma) return figma.getSlideGrid().flat();
+async function exportNodes(target: NodeTarget, options: ExportOptions): Promise<ExportedNodes> {
+  const { page, roots } = await resolveTarget(target, "screens");
+  const shots: ScreenShot[] = [];
 
-  return page.children.flatMap((child): SceneNode[] => {
-    if (child.type === "FRAME" || child.type === "SLIDE") return [child];
-
-    if (child.type !== "SECTION") return [];
-    const frames = child.children.filter((n) => n.type === "FRAME");
-
-    return frames.length || figma.editorType !== "figjam" ? frames : [child];
-  });
-}
-
-async function pageFrames(page: string | null, options: ExportOptions): Promise<PageFrames> {
-  const target = page === null ? figma.currentPage : resolvePage(page);
-  await target.loadAsync();
-  const out: ScreenShot[] = [];
-
-  for (const n of screensOf(target)) out.push(await shot(n, options));
-
-  return { page: { name: target.name, id: target.id }, shots: out };
-}
-
-async function nodes(ids: string[], options: ExportOptions, selection = false): Promise<ScreenShot[]> {
-  const targets: BaseNode[] = selection ? [...figma.currentPage.selection] : [];
-
-  if (selection && !targets.length) throw new Error("Nothing is selected in the open file.");
-
-  for (const id of selection ? [] : ids) {
-    const n = await figma.getNodeByIdAsync(id);
-
-    if (!n || !("exportAsync" in n) || n.type === "PAGE") throw new Error(`No exportable node with id ${id}`);
-    targets.push(n);
-  }
-
-  const out: ScreenShot[] = [];
-
-  for (const n of targets) {
+  for (const n of roots) {
     if (!("exportAsync" in n) || n.type === "PAGE")
-      throw new Error(`Selected node "${n.name}" (${n.id}) is not exportable.`);
-    out.push(await shot(n, options));
+      throw new Error(
+        target.kind === "selection"
+          ? `Selected node "${n.name}" (${n.id}) is not exportable.`
+          : `No exportable node with id ${n.id}`,
+      );
+    shots.push(await shot(n, options));
   }
 
-  return out;
+  return { page, shots };
+}
+
+function collectImagePaints(paints: readonly Paint[], hashes: Set<string>, out: ImageFillRef[]) {
+  for (let index = 0; index < paints.length; index++) {
+    const p = paints[index];
+
+    if (p.type !== "IMAGE" || !p.imageHash) continue;
+    hashes.add(p.imageHash);
+    out.push({
+      index,
+      hash: p.imageHash,
+      scaleMode: p.scaleMode,
+      filtersApplied: hasImageFilters(p.filters) ? true : undefined,
+    });
+  }
+}
+
+async function imageFills(target: NodeTarget): Promise<ImageFillExport> {
+  const { page, roots } = await resolveTarget(target);
+  const seenNodes = new Set<string>();
+  const hashes = new Set<string>();
+  const nodesOut: NodeImageFills[] = [];
+
+  const scan = (n: BaseNode) => {
+    if (seenNodes.has(n.id)) return;
+    seenNodes.add(n.id);
+
+    if ("fills" in n) {
+      if (n.fills === figma.mixed) {
+        if (n.type === "TEXT") {
+          const images: ImageFillRef[] = [];
+
+          for (const seg of n.getStyledTextSegments(["fills"])) collectImagePaints(seg.fills, hashes, images);
+
+          if (images.length) nodesOut.push({ id: n.id, name: n.name, images });
+        } else {
+          nodesOut.push({ id: n.id, name: n.name, images: [], mixed: true });
+        }
+      } else {
+        const images: ImageFillRef[] = [];
+        collectImagePaints(n.fills, hashes, images);
+
+        if (images.length) nodesOut.push({ id: n.id, name: n.name, images });
+      }
+    }
+
+    if ("children" in n) {
+      for (const child of n.children) scan(child);
+    }
+  };
+
+  for (const root of roots) scan(root);
+
+  const assets: ImageFillAsset[] = [];
+  const missing: string[] = [];
+
+  for (const hash of hashes) {
+    const img = figma.getImageByHash(hash);
+
+    if (!img) {
+      missing.push(hash);
+      continue;
+    }
+
+    try {
+      const bytes = await img.getBytesAsync();
+      const size = await img.getSizeAsync().catch(() => undefined);
+
+      assets.push({
+        hash,
+        width: size?.width,
+        height: size?.height,
+        data: figma.base64Encode(bytes),
+      });
+    } catch {
+      missing.push(hash);
+    }
+  }
+
+  return { page, nodes: nodesOut, assets, missing };
 }
 
 async function sections(ids: string[]): Promise<SectionShot[]> {
@@ -218,19 +272,12 @@ async function sections(ids: string[]): Promise<SectionShot[]> {
         id: n.id,
         box: JSON.parse(read(n, "box")),
         bg: read(n, "bg") || undefined,
-        // Layout bounds, so a drop shadow painting past the section never reads as a size or pixel difference.
         png: (await shot(n, { bounds: "layout" })).data,
       });
     }
   }
 
   return out;
-}
-
-async function pageLayers(page: string, depth: number, options?: InspectOptions): Promise<PageLayers> {
-  const target = resolvePage(page);
-
-  return { page: { name: target.name, id: target.id }, layers: await layers([target.id], false, depth, options) };
 }
 
 const tree = async () => treeOf(await ownedRoots(null));
@@ -240,13 +287,14 @@ const api: InspectApi = {
   audit,
   auditPage,
   screens,
-  pageFrames,
-  nodes,
+  exportNodes,
+  imageFills,
   sections,
   tree,
+  collections,
   inventory,
   layers,
-  pageLayers,
+  compactLayers,
   find: findNodes,
   importTokens,
 };

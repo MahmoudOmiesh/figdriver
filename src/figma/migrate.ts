@@ -78,8 +78,6 @@ export function aliasesIn(value: Json, path: Path = []): { path: Path; id: strin
   return Object.entries(value).flatMap(([key, v]) => aliasesIn(v, [...path, key]));
 }
 
-// The aliases rebindAlias can point at another variable. Any other, such as a gradient stop's, cannot move.
-
 const MOVABLE_ALIASES = [
   /^valuesByMode\/[^/]+$/,
   /^boundVariables\/\w+$/,
@@ -216,7 +214,6 @@ export async function usesOf(old: Items, skip: PageNode[]) {
     for (const f of page.flowStartingPoints) {
       const start = await figma.getNodeByIdAsync(f.nodeId);
 
-      // A flow a run started belongs to that run's output, and goes with it.
       if (!start || read(start, "flow") === f.name) continue;
       await link({ where: `Flow "${f.name}" on page "${page.name}"` }, f.nodeId, (to) => {
         page.flowStartingPoints = page.flowStartingPoints.map((x) =>
@@ -256,7 +253,6 @@ export async function usesOf(old: Items, skip: PageNode[]) {
   ];
 
   for (const [x, label, data] of holders) {
-    // Walked as JSON, so the walk reads plain objects and arrays of this realm.
     for (const { path, id } of aliasesIn(JSON.parse(JSON.stringify(data))))
       if (keyOf.has(id)) {
         // SAFETY: an alias holds a variable's id, whose key starts "variable:", which only variables have.
@@ -296,6 +292,5 @@ export async function migrate(
   };
 
   if (kinds.includes("component")) await apply(await usesOf(old, skip), true);
-  // Scanned again after the swaps: an instance's carried-over overrides can still use the old variables and styles.
   await apply(await usesOf(old, skip), false);
 }

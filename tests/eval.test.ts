@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createContext, runInContext, runInNewContext } from "node:vm";
 import { bundle, bundleEval, SRC } from "../cli/bundle";
-import { wrapEval } from "../cli/eval";
-import { textSpan } from "../src/core/text";
+import { wrapEval } from "../cli/commands/edit";
+import { textSpan } from "../src/core/snapshot";
 
 describe("wrapEval", () => {
   const runIn = (ctx: ReturnType<typeof createContext>, code: string) => runInContext(wrapEval(code), ctx);

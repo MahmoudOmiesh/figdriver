@@ -1,4 +1,3 @@
-// Packs the package and builds a design spec every way a user can: installed by npm, pnpm, yarn or bun, and through npx or dlx.
 import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -39,7 +38,6 @@ const yarn =
   ["yarn", "corepack yarn@4", "npx -y corepack yarn@4"].find((cmd) => /^[2-9]\./.test(versionOf(cmd) ?? "")) ??
   "yarn@4 through corepack";
 
-/** `bun init`'s compiler options, where JSON imports resolve by default, and with the package's own declarations checked too. */
 const consumerTsconfig = {
   compilerOptions: {
     lib: ["ESNext"],
@@ -209,7 +207,6 @@ try {
       writeFixture(join(app, "landing"));
 
       if (pm === "pnpm" && install) {
-        // Packed, as a registry would serve them, so pnpm links figdriver-inner beside figdriver-outer in its store, not where the spec can see it.
         const pack = (name: string, pkg: { dependencies?: { [name: string]: string } }, code: string) => {
           const dir = join(app, "pkgs", name);
           mkdirSync(dir, { recursive: true });

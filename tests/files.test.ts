@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fromEsbuildPath, packagePath, resolveImport, toEsbuildPath } from "../cli/bundle";
 import { serve, servedFile, STABLE_ORIGIN } from "../cli/capture";
-import { swapIn } from "../cli/fs";
+import { swapIn } from "../cli/shared";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "figdriver-files-")));
 

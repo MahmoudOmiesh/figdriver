@@ -15,11 +15,12 @@ Run `npx figdriver` (or `pnpm exec`, `yarn`, `bunx`). Flags and examples live in
 
 ## Read, sync tokens, or edit
 
-1. Locate nodes with `find` before `inspect`. `find --component <name>` matches `INSTANCE` nodes only. Find definitions with `--type COMPONENT,COMPONENT_SET --name <name>`. Use `inspect` for the file inventory or one `--node <id>`.
-2. Sync variables with `tokens export` and `tokens import --dry-run`. Read the token rules in [references/recipes.md](references/recipes.md) first.
-3. Before an edit, read [references/recipes.md](references/recipes.md) and [references/figma-api.md](references/figma-api.md). Save a restore point with `npx figdriver eval -e 'figma.saveVersionHistoryAsync("Before figdriver")'`.
-4. Edit with `npx figdriver eval <file.ts>` or `-e '<code>'`. Use the `fd` helpers listed in `eval --help`.
-5. Export each changed node and its parent frame with `export`, then open every PNG. Done when each PNG shows the intended change and no sibling or parent moved. Use `parity <node-id> <ref.png>` to diff against a reference and `audit` to check a page.
+1. Locate nodes with `find` before `inspect`. `find --component <name>` matches `INSTANCE` nodes only. Find definitions with `--type COMPONENT,COMPONENT_SET --name <name>`. Use `inspect` for the file inventory, `--node <id>` for raw layers, or `--node <id> --compact` for deduplicated, budget-aware Figma-to-code context (if it degrades to `section-plan`, inspect each listed section id with `--compact`).
+2. When generating code from Figma, check the repo's existing tokens, components, and icons first before writing new styles or markup, and use `export <out-dir> <id> --images` to extract original uploaded image fills (unless `filtersApplied: true`, where composited `export` preserves color grading).
+3. Sync variables with `tokens export` and `tokens import --dry-run`. Read the token rules in [references/recipes.md](references/recipes.md) first.
+4. Before an edit, read [references/recipes.md](references/recipes.md) and [references/figma-api.md](references/figma-api.md). Each write command commits one `Cmd+Z` undo step automatically; save a version restore point with `npx figdriver eval -e 'figma.saveVersionHistoryAsync("Before figdriver")'` before large changes.
+5. Edit with `npx figdriver eval <file.ts>` or `-e '<code>'`. Use the `fd` helpers listed in `eval --help`.
+6. Export each changed node and its parent frame with `export`, then open every PNG. Done when each PNG shows the intended change and no sibling or parent moved. Use `parity <node-id> <ref.png>` to diff against a reference and `audit` to check a page.
 
 ## Rebuild a web page or Make embed
 

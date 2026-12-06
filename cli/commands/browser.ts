@@ -1,6 +1,5 @@
 import { closeTabs, launch, openTab, running, stopBrowser, targets } from "../browser";
-import { connect, figma, inProgress, type Write } from "../cdp";
-import { write } from "../fs";
+import { connect, figma, inProgress } from "../cdp";
 import type {
   BrowserCloseResult,
   BrowserOpenResult,
@@ -10,8 +9,8 @@ import type {
   DoctorResult,
   TabInfo,
 } from "../result";
-import { DEFAULT_WAIT_SECONDS, fileOf, inspect, target, usersAre, waitLog, type CommonFlags } from "../session";
-import { Problem } from "../shared";
+import { DEFAULT_WAIT_SECONDS, fileOf, inspect, target, waitLog, type CommonFlags } from "../session";
+import { Problem, usersAre, write } from "../shared";
 import { fileKeyOf, isFigmaFile } from "../target";
 
 async function pageTabs(): Promise<TabInfo[]> {
@@ -25,7 +24,6 @@ async function pageTabs(): Promise<TabInfo[]> {
   return list;
 }
 
-/** Says what opening `url` did, and returns the warning for a file that `--new-window` left in the tab it was already open in. */
 function reportOpened(url: string, reused: boolean, newWindow: boolean, say: (line: string) => void) {
   const fileKey = fileKeyOf(url) ?? null;
   say(
@@ -177,7 +175,6 @@ export async function runBrowserScreenshot(
 
     const { data } = await s.send<{ data: string }>("Page.captureScreenshot", { format: "png" });
 
-    // The plugin API may be unavailable (for example, a view-only file), so fall back to the tab title.
     const status =
       (await s.evaluate("typeof figma")) === "object" ? await inspect(s, "status", null, false, false) : null;
 
@@ -199,10 +196,7 @@ export async function runDoctor(
   const wait = flags.wait === true;
   const s = await figma(await target(flags, "doctor", false), wait, DEFAULT_WAIT_SECONDS, waitLog);
 
-  const [status, currentWrite] = await Promise.all([
-    inspect(s, "status"),
-    s.evaluate<Write | null>("globalThis.figdriverWrite ?? null"),
-  ]).finally(s.close);
+  const [status, currentWrite] = await Promise.all([inspect(s, "status"), s.activeWrite()]).finally(s.close);
 
   const file = fileOf(s, status.file);
   say(`✓ figdriver      ${version}`);

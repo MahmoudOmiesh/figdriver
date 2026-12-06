@@ -6,7 +6,6 @@ export type { Outcome };
 export type Observed = {
   otherPage?: string;
   edited: boolean;
-  /** Where the output was edited, such as "Pricing › Title", when the edits are to layers. */
   edits?: string[];
   inUse: string[];
   ambiguous: string[];
@@ -28,10 +27,6 @@ export type Use = { what: string; where: string; key: string | null };
 
 const KINDS = /^(component|variable|style|screen):/;
 
-/**
- * The key a part has after the spec's `renames`, such as `component:Button/Style=Main` for `component:Button/Style=Primary`. A rename
- * names a part by its key or by its bare name. `back` maps a renamed key to its old one, to undo a migration.
- */
 export function renamer(renames: Record<string, string> = {}, back = false) {
   const pairs = Object.entries(renames).map(([from, to]) => (back ? [to, from] : [from, to]));
 
@@ -106,7 +101,6 @@ export async function transact(
   try {
     for (const step of steps) {
       await hook(step.key);
-      // Listed before it runs, so a step that throws part way, such as a migration after its first move, is undone too.
       taken.push(step);
       await step.run();
     }

@@ -1,7 +1,5 @@
-import { textSpan, type TextTarget } from "../core/text";
-import { propertyValues } from "./read";
-
-// `fd` in `figdriver eval` scripts: the Plugin API edits that are easy to get subtly wrong, done the way figma-api.md says.
+import { textSpan, type TextTarget } from "../core/snapshot";
+import { instanceProperties } from "./owned";
 
 type NodeType = BaseNode["type"];
 
@@ -33,7 +31,6 @@ async function nodeOfType<T extends NodeType>(ref: BaseNode | string, ...types: 
   return n;
 }
 
-/** Every descendant of `root` (the current page by default) that `predicate` accepts, in document order. */
 async function find(root: SceneNode | PageNode | string | null | undefined, predicate: (n: SceneNode) => boolean) {
   const start = await nodeOf(root ?? figma.currentPage);
 
@@ -56,15 +53,10 @@ async function find(root: SceneNode | PageNode | string | null | undefined, pred
   return out;
 }
 
-/** The instance's main component, read without the deprecated `mainComponent` getter. */
 async function mainOf(ref: InstanceNode | string) {
   return (await nodeOfType(ref, "INSTANCE")).getMainComponentAsync();
 }
 
-/**
- * Replaces the text `target` names (all of it by default) and keeps every other styled span: the new text takes the style of the first
- * character it replaces, or of the character before it when it only inserts.
- */
 async function replaceText(ref: TextNode | string, next: string, target?: TextTarget) {
   const node = await nodeOfType(ref, "TEXT");
   const length = node.characters.length;
@@ -85,18 +77,13 @@ async function replaceText(ref: TextNode | string, next: string, target?: TextTa
   return node.characters;
 }
 
-/** Sets instance properties and returns each property's value afterwards. */
 async function setProps(ref: InstanceNode | string, props: Record<string, string | boolean | VariableAlias>) {
   const instance = await nodeOfType(ref, "INSTANCE");
   instance.setProperties(props);
 
-  return propertyValues(instance);
+  return instanceProperties(instance) ?? {};
 }
 
-/**
- * Fills the instance's slot named `name` (a SLOT property key such as `Content#1:2` also works) with what `build` returns or appends,
- * after clearing it. A `null` build resets the slot to its component's content. setProperties cannot set SLOT properties.
- */
 async function setSlot(
   ref: InstanceNode | string,
   name: string,
@@ -126,10 +113,6 @@ async function setSlot(
   return slot;
 }
 
-/**
- * Places an instance of the component (a set's default variant) in `parent`, at `index` or last, and only then sets FILL sizing, which
- * throws outside an auto layout parent, and `props`.
- */
 async function placeInstance(
   componentRef: ComponentNode | ComponentSetNode | string,
   parentRef: BaseNode | string,
@@ -155,7 +138,6 @@ async function placeInstance(
   return instance;
 }
 
-/** A node's fills or strokes, and how to replace them. */
 type PaintField = { paints: readonly Paint[] | PluginAPI["mixed"]; set: (paints: Paint[]) => void };
 
 function paintsOf(node: SceneNode, field: "fills" | "strokes"): PaintField {
@@ -178,10 +160,6 @@ function paintsOf(node: SceneNode, field: "fills" | "strokes"): PaintField {
   throw new Error(`${describe(node)} has no ${field}.`);
 }
 
-/**
- * Binds the paint at `index` (a new one at the end of the list) to a color variable, with the variable's resolved color as its base. Keeps
- * the paint's opacity, visibility and blend mode, and refuses translucent or non-solid paints unless `force` is set.
- */
 async function bindColor(ref: SceneNode | string, variableRef: Variable | string, opts: BindOptions = {}) {
   const { field = "fills", index = 0, force = false } = opts;
   const node = await nodeOf(ref);
@@ -224,7 +202,6 @@ async function bindColor(ref: SceneNode | string, variableRef: Variable | string
 }
 
 export const fd = {
-  /** The page `eval` runs on: --page's, or the current one. */
   get page() {
     return figma.currentPage;
   },

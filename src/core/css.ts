@@ -9,11 +9,11 @@ type Transform = [[number, number, number], [number, number, number]];
 
 type Stop = { position: number; color: RGBA };
 
-export type LinearGradient = { type: "GRADIENT_LINEAR"; gradientTransform: Transform; gradientStops: Stop[] };
+type LinearGradient = { type: "GRADIENT_LINEAR"; gradientTransform: Transform; gradientStops: Stop[] };
 
-export type RadialGradient = { type: "GRADIENT_RADIAL"; gradientTransform: Transform; gradientStops: Stop[] };
+type RadialGradient = { type: "GRADIENT_RADIAL"; gradientTransform: Transform; gradientStops: Stop[] };
 
-export type AngularGradient = { type: "GRADIENT_ANGULAR"; gradientTransform: Transform; gradientStops: Stop[] };
+type AngularGradient = { type: "GRADIENT_ANGULAR"; gradientTransform: Transform; gradientStops: Stop[] };
 
 export type GradientPaintSpec = LinearGradient | RadialGradient | AngularGradient;
 
@@ -21,6 +21,11 @@ export const rgb = (hex: string): RGB => ({
   r: parseInt(hex.slice(1, 3), 16) / 255,
   g: parseInt(hex.slice(3, 5), 16) / 255,
   b: parseInt(hex.slice(5, 7), 16) / 255,
+});
+
+export const rgbaOf = (hex: string): RGBA => ({
+  ...rgb(hex),
+  a: hex.length === 9 ? parseInt(hex.slice(7, 9), 16) / 255 : 1,
 });
 
 export const hexOf = (c: RGB) =>
@@ -32,7 +37,13 @@ export const hexOf = (c: RGB) =>
     )
     .join("")}`;
 
-/** A CSS color as gamma-encoded sRGB, clipped to the sRGB gamut as Chromium draws it on an sRGB display. */
+export function hexAlphaOf(c: RGB | RGBA, opacity = 1): string {
+  const a = ("a" in c ? c.a : 1) * opacity;
+  const byte = Math.round(a * 255);
+
+  return byte < 255 ? hexOf(c) + byte.toString(16).padStart(2, "0") : hexOf(c);
+}
+
 export function parseColor(css: string): RGBA | undefined {
   const c = colorOf(css);
 
@@ -42,7 +53,6 @@ export function parseColor(css: string): RGBA | undefined {
 const cssSrgb = (c: RGBA) =>
   c.a === 1 ? hexOf(c) : `rgba(${Math.round(c.r * 255)}, ${Math.round(c.g * 255)}, ${Math.round(c.b * 255)}, ${c.a})`;
 
-/** Replaces CSS Color 4 paint attributes in SVG markup with sRGB so Figma's SVG parser keeps their colors. */
 export const svgWithSrgbColors = (svg: string) =>
   svg.replace(/(\b(?:fill|stroke|stop-color|color)=")([^"]+)(")/g, (match, open, value, close) => {
     if (/^(?:none|transparent|currentColor|url\(|#|rgba?\()/i.test(value)) return match;
@@ -79,7 +89,6 @@ const LENGTH_RE = new RegExp(`^(${NUMBER})(%|px)$`);
 const CONIC_POS_RE = new RegExp(`^(${NUMBER})(%|deg|turn|grad|rad)$`);
 const SHADOW_LEN_RE = new RegExp(`^${NUMBER}(px)?$`);
 
-/** A gradient's direction in degrees. A corner keyword's angle depends on the box, so its 50% line joins the other two corners. */
 function angleOf(arg: string, w: number, h: number) {
   const [, n, unit = ""] = arg.match(ANGLE_RE) ?? [];
   const scale = UNITS.get(unit);
@@ -97,15 +106,10 @@ function angleOf(arg: string, w: number, h: number) {
   return (Math.atan2(x * h, -y * w) * 180) / Math.PI;
 }
 
-/** A gradient's color stops along its line, where 0 and 1 are its ends, and the color hint after each stop, if any. */
 type Line = { stops: { at: number; color: Color }[]; hints: (number | undefined)[]; legacy: boolean };
 
 const LEGACY_COLOR = /^(rgba?\(|hsla?\(|#|transparent$)/i;
 
-/**
- * Resolves stop and hint positions as CSS does. `positionOf` reads one position, such as `40%` or `12px`, and gives nothing for one
- * it cannot read, which leaves the whole gradient out instead of drawing a wrong one.
- */
 function lineOf(args: string[], positionOf: (v: string) => number | undefined): Line | undefined {
   const entries: { color?: Color; at?: number }[] = [];
   let legacy = true;
@@ -132,14 +136,12 @@ function lineOf(args: string[], positionOf: (v: string) => number | undefined): 
     for (const p of positions) entries.push({ color, at: p });
   }
 
-  // A hint sits between two stops.
   if (entries.some((e, i) => !e.color && !(entries[i - 1]?.color && entries[i + 1]?.color))) return;
   const stops = entries.filter((e) => e.color);
 
   if (stops.length < 2) return;
   stops[0].at ??= 0;
   stops[stops.length - 1].at ??= 1;
-  // A stop or hint placed before an earlier one sits on it.
   let floor = -Infinity;
 
   for (const e of entries) if (e.at !== undefined) floor = e.at = Math.max(e.at, floor);
@@ -149,15 +151,17 @@ function lineOf(args: string[], positionOf: (v: string) => number | undefined): 
     s.at = stops[i - 1].at! + (stops[next].at! - stops[i - 1].at!) / (next - i + 1);
   });
 
-  const hints = stops.map((s) => entries[entries.indexOf(s) + 1]).map((e) => (e && !e.color ? e.at : undefined));
+  const hints: (number | undefined)[] = [];
+
+  for (let i = 0; i < entries.length; i++) {
+    if (!entries[i].color) continue;
+    const next = entries[i + 1];
+    hints.push(next && !next.color ? next.at : undefined);
+  }
 
   return { stops: stops.map((s) => ({ at: s.at!, color: s.color! })), hints, legacy };
 }
 
-/**
- * The stops with each color hint replaced as Chromium replaces it: by nine stops on the CSS hint curve, packed toward the hint, so
- * the blend between them is straight. A hint at the midpoint changes nothing, and one on a stop takes that stop's far side.
- */
 function hintless({ stops, hints }: Line, method: Method): Line["stops"] {
   return stops.flatMap((s, i) => {
     const hint = hints[i],
@@ -186,8 +190,6 @@ function hintless({ stops, hints }: Line, method: Method): Line["stops"] {
   });
 }
 
-// Figma blends neighboring stops in straight, gamma-encoded sRGB. A CSS gradient blends elsewhere, so Figma gets extra stops until
-// every point of the gradient lands within one 8-bit step of the CSS color, premultiplied by alpha.
 const TOLERANCE = 1 / 255;
 const MAX_DEPTH = 10;
 const MAX_MARKS = 1024;
@@ -206,10 +208,6 @@ const off = (exact: RGBA, from: RGBA, to: RGBA, t: number) => {
 
 const sameColor = (a: RGBA, b: RGBA) => a.r === b.r && a.g === b.g && a.b === b.b && a.a === b.a;
 
-/**
- * Figma stops that draw `line` over `[0, extent]` of the gradient as CSS draws it: blended by `method`, eased by hints, repeated for
- * a `repeating-` gradient, and sharp where two stops share a position. Positions are fractions of `extent`.
- */
 function figmaStops(line: Line, method: Method, repeating: boolean, extent = 1): Stop[] | undefined {
   const stops = hintless(line, method);
   const [first, last] = [stops[0].at, stops[stops.length - 1].at];
@@ -225,7 +223,6 @@ function figmaStops(line: Line, method: Method, repeating: boolean, extent = 1):
   for (let k = repeating ? Math.floor(-last / period) : 0, n = 0; n < shifts; k++, n++)
     for (const s of stops) if (s.at + k * period > 0 && s.at + k * period < extent) marks.add(s.at + k * period);
 
-  /** The color function of the stretch of gradient around `x`, which no stop interrupts. */
   const pieceAt = (x: number): ((at: number) => Color) => {
     const shift = repeating ? Math.floor((x - first) / period) * period : 0;
     const local = x - shift;
@@ -259,7 +256,6 @@ function figmaStops(line: Line, method: Method, repeating: boolean, extent = 1):
       if (out.length > MAX_STOPS) return;
       const m = (a + b) / 2;
       const cm = at(m);
-      // Gamma curves climb steepest at their ends, so the checks reach close to both ends of the span.
       const far = PROBES.some((t) => off(t === 0.5 ? cm : at(a + (b - a) * t), ca, cb, t) > TOLERANCE);
 
       if (far && depth < MAX_DEPTH) {
@@ -275,12 +271,10 @@ function figmaStops(line: Line, method: Method, repeating: boolean, extent = 1):
     if (out.length > MAX_STOPS) return;
   }
 
-  // Figma holds the end colors past the first and last stops, so stops that only repeat them go.
   while (out.length > 2 && sameColor(out[0].color, out[1].color)) out.shift();
 
   while (out.length > 2 && sameColor(out[out.length - 1].color, out[out.length - 2].color)) out.pop();
 
-  // Figma's renderer uses an unstable float32 sort above ~16 stops and can swap equal-position hard stops; keep positions strictly increasing.
   const EPS = 1e-5;
 
   for (let i = 1; i < out.length; i++) {
@@ -299,14 +293,12 @@ const lengthIn = (v: string, length: number) => {
   if (m) return m[2] === "%" ? parseFloat(m[1]) / 100 : parseFloat(m[1]) / length;
 };
 
-/** A px or % length in px, a % taken of `size`. */
 const pxIn = (v: string, size: number) => {
   const f = lengthIn(v, 1);
 
   return f !== undefined && v.endsWith("%") ? f * size : f;
 };
 
-/** A gradient's Figma stops from the args after its configuration, each position read by `positionOf`, over `[0, extent]`. */
 type StopsOf = (args: string[], positionOf: (v: string) => number | undefined, extent?: number) => Stop[] | undefined;
 
 function linearOf(args: string[], w: number, h: number, stopsOf: StopsOf): LinearGradient | undefined {
@@ -337,13 +329,11 @@ function linearOf(args: string[], w: number, h: number, stopsOf: StopsOf): Linea
 
 const KEYWORD_AT = new Map(Object.entries({ left: 0, top: 0, center: 0.5, right: 1, bottom: 1 }));
 
-/** The center an `at <position>` names, in px from the box's top left. */
 function centerOf(position: string | undefined, w: number, h: number): [number, number] | undefined {
   const words = position?.split(/\s+/).filter(Boolean) ?? [];
 
   if (words.length > 2) return;
 
-  // A leading `top` or `bottom` names the y axis first. A lone keyword names its own axis, and the other axis centers.
   const [x = "center", y = "center"] = /^(top|bottom)$/.test(words[0] ?? "") ? [words[1], words[0]] : words;
 
   const along = (v: string, size: number) => {
@@ -358,7 +348,6 @@ function centerOf(position: string | undefined, w: number, h: number): [number, 
   return cx === undefined || cy === undefined ? undefined : [cx, cy];
 }
 
-/** The ellipse a `radial-gradient` ends on, as radii in px. Corner sizes keep the side sizes' proportions, as CSS does. */
 function radiiOf(size: string, [cx, cy]: [number, number], w: number, h: number): [number, number] | undefined {
   const words = size.split(/\s+/).filter(Boolean);
   const lengths = words.filter((v) => /\d/.test(v));
@@ -407,7 +396,6 @@ function radialOf(
   if (!center || !radii || !radii[0] || !radii[1]) return;
 
   const [cx, cy] = center;
-  // Figma holds the last color past the ending shape, but a repeating gradient keeps repeating out to the box's farthest corner.
   const corners = [0, w].flatMap((x) => [0, h].map((y) => Math.hypot((x - cx) / radii[0], (y - cy) / radii[1])));
   const extent = repeating ? Math.max(1, ...corners) : 1;
   const [rx, ry] = [radii[0] * extent, radii[1] * extent];
@@ -441,7 +429,6 @@ function conicOf(args: string[], w: number, h: number, stopsOf: StopsOf): Angula
   });
 
   if (!gradientStops) return;
-  // Figma sweeps clockwise from 3 o'clock, CSS from 12 o'clock, so the start turns back a quarter.
   const a = ((from - 90) * Math.PI) / 180;
   const [cx, cy] = center;
   const k = 1 / Math.max(w, h);
@@ -459,7 +446,6 @@ function conicOf(args: string[], w: number, h: number, stopsOf: StopsOf): Angula
 
 const INTERPOLATION = /(?:^|\s)in\s+([a-z0-9-]+)(?:\s+([a-z]+)\s+hue)?(?=\s|$)/;
 
-/** Resolves a CSS `background-size` and `background-position` layer to its pixel rectangle inside a `w × h` box. */
 function bgBoxOf(w: number, h: number, bgSize?: string, bgPos?: string): [number, number, number, number] {
   const size = bgSize?.trim().split(/\s+/).filter(Boolean) ?? [];
   const [rawW = "auto", rawH = "auto"] = size;
@@ -488,11 +474,6 @@ function bgBoxOf(w: number, h: number, bgSize?: string, bgPos?: string): [number
   return [offset(rawX, w, gw), offset(rawY, h, gh), gw, gh];
 }
 
-/**
- * A `linear-`, `radial-` or `conic-gradient()` layer, repeating or not, as a Figma gradient paint, or nothing for one it cannot
- * draw. Its stops blend the way CSS blends them: in the space an `in` clause names, else sRGB when every stop is a legacy color and
- * oklab otherwise. Optional `bgSize` and `bgPos` place the gradient inside a sub-rectangle of the `w × h` box.
- */
 export function gradientOf(
   layer: string,
   w: number,
@@ -541,7 +522,7 @@ export function gradientOf(
   };
 }
 
-export type ShadowSpec = {
+type ShadowSpec = {
   type: "DROP_SHADOW" | "INNER_SHADOW";
   color: RGBA;
   x: number;
@@ -550,7 +531,6 @@ export type ShadowSpec = {
   spread: number;
 };
 
-/** Every layer of a `box-shadow`, outer and inset, or none when any layer cannot be read, so a shadow is never drawn half. */
 export function shadowsOf(css: string): ShadowSpec[] {
   if (!css || css === "none") return [];
   const out: ShadowSpec[] = [];
@@ -571,14 +551,7 @@ export function shadowsOf(css: string): ShadowSpec[] {
   return out;
 }
 
-/** A single outer shadow, the shape 0.2's elevations held. */
-export function shadowOf(css: string): { color: RGBA; y: number; radius: number } | undefined {
-  const [only, ...more] = shadowsOf(css);
-
-  if (only?.type === "DROP_SHADOW" && !more.length) return { color: only.color, y: only.y, radius: only.radius };
-}
-
-export type BlendMode =
+type BlendMode =
   | "MULTIPLY"
   | "SCREEN"
   | "OVERLAY"
@@ -619,10 +592,8 @@ const BLEND_MODES = new Map<string, BlendMode>(
   } as const),
 );
 
-/** Figma's blend mode for a CSS `mix-blend-mode`, or nothing for `normal` and modes Figma lacks. */
 export const blendModeOf = (css?: string) => (css ? BLEND_MODES.get(css) : undefined);
 
-/** The radius of a `filter: blur()`, in px, or nothing when the filter has none. */
 export const blurOf = (filter?: string) => {
   const m = filter?.match(/blur\(([\d.]+)px\)/);
 
@@ -631,7 +602,6 @@ export const blurOf = (filter?: string) => {
 
 const FILTER_FN = /[\w-]+\([^)]*\)/g;
 
-/** What of an element's CSS Figma draws only roughly or not at all, one note per property, for a Dev Mode annotation. */
 export function approximations(el: Pick<El, "style" | "box">) {
   const s = el.style;
   const notes: string[] = [];
@@ -665,4 +635,53 @@ export function approximations(el: Pick<El, "style" | "box">) {
     notes.push(`transform: ${s.transform} (scale and skew dropped)`);
 
   return notes;
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+const round4 = (n: number) => Math.round(n * 1e4) / 1e4;
+
+export function cssGradientAngle(
+  transform: readonly (readonly number[])[],
+  width: number,
+  height: number,
+): number | undefined {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return undefined;
+
+  if (transform.length !== 2 || transform[0]?.length !== 3 || transform[1]?.length !== 3) return undefined;
+  const [a, b] = transform[0];
+
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return undefined;
+  const dx = a / width;
+  const dy = b / height;
+
+  if (dx === 0 && dy === 0) return undefined;
+  const deg = (Math.atan2(dx, -dy) * 180) / Math.PI;
+  const rounded = round2(((deg % 360) + 360) % 360);
+
+  return rounded === 360 ? 0 : rounded;
+}
+
+export function cssCropTransform(
+  transform: readonly (readonly number[])[],
+  size?: readonly [number, number],
+): string | undefined {
+  if (transform.length !== 2 || transform[0]?.length !== 3 || transform[1]?.length !== 3) return undefined;
+  const [[a, b, c], [d, e, f]] = transform;
+
+  if (![a, b, c, d, e, f].every(Number.isFinite)) return undefined;
+  const det = a * e - b * d;
+
+  if (!Number.isFinite(det) || Math.abs(det) < 1e-9) return undefined;
+  const [i11, i12, i21, i22] = [e / det, -b / det, -d / det, a / det];
+  const tx = round4(-(i11 * c + i12 * f) * 100);
+  const ty = round4(-(i21 * c + i22 * f) * 100);
+  const translate = `translate(${tx}%, ${ty}%)`;
+
+  if (b === 0 && d === 0) return `${translate} scale(${round4(i11)}, ${round4(i22)})`;
+
+  if (!size || size[0] <= 0 || size[1] <= 0 || !Number.isFinite(size[0]) || !Number.isFinite(size[1])) return undefined;
+  const ratio = size[0] / size[1];
+  const m = [i11, i21 / ratio, i12 * ratio, i22].map(round4).join(", ");
+
+  return `${translate} matrix(${m}, 0, 0)`;
 }

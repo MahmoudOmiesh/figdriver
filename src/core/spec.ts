@@ -6,13 +6,40 @@ export type { ComponentRule, ImportSpec, Match } from "./types";
 
 export type Assigned = { rule: ComponentRule; value: string };
 
-const mainsOf = (occ: (Assigned & { el: El })[]) => {
-  const mains = new Map<string, El>();
+function booleanCoverage(el: El, rule: ComponentRule): number {
+  const preds = Object.values(rule.booleans ?? {});
 
-  for (const { el, value } of occ) if (!mains.has(value)) mains.set(value, el);
+  if (!preds.length) return 0;
+  let hits = 0;
+
+  for (const pred of preds) {
+    let matched = false;
+    walk(el, (d, p) => {
+      if (d !== el && !matched && pred(d, p)) matched = true;
+    });
+
+    if (matched) hits++;
+  }
+
+  return hits;
+}
+
+function mainsOf(occ: (Assigned & { el: El })[], rule: ComponentRule) {
+  const mains = new Map<string, El>();
+  const best = new Map<string, number>();
+
+  for (const { el, value } of occ) {
+    const score = booleanCoverage(el, rule);
+    const prev = best.get(value);
+
+    if (prev === undefined || score > prev) {
+      mains.set(value, el);
+      best.set(value, score);
+    }
+  }
 
   return mains;
-};
+}
 
 export function assignRules(spec: ImportSpec, root: El) {
   if (!spec.name.trim())
@@ -21,7 +48,6 @@ export function assignRules(spec: ImportSpec, root: El) {
     );
   const sectionRules: ComponentRule[] = spec.sections.map((s) => ({ name: `Section/${s.name}`, match: s.match }));
   const rules = [...spec.components, ...sectionRules];
-  // A rerun moves what a person built from the old output to the new part of the same name, so two parts must never share one.
   const names = rules.map((r) => r.name);
   const twice = names.filter((name, i) => names.indexOf(name) !== i);
 
@@ -37,7 +63,10 @@ export function assignRules(spec: ImportSpec, root: El) {
     if (!rule) return;
     const a = { rule, value: rule.variant?.value(el) ?? "" };
     assignments.set(el, a);
-    occurrences.set(rule, [...(occurrences.get(rule) ?? []), { ...a, el }]);
+    const list = occurrences.get(rule);
+
+    if (list) list.push({ ...a, el });
+    else occurrences.set(rule, [{ ...a, el }]);
   });
 
   const warnings = rules.flatMap((r) =>
@@ -58,13 +87,15 @@ export function assignRules(spec: ImportSpec, root: El) {
     );
   }
 
-  // A main is built before the instances inside it, so a rule whose main holds itself, directly or through another rule, never finishes.
   const inside = new Map<ComponentRule, Map<ComponentRule, string>>();
+  const mains = new Map<ComponentRule, Map<string, El>>();
 
   for (const [rule, occ] of occurrences) {
     const held = new Map<ComponentRule, string>();
+    const ruleMains = mainsOf(occ, rule);
+    mains.set(rule, ruleMains);
 
-    for (const el of mainsOf(occ).values()) {
+    for (const el of ruleMains.values()) {
       walk(el, (d) => {
         const a = assignments.get(d);
 
@@ -107,7 +138,7 @@ export function assignRules(spec: ImportSpec, root: El) {
     assignments,
     occurrences,
     warnings,
-    mains: new Map([...occurrences].map(([rule, occ]) => [rule, mainsOf(occ)])),
+    mains,
   };
 }
 

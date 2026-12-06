@@ -44,15 +44,15 @@
     }
   },
   "publishConfig": {
-    "access": "public",
-    "provenance": true
+    "access": "public"
   },
   "scripts": {
     "figdriver": "bun cli/main.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.core.json && tsc --noEmit -p tsconfig.page.json && tsc --noEmit -p tsconfig.cli.json && tsc --noEmit -p tsconfig.dev.json",
     "lint": "oxlint",
-    "format": "oxfmt",
+    "format": "oxlint --fix && oxfmt",
     "check": "bun run typecheck && oxlint && oxfmt --check && bun test",
+    "gradients": "bun scripts/gradients.ts",
     "pin": "bun scripts/pin.ts",
     "e2e": "bun scripts/e2e.ts",
     "prepack": "esbuild cli/main.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=dist/cli.js",

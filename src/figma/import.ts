@@ -22,10 +22,6 @@ import { own, write } from "./owned";
 import { run, type Hook, type Options } from "./rerun";
 import { insideInstance } from "./review";
 
-export type { ComponentRule, ImportSpec, Match } from "../core/spec";
-
-export type { El } from "../core/snapshot";
-
 declare const IS_PLUGIN: boolean | undefined;
 
 type Variant = { comp: ComponentNode; el: El; paths: Map<string, number[]> };
@@ -69,7 +65,6 @@ const boxKey = ({ style: s, ...el }: El) =>
     el.vars,
   ]);
 
-// Sizing modes first: a hugging frame would undo a resize made before it turns FIXED.
 function size(node: FrameNode | ComponentNode | InstanceNode | RectangleNode, el: El, w: Place["w"], h: Place["h"]) {
   node.layoutSizingHorizontal = w;
   node.layoutSizingVertical = h;
@@ -116,8 +111,6 @@ function place(node: Built, el: El, layout: Layout) {
   if (layout.rotation && "rotation" in node) node.rotation = layout.rotation;
 }
 
-// Absolute children move in the layer list without reflowing their siblings, and so does every child of a grid, which stays in its cell.
-// `nodes` are the children built for `children`, in the same order, whatever order the frame lists them in.
 function reorderChildren(f: FrameNode | ComponentNode, children: El[], nodes: SceneNode[]) {
   const grid = f.layoutMode === "GRID";
   const movable = (i: number) => grid || ("layoutPositioning" in nodes[i] && nodes[i].layoutPositioning === "ABSOLUTE");
@@ -166,7 +159,6 @@ function layoutComponentsPage(parent: BaseNode & ChildrenMixin, groups: Record<s
   return sections;
 }
 
-// A shared INSTANCE_SWAP property shows one icon in every variant, so an icon layer whose icon differs between variants stays unbound.
 function exposeProperties(
   rule: ComponentRule,
   owner: ComponentNode | ComponentSetNode,
@@ -210,7 +202,6 @@ function exposeProperties(
 
   for (const { n, name, id } of layers) {
     if (n.type === "TEXT") {
-      // Setting a TEXT property rewrites the whole layer in one style, so a mixed-style layer keeps its ranges unbound.
       if (n.getStyledTextSegments(["fills", "textStyleId", "textDecoration"]).length > 1) continue;
       const key = keys.get(id) ?? owner.addComponentProperty(name, "TEXT", text[name] ?? n.characters);
       n.componentPropertyReferences = { characters: key };
@@ -236,7 +227,6 @@ function exposeProperties(
   }
 }
 
-/** A BOOLEAN property per `booleans` entry, wired to the visibility of every layer of the mains it matches. */
 function exposeBooleans(
   rule: ComponentRule,
   owner: ComponentNode | ComponentSetNode,
@@ -295,7 +285,6 @@ async function linkScreens(
   }
 
   figma.currentPage.flowStartingPoints = [{ nodeId: pages[0].id, name: specName }];
-  // A rerun removes only the flows it finds tagged so, and leaves a person's flows alone.
   write(pages[0], "flow", specName);
 }
 
@@ -311,7 +300,6 @@ function arrangeCanvas(
   warnings: Set<string>,
 ) {
   let x = Math.max(0, ...others.map((n) => n.x + n.width)) + 400;
-  // A Make embed is the source of its own rebuild, so the rebuild takes its place. Any other page lands beside what the file holds.
   const replace = spec.replace ?? spec.snapshot.url.includes(".figma.site");
 
   const source =
@@ -402,7 +390,6 @@ function arrangeCanvas(
       ...Object.fromEntries(libraryRules.map((r) => [r.name, [resolved.get(r)!.node]])),
     });
 
-    // A group whose mains mostly came from dark backdrops is shown on the darkest of them, so light-on-dark components stay legible.
     for (const group of groups) {
       const rule = libraryRules.find((r) => r.name === group.name);
 
@@ -468,8 +455,12 @@ function buildImportSummary(
 async function loadFontMatcher() {
   const styles = new Map<string, string[]>();
 
-  for (const { fontName } of await figma.listAvailableFontsAsync())
-    styles.set(fontName.family, [...(styles.get(fontName.family) ?? []), fontName.style]);
+  for (const { fontName } of await figma.listAvailableFontsAsync()) {
+    const list = styles.get(fontName.family);
+
+    if (list) list.push(fontName.style);
+    else styles.set(fontName.family, [fontName.style]);
+  }
 
   const squash = (s: string) => s.replace(/\s/g, "").toLowerCase();
 
@@ -539,7 +530,6 @@ async function importInto(
 
   async function textNode(el: TextEl, parent: El | undefined, scope: Scope) {
     const t = figma.createText();
-    // Set in the first run's text style font, which is loaded, before the runs take their styles.
     const first = foundations.theme.textStyles[foundations.textStyleNames.get(typeKey(el.runs[0]))!];
     t.fontName = { family: first.family ?? font, style: first.style };
     t.characters = textOf(el);
@@ -587,7 +577,6 @@ async function importInto(
     f.clipsContent = /hidden|clip/.test(el.style.overflow);
     const container = layout.container!;
     kit.applyContainer(f, container);
-    // Children may FILL, which a hugging parent would refuse. The caller sets the final sizing.
     size(f, el, "FIXED", "FIXED");
     const self: Parent = { el, container, w: layout.place.w, h: layout.place.h };
     const nodes: SceneNode[] = [];
@@ -637,7 +626,6 @@ async function importInto(
     return { node, layout };
   }
 
-  // Dev Mode shows a layer's annotations, so a developer sees where it came from and what Figma could not draw.
   function annotate(node: Built, el: El) {
     if (!("annotations" in node) || el.tag.startsWith("#")) return;
     const label = [`From \`${selectorOf(el)}\``, ...approximations(el).map((n) => `- ${n}`)].join("\n");
@@ -687,7 +675,6 @@ async function importInto(
 
     if (!rule.variant && rule.description) node.description = rule.description;
 
-    // The element a layer of a main was built from, and its parent, for the rule's boolean matches.
     const elOf = (n: SceneNode) => {
       const v = [...variants.values()].find((x) => x.paths.has(n.id));
       const path = v?.paths.get(n.id);
@@ -714,7 +701,6 @@ async function importInto(
     if (n.type === "TEXT" && s.kind === "text" && w.kind === "text") {
       const key = n.componentPropertyReferences?.characters;
 
-      // Against the node, not the main's occurrence: a shared TEXT property gives every variant the first variant's text.
       if (n.characters !== textOf(w)) {
         if (key) owner.setProperties({ [key]: textOf(w) });
         else n.characters = textOf(w);
@@ -733,7 +719,6 @@ async function importInto(
     const comp = s.kind === "svg" && w.kind === "svg" ? kit.iconComponent(w) : undefined;
 
     if (n.type === "INSTANCE" && comp && s.kind === "svg" && w.kind === "svg") {
-      // Against the node, for the same reason as text: a shared INSTANCE_SWAP property resets every variant's icon.
       const swap = (await n.getMainComponentAsync())?.id !== comp.id;
 
       if (swap) {
@@ -766,7 +751,6 @@ async function importInto(
   }
 
   async function override(inst: InstanceNode, main: El, shown: El, want: El, paths: Map<string, number[]>) {
-    // A frame main is the instance itself. Other mains wrap their element, which the walk below reaches at path [].
     if (shown.kind === "frame") await restyle(inst, shown, want);
     const optional = optionalIn(assignments.get(want)?.rule);
 
@@ -774,7 +758,6 @@ async function importInto(
       const path = paths.get(mainIdOf(n.id));
       const w = path && counterpart(main, want, path, optional);
 
-      // An optional layer this occurrence leaves out is hidden, through its BOOLEAN property when it has one.
       if (path && !w) {
         const key = n.componentPropertyReferences?.visible;
 
@@ -854,7 +837,6 @@ async function importInto(
       });
 
       write(node, "box", JSON.stringify(el.box));
-      // Parity composites the section's clear parts over this color, the one the section sat on in the page.
       const under = kit.backdropOf(el) ?? background.find((p): p is SolidPaint => p.type === "SOLID");
 
       if (under) write(node, "bg", hexOf(under.color));
@@ -889,7 +871,6 @@ async function importInto(
 
   if (spec.slides) await slidesOf(sectionEls);
 
-  // Figma Slides holds slides in its own grid, outside the canvas a rerun replaces, so a rerun adds a fresh set.
   async function slidesOf(els: typeof sectionEls) {
     if (figma.editorType !== "slides" || !("createSlide" in figma)) {
       warnings.add("The spec asks for slides, but this is not a Figma Slides file, so no slides were made.");
@@ -924,11 +905,10 @@ async function importInto(
 type Slot = Omit<Options, "hook"> & { calls: (() => Promise<Imported>)[] };
 
 export function importDesign(spec: ImportSpec) {
-  // SAFETY: `figdriver run` sets figdriverImport, and `bun run e2e` sets figdriverHook, in these shapes. Either may be unset.
+  // SAFETY: `figdriver import run` sets figdriverImport, and `bun run e2e` sets figdriverHook, in these shapes. Either may be unset.
   const holder = globalThis as { figdriverImport?: Slot; figdriverHook?: Hook };
   const slot = holder.figdriverImport;
 
-  // Read when the run starts, so a spec that cannot build rejects it before the file changes.
   const start = async (options: Options) => {
     const root = normalize(spec.snapshot.root);
     const rules = assignRules(spec, root);

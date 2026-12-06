@@ -41,10 +41,12 @@ npx figdriver doctor
 
 ```bash
 npx figdriver find --type INSTANCE --component Button --all-pages
+npx figdriver inspect --node 1:23 --compact --json
 npx figdriver inspect --node 1:23 --include prototype,handoff
 npx figdriver tokens export tokens.css --collection Brand
 npx figdriver eval -e 'await fd.replaceText("1:23", "Ship calmer", { replace: "Ship" })'
 npx figdriver export out/frame.png 1:23
+npx figdriver export out/assets 1:23 --images
 npx figdriver parity 1:23 ref.png --max-mismatch 2
 ```
 
@@ -52,18 +54,18 @@ Commands that accept `--json` print one JSON object on stdout, typed in [cli/res
 
 ## Commands
 
-| Group        | Command   | Does                                                                    |
-| ------------ | --------- | ----------------------------------------------------------------------- |
-| Connect      | `browser` | `open`, `tabs`, `close`, `stop`, `screenshot` for the debugging browser |
-|              | `doctor`  | Checks browser, file access, capabilities, active users, write lock     |
-| Read, tokens | `find`    | Searches layers by name, type, text, or component                       |
-|              | `inspect` | Prints the file inventory or a node's layer tree                        |
-|              | `tokens`  | `export`, `import` variables as CSS, Tailwind `@theme`, or DTCG JSON    |
-| Edit, verify | `eval`    | Runs Plugin API JS or TS with global `fd` helpers                       |
-|              | `export`  | Writes nodes, a selection, a page, or built screens as PNG/SVG/PDF/JPG  |
-|              | `parity`  | Diffs a node against a reference PNG                                    |
-|              | `audit`   | Checks a page for text styles, bound colors, and layout issues          |
-| Web to Figma | `import`  | `capture`, `outline`, `run`, `audit`, `parity`, `plugin`                |
+| Group        | Command   | Does                                                                                       |
+| ------------ | --------- | ------------------------------------------------------------------------------------------ |
+| Connect      | `browser` | `open`, `tabs`, `close`, `stop`, `screenshot` for the debugging browser                    |
+|              | `doctor`  | Checks browser, file access, capabilities, active users, write lock                        |
+| Read, tokens | `find`    | Searches layers by name, type, text, or component                                          |
+|              | `inspect` | Prints the file inventory, a node's layer tree, or deduplicated `--compact` design context |
+|              | `tokens`  | `export`, `import` variables as CSS, Tailwind `@theme`, or DTCG JSON                       |
+| Edit, verify | `eval`    | Runs Plugin API JS or TS with global `fd` helpers                                          |
+|              | `export`  | Writes nodes/screens as PNG/SVG/PDF/JPG, or extracts raw `--images` fills                  |
+|              | `parity`  | Diffs a node against a reference PNG                                                       |
+|              | `audit`   | Checks a page for text styles, bound colors, and layout issues                             |
+| Web to Figma | `import`  | `capture`, `outline`, `run`, `audit`, `parity`, `plugin`                                   |
 
 Run `npx figdriver <command> --help` for flags and examples.
 

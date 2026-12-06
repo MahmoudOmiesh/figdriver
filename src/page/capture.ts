@@ -19,7 +19,6 @@ import {
 
 declare global {
   interface HTMLMediaElement {
-    /** Chromium's live stream of what the element plays. */
     captureStream(): MediaStream;
   }
 }
@@ -30,7 +29,6 @@ const transparent = (c: string) => (parseColor(c)?.a ?? 1) === 0;
 const PHRASING = /^(EM|STRONG|SPAN|B|I|SMALL|MARK|SUB|SUP|CODE|U|S)$/;
 const BG_URL = /url\("?([^")]+)"?\)/g;
 
-/** Color and style of the first side that draws, since a one-sided border leaves the others at currentColor. */
 function borderPaint(cs: CSSStyleDeclaration) {
   const side = (["Top", "Right", "Bottom", "Left"] as const).find((s) => px(cs[`border${s}Width`]) > 0) ?? "Top";
 
@@ -110,7 +108,6 @@ const inlineStyle = (parent: Style): Style => ({
   mixBlendMode: undefined,
 });
 
-/** `at` is the element the text sits in, for the link around it. */
 function runOf(text: string, cs: CSSStyleDeclaration, at?: Element | null): Run {
   const size = px(cs.fontSize);
   const link = at?.closest("a[href]");
@@ -170,7 +167,6 @@ function pseudoOf(cs: CSSStyleDeclaration, which: Pseudo["which"], box: Box, hos
   return { which, flow, style, box: [round(at[0]), round(at[1]), w, h] };
 }
 
-/** An element that draws pixels instead of boxes, captured as an image. */
 const isPicture = (e: Element) =>
   e instanceof HTMLImageElement || e instanceof HTMLCanvasElement || e instanceof HTMLVideoElement;
 
@@ -180,10 +176,6 @@ const isVisible = (e: Element, cs: CSSStyleDeclaration) =>
   px(cs.opacity) > 0 &&
   (e.getClientRects().length > 0 || cs.display === "contents" || cs.position === "absolute" || cs.position === "fixed");
 
-/**
- * Text that paints nothing itself: plain text, <br>, and unpainted inline or phrasing elements around them.
- * A flex or grid container only qualifies with bare text, because its element children are layout items.
- */
 function isTextLeaf(e: Element): boolean {
   const layout = /flex|grid/.test(getComputedStyle(e).display);
 
@@ -282,7 +274,6 @@ function measureFieldText(
   ];
 
   if (e instanceof HTMLTextAreaElement) {
-    // A textarea wraps from its top padding, so measure the wrapped height in a hidden copy at the same width and font.
     const mirror = document.createElement("div");
     Object.assign(mirror.style, {
       position: "absolute",
@@ -325,7 +316,6 @@ function serializeSvg(e: SVGSVGElement, box: Box, cs: CSSStyleDeclaration) {
   return clone.outerHTML.replace(/currentColor/g, cs.color);
 }
 
-/** Resolves once `e` fires `ready` or `error`, or after 8s. */
 const settled = (e: HTMLElement, ready: string) =>
   new Promise<void>((resolve) => {
     const done = () => {
@@ -344,7 +334,6 @@ async function waitForPageMedia() {
   for (const img of document.images) img.loading = "eager";
   await Promise.all([
     ...[...document.images].flatMap((i) => (i.complete && i.naturalWidth ? [] : [settled(i, "load")])),
-    // A background video autoplays, and its first frame is what the page shows.
     ...[...document.querySelectorAll("video")].flatMap((v) =>
       v.autoplay && v.readyState < HTMLMediaElement.HAVE_CURRENT_DATA ? [settled(v, "loadeddata")] : [],
     ),
@@ -353,44 +342,41 @@ async function waitForPageMedia() {
   scrollTo(0, 0);
 }
 
+function eachAccessibleSheet(visit: (rules: CSSRuleList) => void) {
+  for (const sheet of document.styleSheets) {
+    try {
+      visit(sheet.cssRules);
+    } catch {
+      continue;
+    }
+  }
+}
+
+function addCustomProps(target: Record<string, string>, style: CSSStyleDeclaration) {
+  for (const p of style)
+    if (p.startsWith("--") && !p.startsWith("--tw")) target[p.slice(2)] = style.getPropertyValue(p).trim();
+}
+
 function collectRootTokens() {
   const tokens: Record<string, string> = {};
 
-  for (const sheet of document.styleSheets) {
-    let rules: CSSRuleList;
-
-    try {
-      rules = sheet.cssRules;
-    } catch {
-      continue; // Cross-origin sheets, such as web font CSS, refuse reads and hold no tokens of the page's own.
-    }
-
+  eachAccessibleSheet((rules) => {
     for (const rule of rules) {
-      if (!(rule instanceof CSSStyleRule) || !rule.selectorText.startsWith(":root")) continue;
-
-      for (const p of rule.style)
-        if (p.startsWith("--") && !p.startsWith("--tw")) tokens[p.slice(2)] = rule.style.getPropertyValue(p).trim();
+      if (rule instanceof CSSStyleRule && rule.selectorText.startsWith(":root")) addCustomProps(tokens, rule.style);
     }
-  }
+  });
 
   return tokens;
 }
 
 const THEME_SELECTOR = /^(?::root|html|body)?(?:\[data-theme=["']?([\w-]+)["']?\]|\.(dark))$/;
 
-/**
- * Token overrides by color mode: `[data-theme="x"]` and `.dark` rules, and `:root` rules inside `prefers-color-scheme: dark`. The page's
- * `:root` tokens are the light mode, so a `light` theme adds nothing.
- */
 function collectThemes() {
   const themes: Record<string, Record<string, string>> = {};
 
   const add = (theme: string, style: CSSStyleDeclaration) => {
     if (/^light$/i.test(theme)) return;
-    const mode = (themes[titleCase(theme)] ??= {});
-
-    for (const p of style)
-      if (p.startsWith("--") && !p.startsWith("--tw")) mode[p.slice(2)] = style.getPropertyValue(p).trim();
+    addCustomProps((themes[titleCase(theme)] ??= {}), style);
   };
 
   const visit = (rules: CSSRuleList, dark: boolean) => {
@@ -407,13 +393,7 @@ function collectThemes() {
     }
   };
 
-  for (const sheet of document.styleSheets) {
-    try {
-      visit(sheet.cssRules, false);
-    } catch {
-      continue; // Cross-origin sheets refuse reads, as in collectRootTokens.
-    }
-  }
+  eachAccessibleSheet((rules) => visit(rules, false));
 
   return themes;
 }
@@ -423,18 +403,12 @@ const collectBgImages = (bgImage: string, assetName: (url: string) => string) =>
 
 type Raster = { blob: Blob; size: [number, number] };
 
-/**
- * Where an asset comes from: `url` names it in the snapshot and in warnings, and `read` gives its bytes, or nothing when there is
- * nothing to add, such as a clip of a canvas that never moves.
- */
 type Source = { url: string; read: () => Promise<Raster | undefined>; retryWithMotion?: boolean };
 
-/** Videos, canvas clips, and stills deferred until motion is back on, read in a second step by `designClips()`. */
 const clips = new Map<string, Source>();
 
 class BlankCanvasError extends Error {}
 
-/** Reads every source at once, so recorded clips overlap instead of adding up. */
 async function fetchAssets(sources: Map<string, Source>, deferBlank = false) {
   const assets: Record<string, Asset> = {};
   const bytes: Record<string, string> = {};
@@ -492,10 +466,6 @@ async function capture(): Promise<Capture> {
   const clipForStill = new Map<string, string>();
   const takenAssetNames = new Set<string>();
 
-  /**
-   * The asset name for `key`, a URL or a canvas or video element, made once so the second walk in recordVars reuses it. A clip
-   * waits for `designClips()`.
-   */
   const nameOf = (key: string | Element, slug: string, source: Source, into = sources, registry = named) => {
     const known = registry.get(key);
 
@@ -510,12 +480,10 @@ async function capture(): Promise<Capture> {
 
   const assetName = (url: string) => nameOf(url, url, { url, read: () => imageOf(url) });
 
-  /** The still an image shows, and for a video or a canvas the video Figma can play in its place. */
   const pictureOf = (e: HTMLImageElement | HTMLCanvasElement | HTMLVideoElement, selector: string) => {
     if (e instanceof HTMLImageElement) return { image: assetName(e.currentSrc) };
     const tag = e.tagName.toLowerCase();
 
-    // A video with no frame loaded yet shows its poster.
     const image =
       e instanceof HTMLVideoElement && e.readyState < HTMLMediaElement.HAVE_CURRENT_DATA && e.poster
         ? assetName(e.poster)
@@ -605,7 +573,6 @@ async function capture(): Promise<Capture> {
 
           if (bare) return { ...base, kind: "text", runs, content };
 
-          // Keep text + <br>/phrasing as one text child inside painted or padded containers so grids and flex boxes never collide on split text nodes.
           const text: El = {
             kind: "text",
             tag: "#text",
@@ -656,14 +623,12 @@ async function capture(): Promise<Capture> {
   recordVars(root, Object.keys(tokens), () => captureElement(document.body)!);
   const { assets, bytes, skipped } = await fetchAssets(sources, true);
 
-  // Drop queued clips whose still permanently failed, so Phase 2 never records orphan videos.
   for (const [video, still] of clipForStill) if (!assets[still] && !clips.has(still)) clips.delete(video);
 
   const snapshot = {
     url: location.href,
     viewport: [innerWidth, document.documentElement.scrollHeight] satisfies [number, number],
     tokens,
-    // A clip or motion-deferred still stays for now: the CLI drops the ones `designClips()` cannot read.
     root: withoutImages(root, (name) => !assets[name] && !clips.has(name)),
     assets,
     themes: Object.keys(themes).length ? themes : undefined,
@@ -689,7 +654,12 @@ function recordVars(root: El, names: string[], walk: () => El) {
     probe.style.color = /^(inherit|initial|unset|revert|revert-layer|currentcolor)$/i.test(value) ? "" : value;
     const color = getComputedStyle(probe).color;
 
-    if (probe.style.color && !/rgba|\//.test(color)) byValue.set(color, [...(byValue.get(color) ?? []), name]);
+    if (probe.style.color && !/rgba|\//.test(color)) {
+      const list = byValue.get(color);
+
+      if (list) list.push(name);
+      else byValue.set(color, [name]);
+    }
   }
 
   probe.remove();
@@ -702,7 +672,6 @@ function recordVars(root: El, names: string[], walk: () => El) {
   const style = document.documentElement.style;
   const saved = shared.map((n) => [style.getPropertyValue(`--${n}`), style.getPropertyPriority(`--${n}`)] as const);
 
-  // Without transitions, so the probe colors apply at once and the real ones come back without animating from them.
   const still = document.head.appendChild(
     Object.assign(document.createElement("style"), {
       textContent: "*, ::before, ::after { transition: none !important; }",
@@ -785,10 +754,6 @@ const pngOf = async (canvas: HTMLCanvasElement) => {
 const sizeOf = (e: HTMLCanvasElement | HTMLVideoElement): [number, number] =>
   e instanceof HTMLVideoElement ? [e.videoWidth, e.videoHeight] : [e.width, e.height];
 
-/**
- * A copy of what a canvas or video shows now. A WebGL canvas clears after each frame it shows, so the copy happens in a frame
- * callback, which runs after the page's own callback has drawn the next frame.
- */
 async function frameOf(e: HTMLCanvasElement | HTMLVideoElement) {
   const size = sizeOf(e);
 
@@ -797,7 +762,6 @@ async function frameOf(e: HTMLCanvasElement | HTMLVideoElement) {
   const context = copy.getContext("2d", { willReadFrequently: true })!;
 
   await new Promise<void>((done) => {
-    // A tab in the background runs no frame callbacks, so copy anyway after a second.
     const timer = setTimeout(draw, 1000);
     const frame = requestAnimationFrame(draw);
 
@@ -812,7 +776,6 @@ async function frameOf(e: HTMLCanvasElement | HTMLVideoElement) {
   return { copy, data: context.getImageData(0, 0, size[0], size[1]).data };
 }
 
-/** What a canvas or video shows now, as a PNG. */
 async function pixelsOf(e: HTMLCanvasElement | HTMLVideoElement): Promise<Raster> {
   const { copy, data } = await frameOf(e);
 
@@ -824,7 +787,6 @@ async function pixelsOf(e: HTMLCanvasElement | HTMLVideoElement): Promise<Raster
   return { blob: await pngOf(copy), size: sizeOf(e) };
 }
 
-/** A canvas or video's still frame, falling back to a video's poster when the video is cross-origin and cannot be read back. */
 async function stillOf(e: HTMLCanvasElement | HTMLVideoElement): Promise<Raster> {
   try {
     return await pixelsOf(e);
@@ -838,7 +800,6 @@ async function stillOf(e: HTMLCanvasElement | HTMLVideoElement): Promise<Raster>
   }
 }
 
-// A clip long enough to show a loop or a drift, at a bitrate that keeps it a few MB, since a design bundles its videos.
 const CLIP_SECONDS = 5;
 const MAX_VIDEO_MB = 8;
 const RECORDER_MIMES = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"];
@@ -854,7 +815,6 @@ const checkVideoSize = (bytes: number) => {
     throw new Error(`it is ${Math.round(bytes / 2 ** 20)} MB, over the ${MAX_VIDEO_MB} MB a design bundles`);
 };
 
-/** `stream` recorded for CLIP_SECONDS as WebM, which Figma plays. */
 async function recorded(stream: MediaStream) {
   try {
     const mimeType = RECORDER_MIMES.find((m) => MediaRecorder.isTypeSupported(m));
@@ -887,7 +847,6 @@ async function recorded(stream: MediaStream) {
   }
 }
 
-/** The solid color behind `e`: its own or nearest ancestor background that paints, else the white a page starts on. */
 function backdropOf(e: Element) {
   for (let at: Element | null = e; at; at = at.parentElement) {
     const bg = getComputedStyle(at).backgroundColor;
@@ -898,10 +857,6 @@ function backdropOf(e: Element) {
   return "white";
 }
 
-/**
- * A clip of a canvas that moves, which two frames a quarter second apart show. Nothing for a canvas that holds still. Figma may drop
- * a video's alpha, so a canvas with clear pixels records over the color behind it, as the page shows it.
- */
 async function clipOf(c: HTMLCanvasElement): Promise<Raster | undefined> {
   const before = (await frameOf(c)).data;
   await new Promise((done) => setTimeout(done, 250));
@@ -948,10 +903,6 @@ function videoMimeOf(response: Response, url: string) {
   return ext ? VIDEO_EXT_MIMES.get(ext) : undefined;
 }
 
-/**
- * The video a `<video>` plays: its own file when the page can fetch one Figma reads, else a clip recorded as it plays, such as a
- * stream. Nothing for a paused video whose file the page cannot fetch.
- */
 async function videoOf(v: HTMLVideoElement): Promise<Raster | undefined> {
   const [vw, vh] = sizeOf(v);
   const size: [number, number] = vw && vh ? [vw, vh] : [Math.round(v.clientWidth), Math.round(v.clientHeight)];

@@ -4,7 +4,6 @@ import type { Snapshot } from "../../src/core/snapshot";
 import { buildDesign } from "../bundle";
 import { runCapture } from "../capture";
 import type { Session } from "../cdp";
-import { write } from "../fs";
 import { outline } from "../outline";
 import { runParity } from "../parity";
 import type {
@@ -16,24 +15,13 @@ import type {
   PluginResult,
   RunResult,
 } from "../result";
-import {
-  exportScreens,
-  inspect,
-  pageSourceLabel,
-  pageSourceOf,
-  reportAudit,
-  target,
-  usersAre,
-  withFigma,
-  withWrite,
-  type CommonFlags,
-} from "../session";
-import { auditReport, maxMismatchOf, Problem } from "../shared";
+import { inspect, pageSourceLabel, pageSourceOf, target, withFigma, withWrite, type CommonFlags } from "../session";
+import { maxMismatchOf, Problem, usersAre, write } from "../shared";
 import { fileKeyOf, parseNodeId } from "../target";
+import { auditReport, exportScreens, reportAudit } from "./verify";
 
 const DEFAULT_RUN_TIMEOUT = 900;
 
-// Starts the single run queued by the spec so a spec calling importDesign zero or multiple times writes nothing.
 const START = `(() => {
   const slot = globalThis.figdriverImport;
   delete globalThis.figdriverImport;
@@ -59,7 +47,6 @@ function builtDesign(dir: string): BuiltDesign {
   return JSON.parse(readFileSync(manifest, "utf8"));
 }
 
-// Figma's own error for negative padding does not point back to negative margins in the source CSS.
 const explain = (message: string) =>
   /padding\w* .*expected number to be >= ?0/i.test(message)
     ? `${message}\nA negative margin in the source page became negative padding. Replace it with padding or absolute positioning, then capture again.`
@@ -81,12 +68,12 @@ export function runImportCapture(
   );
 }
 
-export function runImportOutline(dir: string | undefined, flags: { depth?: string }) {
+export function runImportOutline(dir: string | undefined, flags: { depth?: string }, say: (line: string) => void) {
   const file = `${folderOf(dir)}/snapshot.json`;
 
   if (!existsSync(file)) throw new Problem(`No ${file}. Capture the page first: figdriver import capture ${dir} <url>`);
   const snapshot: Snapshot = JSON.parse(readFileSync(file, "utf8"));
-  console.log(outline(snapshot, flags.depth ? Number(flags.depth) : undefined));
+  say(outline(snapshot, flags.depth ? Number(flags.depth) : undefined));
 }
 
 export async function runImportPlugin(typed: string | undefined): Promise<PluginResult> {
@@ -174,7 +161,6 @@ export async function runDesign(
       reportAudit(audit, say);
       say(draft ? `screens of the draft on page "${draft.name}":` : "screens:");
 
-      // The Figma file already holds the result, so report an export failure beside it rather than replacing it.
       const screens = !output.length
         ? []
         : await exportScreens(s, `${dir}/out/screens`, owner, {}, true, say).catch((e: Error) => {
@@ -222,7 +208,6 @@ export async function runImportAudit(
 ): Promise<AuditResult> {
   const ruleset: AuditRules = flags.ruleset === "authored" ? "authored" : "run";
   const build = dir === undefined ? null : builtDesign(folderOf(dir));
-  // A run that kept its build on a draft page records the draft's owner: audit that, as `import parity` compares it.
   const owner = build?.owner ?? null;
 
   const [file, page, raw] = await withFigma(

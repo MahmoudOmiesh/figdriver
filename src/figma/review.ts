@@ -2,9 +2,18 @@ import { hexOf } from "../core/css";
 import { fnv1a } from "../core/naming";
 import type { Audit, AuditRules } from "../core/protocol";
 import { round as round2 } from "../core/snapshot";
-import { componentFullName, hasAncestor, localStyles, ownedBy, ownerOf, read, write } from "./owned";
+import {
+  componentFullName,
+  hasAncestor,
+  localStyles,
+  nodePathOf,
+  ownedBy,
+  ownerOf,
+  read,
+  singleBoundVariables,
+  write,
+} from "./owned";
 
-// Unlike `instanceof Object`, this holds for an object from any realm.
 const isObject = <T>(v: T): v is Extract<T, object> => Object(v) === v;
 
 export function variableColors(
@@ -39,19 +48,12 @@ const ARTWORK = new Set(["VECTOR", "BOOLEAN_OPERATION", "ELLIPSE", "RECTANGLE", 
 
 export const insideInstance = (n: BaseNode) => hasAncestor(n, (p) => p.type === "INSTANCE", false);
 
-const pathOf = (n: BaseNode) => {
-  const parts: string[] = [];
-
-  for (let p: BaseNode | null = n; p && p.type !== "PAGE"; p = p.parent) parts.unshift(p.name);
-
-  return parts.join(" › ");
-};
+const pathOf = (n: BaseNode) => nodePathOf(n, " › ");
 
 type Laid = FrameNode | ComponentNode | InstanceNode;
 
 const isLaid = (n: SceneNode): n is Laid => n.type === "FRAME" || n.type === "COMPONENT" || n.type === "INSTANCE";
 
-/** Flow children of an auto layout stack that cover a neighbor by more than 2px along the stack. Wrapped lines do not overlap. */
 function overlapping(f: Laid) {
   if (f.layoutMode !== "HORIZONTAL" && f.layoutMode !== "VERTICAL") return [];
   const flow = f.children.filter((c) => c.visible && !("layoutPositioning" in c && c.layoutPositioning === "ABSOLUTE"));
@@ -69,14 +71,12 @@ function overlapping(f: Laid) {
 }
 
 export async function auditOf(roots: SceneNode[], rules: AuditRules = "run"): Promise<Audit> {
-  // Section backgrounds and the variant-set outline are page chrome, not design paints.
   const nodes = roots
     .flatMap((r) => [r, ...("findAll" in r ? r.findAll() : [])])
     .filter((n) => !insideInstance(n) && n.type !== "SECTION" && n.type !== "COMPONENT_SET");
 
   const owners = new Set(roots.map(ownerOf));
 
-  // A person's file names its tokens in any local collection; figdriver's output only in the collections it made.
   const collections = new Set(
     (await figma.variables.getLocalVariableCollectionsAsync())
       .filter((c) => rules === "authored" || owners.has(ownerOf(c)))
@@ -85,8 +85,6 @@ export async function auditOf(roots: SceneNode[], rules: AuditRules = "run"): Pr
 
   const tokens = variableColors(await figma.variables.getLocalVariablesAsync(), collections);
 
-  // A frame that only holds vector shapes is artwork, such as an icon or an SVG logo, and needs no auto layout. So are the frames an SVG
-  // import nests in it for clipping.
   const isArtwork = (n: FrameNode | ComponentNode) =>
     n.children.length > 0 &&
     !n.findOne((d) => !ARTWORK.has(d.type) && !(d.type === "FRAME" && d.layoutMode === "NONE"));
@@ -149,7 +147,6 @@ export async function auditOf(roots: SceneNode[], rules: AuditRules = "run"): Pr
       textsWithoutStyle: texts.flatMap((t) =>
         t.getStyledTextSegments(["textStyleId"]).some((s) => !s.textStyleId) ? [pathOf(t)] : [],
       ),
-      // A library main is remote by design in a person's file; in figdriver's output every main is local.
       detachedInstances: instances.flatMap((n, i) =>
         !mains[i] || (rules === "run" && mains[i].remote) ? [pathOf(n)] : [],
       ),
@@ -297,18 +294,8 @@ export async function treeOf(roots: SceneNode[], owner?: string) {
       ...("boundVariables" in n &&
         n.boundVariables && {
           variables: Object.fromEntries(
-            Object.entries(n.boundVariables).flatMap(([key, alias]) =>
-              key === "fills" || key === "strokes"
-                ? []
-                : [
-                    [
-                      key,
-                      Array.isArray(alias) || key === "componentProperties"
-                        ? undefined
-                        : // SAFETY: Figma binds a field to one alias or a list of them. componentProperties, the one map of bindings, is handled above.
-                          varName.get((alias as VariableAlias).id),
-                    ] as const,
-                  ],
+            singleBoundVariables(n.boundVariables).flatMap(([key, alias]) =>
+              key === "fills" || key === "strokes" ? [] : [[key, varName.get(alias.id)] as const],
             ),
           ),
         }),
@@ -397,7 +384,6 @@ function propertiesOf<T extends Variable | VariableCollection | BaseStyle>(x: T)
   return out;
 }
 
-// Figma's REST JSON of a root holds every node property but vector paths. A flow a person starts is their work, not an edit.
 export async function fingerprintOf(roots: SceneNode[], owner: string, skip: ReadonlySet<string> = new Set()) {
   const mine = (x: VariableCollection | BaseStyle) => ownedBy(owner)(x) && !skip.has(x.id);
   const nodes = roots.flatMap((r) => [r, ...("findAll" in r ? r.findAll() : [])]);
@@ -424,9 +410,7 @@ export async function fingerprintOf(roots: SceneNode[], owner: string, skip: Rea
   );
 }
 
-/** Each layer's own properties, hashed, by id: what tells which layers a person edited. Positions on the page are left out. */
 export async function layerFingerprints(root: SceneNode) {
-  // Only the fields this reads; JSON.stringify still hashes every field the node has.
   type RestNode = { id: string; children?: RestNode[]; absoluteBoundingBox?: object; absoluteRenderBounds?: object };
 
   // SAFETY: Figma's REST JSON of a node is an object with a `document` node tree, each node with an id and maybe children.
@@ -444,7 +428,6 @@ export async function layerFingerprints(root: SceneNode) {
   return out;
 }
 
-/** Stores each root's layer fingerprints. A file too large to hold them only loses the per-layer report of edits. */
 export async function recordLayers(roots: SceneNode[]) {
   for (const r of roots) {
     try {
@@ -455,7 +438,6 @@ export async function recordLayers(roots: SceneNode[]) {
   }
 }
 
-/** The layers of `roots` that changed since `recordLayers`, as paths, with a count of the layers removed. */
 export async function editedLayers(roots: SceneNode[]) {
   const out: string[] = [];
   let removed = 0;

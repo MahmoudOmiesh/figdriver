@@ -6,12 +6,10 @@ import { messageOf } from "../src/core/snapshot";
 import type { BuiltDesign, FileRef, PageRef, ParityResult, ParitySection } from "./result";
 import { Problem, slug } from "./shared";
 
-// Match ImageMagick's `compare -metric AE -fuzz 10%` channel threshold.
 const FUZZ = 0.1 * 255;
 const HIGHLIGHT = [241, 0, 30];
 const LOWLIGHT = [255, 255, 255];
 
-/** A region of `png` on a canvas, its clear pixels composited over `under`, an RGB triple. */
 function region(png: PNG, [x, y, w, h]: number[], [canvasW, canvasH]: number[], under = LOWLIGHT) {
   const out = new PNG({ width: canvasW, height: canvasH });
   out.data.fill(255);
@@ -30,7 +28,6 @@ function region(png: PNG, [x, y, w, h]: number[], [canvasW, canvasH]: number[], 
   return out;
 }
 
-/** `bg` is the hex color the section sat on in the page, which the rebuild's clear parts are composited over. White by default. */
 export function compareSection(page: PNG, [x, y, w, h]: number[], rebuilt: PNG, bg?: string) {
   const c = bg ? parseColor(bg) : undefined;
   const under = c ? [c.r, c.g, c.b].map((v) => Math.round(v * 255)) : LOWLIGHT;
@@ -87,7 +84,6 @@ function readPng(path: string) {
   }
 }
 
-/** Writes a source | rebuilt | diff sheet per section into `out`, and fails the sections that differ by more than `maxMismatch` percent. */
 function compareInto(
   out: string,
   source: PNG,
@@ -186,7 +182,6 @@ export async function runParity(
   };
 }
 
-/** Compares one node, exported by `loadNode`, with a reference PNG of the same scale: no `figdriver import run` needed. */
 export async function runNodeParity(
   node: string,
   reference: string,

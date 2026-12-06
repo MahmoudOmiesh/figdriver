@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { exportTokens, parseTokensFile, previewImport } from "../cli/tokens";
-import type { Inventory } from "../src/core/protocol";
-import type { Collection } from "../src/figma/read";
+import { exportTokens, parseTokensFile } from "../cli/tokens";
+import type { Collection } from "../src/core/protocol";
+import { previewTokenImport, reconcileTokenImport } from "../src/core/tokens";
 
 type Var = Collection["variables"][number];
 
@@ -12,14 +12,6 @@ const variable = (
   scopes?: VariableScope[],
   extra: Partial<Var> = {},
 ): Var => ({ name, id: `VariableID:${name}`, type, values, scopes, ...extra });
-
-const inventoryOf = (collections: Collection[]): Inventory => ({
-  file: "Scratch",
-  pages: [],
-  collections,
-  styles: { text: [], paint: [], effect: [] },
-  components: [],
-});
 
 describe("variables as CSS", () => {
   const theme: Collection = {
@@ -328,12 +320,12 @@ describe("token formats", () => {
       "Brand",
     );
 
-    const summary = previewImport(
+    const summary = previewTokenImport(
       {
         ...plan,
         variables: [...plan.variables, { name: "link", type: "COLOR", values: { Default: { alias: "nowhere" } } }],
       },
-      inventoryOf([existing]),
+      [existing],
     );
 
     expect(summary).toEqual({
@@ -366,7 +358,7 @@ describe("token formats", () => {
       variables: [variable("space", "FLOAT", { Default: 4 })],
     };
 
-    const summary = previewImport(
+    const summary = previewTokenImport(
       {
         collection: "Brand",
         modes: ["Default"],
@@ -378,7 +370,7 @@ describe("token formats", () => {
           { name: "inset", type: "FLOAT", values: { Default: { alias: "space" } } },
         ],
       },
-      inventoryOf([existing, other]),
+      [existing, other],
     );
 
     expect(summary).toMatchObject({ created: 3, updated: 1 });
@@ -386,5 +378,40 @@ describe("token formats", () => {
       "gap is left out: Brand/gap is a COLOR variable.",
       "pad keeps its Default value: it aliases gap, which neither the tokens file nor this Figma file holds.",
     ]);
+  });
+
+  test("reconciles reordered plan modes against existing default modes without colliding", () => {
+    const plan = {
+      collection: "Theme",
+      modes: ["Dark", "Light"],
+      variables: [{ name: "bg", type: "COLOR" as const, values: { Dark: "#000000", Light: "#ffffff" } }],
+    };
+
+    const singleExisting = reconcileTokenImport(plan, [
+      { name: "Theme", modes: [{ name: "Light", modeId: "m1" }], variables: [] },
+    ]);
+
+    expect(singleExisting.modeSteps).toEqual([
+      { planMode: "Dark", action: "add" },
+      { planMode: "Light", action: "use", existing: { name: "Light", modeId: "m1" } },
+    ]);
+    expect(singleExisting.summary.modes).toEqual(["Light", "Dark"]);
+
+    const reversedExisting = reconcileTokenImport(plan, [
+      {
+        name: "Theme",
+        modes: [
+          { name: "Light", modeId: "m1" },
+          { name: "Dark", modeId: "m2" },
+        ],
+        variables: [],
+      },
+    ]);
+
+    expect(reversedExisting.modeSteps).toEqual([
+      { planMode: "Dark", action: "use", existing: { name: "Dark", modeId: "m2" } },
+      { planMode: "Light", action: "use", existing: { name: "Light", modeId: "m1" } },
+    ]);
+    expect(reversedExisting.summary.modes).toEqual(["Light", "Dark"]);
   });
 });

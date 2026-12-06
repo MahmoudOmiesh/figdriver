@@ -1,6 +1,15 @@
-import { hexOf } from "../core/css";
+import { cssCropTransform, cssGradientAngle, hexAlphaOf } from "../core/css";
+import {
+  compactInspect,
+  diffInstanceDescendants,
+  layerToDescendants,
+  stringPropertyValues,
+  type InstanceDescendant,
+} from "../core/inspect";
 import type {
   Collection,
+  ColorProfile,
+  ComponentPropertyDef,
   EffectSummary,
   FindMatch,
   FindQuery,
@@ -9,26 +18,48 @@ import type {
   InspectOptions,
   Inventory,
   Layer,
+  NodeTarget,
+  PageSummary,
   PaintSummary,
+  TargetedCompact,
+  TargetedLayers,
+  TextOverride,
   Value,
 } from "../core/protocol";
 import { round } from "../core/snapshot";
-import { componentFullName } from "./owned";
-
-export type { Collection, Value };
+import { componentFullName, instanceProperties, nodePathOf, singleBoundVariables } from "./owned";
 
 const some = <T>(list: T[]) => (list.length ? list : undefined);
 
-const colorOf = (c: RGB | RGBA, opacity = 1) => {
-  const a = ("a" in c ? c.a : 1) * opacity;
+export function documentColorProfile(): ColorProfile | undefined {
+  try {
+    return figma.root.documentColorProfile === "DISPLAY_P3" ? "DISPLAY_P3" : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
-  return a < 1
-    ? hexOf(c) +
-        Math.round(a * 255)
-          .toString(16)
-          .padStart(2, "0")
-    : hexOf(c);
-};
+export function hasImageFilters(filters?: ImageFilters): boolean {
+  if (!filters) return false;
+
+  return Boolean(
+    filters.exposure ||
+    filters.contrast ||
+    filters.saturation ||
+    filters.temperature ||
+    filters.tint ||
+    filters.highlights ||
+    filters.shadows,
+  );
+}
+
+function paintIsDrawn(p: Paint): boolean {
+  if (p.visible === false || (p.opacity ?? 1) <= 0) return false;
+
+  if ("gradientStops" in p) return p.gradientStops.some((s) => s.color.a > 0);
+
+  return true;
+}
 
 function names() {
   const cached = <T>(load: (id: string) => Promise<T>) => {
@@ -46,43 +77,129 @@ function names() {
 
 type Names = ReturnType<typeof names>;
 
-async function paintOf(p: Paint, name: Names): Promise<PaintSummary> {
+async function paintOf(p: Paint, name: Names, ownerSize?: readonly [number, number]): Promise<PaintSummary> {
   const visible = p.visible === false ? false : undefined;
 
   if (p.type === "SOLID") {
     return {
-      color: colorOf(p.color, p.opacity),
+      color: hexAlphaOf(p.color, p.opacity),
       variable: p.boundVariables?.color && (await name.variable(p.boundVariables.color.id)),
       visible,
     };
   }
+
+  const angle =
+    p.type === "GRADIENT_LINEAR" && ownerSize
+      ? cssGradientAngle(p.gradientTransform, ownerSize[0], ownerSize[1])
+      : undefined;
+
+  const scaleMode = p.type === "IMAGE" || p.type === "VIDEO" ? p.scaleMode : undefined;
+
+  const crop =
+    p.type === "IMAGE" && p.scaleMode === "CROP" && p.imageTransform
+      ? cssCropTransform(p.imageTransform, ownerSize)
+      : undefined;
 
   return {
     type: p.type,
     visible,
     opacity: p.opacity === 1 ? undefined : p.opacity,
     stops:
-      "gradientStops" in p ? p.gradientStops.map((s) => `${colorOf(s.color)} ${round(s.position * 100)}%`) : undefined,
+      "gradientStops" in p
+        ? p.gradientStops.map((s) => `${hexAlphaOf(s.color)} ${round(s.position * 100)}%`)
+        : undefined,
+    angle,
     image: p.type === "IMAGE" ? p.imageHash : undefined,
     video: p.type === "VIDEO" ? p.videoHash : undefined,
+    scaleMode,
+    crop,
+    filtersApplied: p.type === "IMAGE" && hasImageFilters(p.filters) ? true : undefined,
   };
 }
 
-const paintsOf = (ps: readonly Paint[] | PluginAPI["mixed"], name: Names) =>
+const paintsOf = (ps: readonly Paint[] | PluginAPI["mixed"], name: Names, ownerSize?: readonly [number, number]) =>
   ps === figma.mixed
     ? Promise.resolve("MIXED")
     : ps.length
-      ? Promise.all(ps.map((p) => paintOf(p, name)))
+      ? Promise.all(ps.map((p) => paintOf(p, name, ownerSize)))
       : Promise.resolve(undefined);
 
-const effectOf = (e: Effect): EffectSummary => ({
-  type: e.type,
-  visible: e.visible ? undefined : false,
-  color: "color" in e ? colorOf(e.color) : undefined,
-  offset: "offset" in e ? [e.offset.x, e.offset.y] : undefined,
-  radius: "radius" in e ? e.radius : undefined,
-  spread: "spread" in e && e.spread ? e.spread : undefined,
-});
+function fillsOf(n: BaseNode, name: Names, ownerSize?: readonly [number, number]) {
+  if (!("fills" in n)) return Promise.resolve(undefined);
+
+  return "fillStyleId" in n && n.fillStyleId !== figma.mixed && n.fillStyleId
+    ? name.style(n.fillStyleId)
+    : paintsOf(n.fills, name, ownerSize);
+}
+
+function strokesOf(n: BaseNode, name: Names, ownerSize?: readonly [number, number]) {
+  if (!("strokes" in n && n.strokes.length)) return Promise.resolve(undefined);
+
+  return n.strokeStyleId ? name.style(n.strokeStyleId) : paintsOf(n.strokes, name, ownerSize);
+}
+
+function effectOf(e: Effect, hasDrawnFill?: boolean): EffectSummary {
+  const progressive =
+    (e.type === "LAYER_BLUR" || e.type === "BACKGROUND_BLUR") && "blurType" in e && e.blurType === "PROGRESSIVE"
+      ? e
+      : undefined;
+
+  return {
+    type: e.type,
+    visible: e.visible ? undefined : false,
+    color: "color" in e ? hexAlphaOf(e.color) : undefined,
+    offset: "offset" in e ? [e.offset.x, e.offset.y] : undefined,
+    radius: "radius" in e ? e.radius : undefined,
+    spread: "spread" in e && e.spread ? e.spread : undefined,
+    blendMode: "blendMode" in e && e.blendMode !== "NORMAL" ? e.blendMode : undefined,
+    showBehind: e.type === "DROP_SHADOW" && e.showShadowBehindNode ? true : undefined,
+    blurType: progressive ? "PROGRESSIVE" : undefined,
+    startRadius: progressive ? progressive.startRadius : undefined,
+    startOffset: progressive ? [round(progressive.startOffset.x), round(progressive.startOffset.y)] : undefined,
+    endOffset: progressive ? [round(progressive.endOffset.x), round(progressive.endOffset.y)] : undefined,
+    drawn: e.type === "BACKGROUND_BLUR" && e.visible && hasDrawnFill === false ? false : undefined,
+  };
+}
+
+function propertyDefsOf(node: ComponentNode | ComponentSetNode): Record<string, ComponentPropertyDef> | undefined {
+  const owner = node.type === "COMPONENT" && node.parent?.type === "COMPONENT_SET" ? node.parent : node;
+
+  try {
+    const entries = Object.entries(owner.componentPropertyDefinitions).map(([key, d]) => [
+      key,
+      {
+        type: d.type,
+        default: d.defaultValue,
+        options: d.variantOptions,
+        preferredValues: d.preferredValues?.length ? d.preferredValues : undefined,
+      } satisfies ComponentPropertyDef,
+    ]);
+
+    return entries.length ? Object.fromEntries(entries) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function componentDocsOf(node: ComponentNode | ComponentSetNode) {
+  const owner = node.type === "COMPONENT" && node.parent?.type === "COMPONENT_SET" ? node.parent : node;
+  const description = node.description || owner.description || undefined;
+
+  const rawMd =
+    ("descriptionMarkdown" in node && node.descriptionMarkdown) ||
+    ("descriptionMarkdown" in owner && owner.descriptionMarkdown) ||
+    "";
+
+  const descriptionMarkdown = rawMd && rawMd !== description ? rawMd : undefined;
+  const links = node.documentationLinks.length ? node.documentationLinks : owner.documentationLinks;
+
+  return {
+    description,
+    descriptionMarkdown,
+    documentationLinks: links.length ? links.map((l) => l.uri) : undefined,
+    propertyDefinitions: propertyDefsOf(node),
+  };
+}
 
 const unitOf = (v: LineHeight | LetterSpacing) =>
   "value" in v ? `${round(v.value)}${v.unit === "PIXELS" ? "px" : "%"}` : undefined;
@@ -90,11 +207,7 @@ const unitOf = (v: LineHeight | LetterSpacing) =>
 async function boundOf(bound: SceneNodeMixin["boundVariables"] | TextStyle["boundVariables"], name: Names) {
   const out: Record<string, string | undefined> = {};
 
-  for (const [field, alias] of Object.entries(bound ?? {})) {
-    if (Array.isArray(alias) || field === "componentProperties") continue;
-    // SAFETY: Figma binds a field to one alias or a list of them. componentProperties, the one map of bindings, was skipped above.
-    out[field] = await name.variable((alias as VariableAlias).id);
-  }
+  for (const [field, alias] of singleBoundVariables(bound)) out[field] = await name.variable(alias.id);
 
   return Object.keys(out).length ? out : undefined;
 }
@@ -105,10 +218,7 @@ const pageOf = (n: BaseNode) => {
   return n;
 };
 
-export async function inventory(): Promise<Inventory> {
-  const name = names();
-
-  for (const page of figma.root.children) await page.loadAsync();
+async function collectionsWith(name: Names): Promise<Collection[]> {
   const variables = new Map((await figma.variables.getLocalVariablesAsync()).map((v) => [v.id, v]));
 
   const value = async (v: VariableValue): Promise<Value> => {
@@ -123,11 +233,11 @@ export async function inventory(): Promise<Inventory> {
     return "id" in obj
       ? { alias: (await name.variable(obj.id)) ?? obj.id, id: obj.id }
       : "r" in obj
-        ? colorOf(obj)
+        ? hexAlphaOf(obj)
         : JSON.stringify(obj);
   };
 
-  const collections: Collection[] = [];
+  const out: Collection[] = [];
 
   for (const c of await figma.variables.getLocalVariableCollectionsAsync()) {
     const modes = [...c.modes].sort(
@@ -155,8 +265,21 @@ export async function inventory(): Promise<Inventory> {
       });
     }
 
-    collections.push({ name: c.name, id: c.id, modes: modes.map((m) => m.name), variables: vars });
+    out.push({ name: c.name, id: c.id, modes: modes.map((m) => m.name), variables: vars });
   }
+
+  return out;
+}
+
+export function collections(): Promise<Collection[]> {
+  return collectionsWith(names());
+}
+
+export async function inventory(): Promise<Inventory> {
+  const name = names();
+
+  for (const page of figma.root.children) await page.loadAsync();
+  const localCollections = await collectionsWith(name);
 
   const text = (await figma.getLocalTextStylesAsync()).map(async (s) => ({
     name: s.name,
@@ -181,42 +304,36 @@ export async function inventory(): Promise<Inventory> {
   const effect = (await figma.getLocalEffectStylesAsync()).map((s) => ({
     name: s.name,
     id: s.id,
-    effects: s.effects.map(effectOf),
+    effects: s.effects.map((e) => effectOf(e)),
   }));
 
-  const components = figma.root
-    .findAllWithCriteria({ types: ["COMPONENT_SET", "COMPONENT"] })
-    .filter((c) => c.parent?.type !== "COMPONENT_SET")
-    .map((c) => {
-      const properties = Object.entries(c.componentPropertyDefinitions).map(([key, d]) => [
-        key,
-        {
-          type: d.type,
-          default: d.defaultValue,
-          options: d.variantOptions,
-          preferredValues: d.preferredValues?.length ? d.preferredValues : undefined,
-        },
-      ]);
+  const components = figma.root.findAllWithCriteria({ types: ["COMPONENT_SET", "COMPONENT"] }).flatMap((c) => {
+    if (c.parent?.type === "COMPONENT_SET") return [];
+    const docs = componentDocsOf(c);
 
-      return {
+    return [
+      {
         name: c.name,
         id: c.id,
         page: pageOf(c).name,
-        description: c.description || undefined,
-        properties: properties.length ? Object.fromEntries(properties) : undefined,
+        description: docs.description,
+        documentationLinks: docs.documentationLinks,
+        properties: docs.propertyDefinitions,
         variants: c.type === "COMPONENT_SET" ? c.children.map((v) => ({ name: v.name, id: v.id })) : undefined,
-      };
-    });
+      },
+    ];
+  });
 
   return {
     file: figma.root.name,
+    colorProfile: documentColorProfile(),
     pages: figma.root.children.map((p) => ({
       name: p.name,
       id: p.id,
       children: some(p.children.map((n) => ({ name: n.name, id: n.id, type: n.type }))),
       flows: some(p.flowStartingPoints.map((f) => ({ name: f.name, nodeId: f.nodeId }))),
     })),
-    collections,
+    collections: localCollections,
     styles: { text: await Promise.all(text), paint: await Promise.all(paint), effect },
     components,
   };
@@ -239,7 +356,6 @@ const reactionOf = (r: Reaction) => ({
 async function devResourcesOf(n: BaseNode) {
   if (!("getDevResourcesAsync" in n)) return;
 
-  // Editors without Dev Mode resources throw instead of returning none.
   try {
     return some((await n.getDevResourcesAsync()).map((r) => ({ name: r.name, url: r.url })));
   } catch {
@@ -258,8 +374,10 @@ async function modesOf(explicit: Record<string, string>, name: Names) {
   return Object.keys(out).length ? out : undefined;
 }
 
-const runsOf = (n: TextNode, name: Names) =>
-  Promise.all(
+const runsOf = (n: TextNode, name: Names) => {
+  const ownerSize: readonly [number, number] = [n.width, n.height];
+
+  return Promise.all(
     n
       .getStyledTextSegments(["fontName", "fontSize", "textStyleId", "fills", "textDecoration", "hyperlink"])
       .map(async (s): Promise<NonNullable<Layer["runs"]>[number]> => ({
@@ -267,11 +385,12 @@ const runsOf = (n: TextNode, name: Names) =>
         end: s.end,
         font: [s.fontName.family, s.fontName.style, s.fontSize],
         style: s.textStyleId ? await name.style(s.textStyleId) : undefined,
-        fills: some(await Promise.all(s.fills.map((p) => paintOf(p, name)))),
+        fills: some(await Promise.all(s.fills.map((p) => paintOf(p, name, ownerSize)))),
         decoration: s.textDecoration === "NONE" ? undefined : s.textDecoration,
         link: s.hyperlink?.value,
       })),
   );
+};
 
 function boundsOf(n: DimensionAndPositionMixin) {
   const bounds = { minW: n.minWidth, maxW: n.maxWidth, minH: n.minHeight, maxH: n.maxHeight };
@@ -280,7 +399,6 @@ function boundsOf(n: DimensionAndPositionMixin) {
   return set.length ? Object.fromEntries(set) : undefined;
 }
 
-/** Where a slide sits in its file's grid of slides. */
 function slideOf(n: BaseNode) {
   const row = n.parent?.type === "SLIDE_ROW" ? n.parent : null;
   const grid = row?.parent?.type === "SLIDE_GRID" ? row.parent : null;
@@ -294,7 +412,6 @@ function slideOf(n: BaseNode) {
 
 const endpointOf = (e: ConnectorEndpoint) => ("endpointNodeId" in e ? e.endpointNodeId : undefined);
 
-/** FigJam and Slides nodes, always, and the sections `--include` asks for. */
 async function details(n: BaseNode, on: Set<Section>, name: Names): Promise<Partial<Layer>> {
   const prototype = on.has("prototype");
   const handoff = on.has("handoff");
@@ -357,10 +474,6 @@ async function details(n: BaseNode, on: Set<Section>, name: Names): Promise<Part
   };
 }
 
-/**
- * The page `page` names, by name or id, never switching to it: reading must not move the person's view. Throws when no page or several
- * match, except that with `missing` an absent name gives null, for a run to make that page.
- */
 export function resolvePage(page: string, missing?: false): PageNode;
 export function resolvePage(page: string, missing: boolean): PageNode | null;
 export function resolvePage(page: string, missing = false): PageNode | null {
@@ -376,18 +489,44 @@ export function resolvePage(page: string, missing = false): PageNode | null {
   return matches[0] ?? null;
 }
 
-export async function layers(
-  ids: string[],
-  selection: boolean,
-  depth: number,
-  options: InspectOptions = {},
-): Promise<Layer[]> {
-  const name = names();
-  const include = options.include ?? [];
-  const on = new Set(include.includes("all") ? SECTIONS : include.filter((x): x is Section => x !== "all"));
-  const roots: BaseNode[] = selection ? [...figma.currentPage.selection] : [];
+function screensOf(page: PageNode): SceneNode[] {
+  if (figma.editorType === "slides" && "getSlideGrid" in figma) return figma.getSlideGrid().flat();
 
-  for (const id of selection ? [] : ids) {
+  return page.children.flatMap((child): SceneNode[] => {
+    if (child.type === "FRAME" || child.type === "SLIDE") return [child];
+
+    if (child.type !== "SECTION") return [];
+    const frames = child.children.filter((n) => n.type === "FRAME");
+
+    return frames.length || figma.editorType !== "figjam" ? frames : [child];
+  });
+}
+
+export async function resolveTarget(
+  target: NodeTarget,
+  mode: "nodes" | "screens" = "nodes",
+): Promise<{ page?: PageSummary; roots: BaseNode[] }> {
+  if (target.kind === "page") {
+    const page = resolvePage(target.page);
+    await page.loadAsync();
+
+    return {
+      page: { name: page.name, id: page.id },
+      roots: mode === "screens" ? screensOf(page) : [page],
+    };
+  }
+
+  if (target.kind === "selection") {
+    const roots = [...figma.currentPage.selection];
+
+    if (!roots.length) throw new Error("Nothing is selected in the open file.");
+
+    return { roots };
+  }
+
+  const roots: BaseNode[] = [];
+
+  for (const id of target.ids) {
     const n = await figma.getNodeByIdAsync(id);
 
     if (!n)
@@ -397,12 +536,91 @@ export async function layers(
     roots.push(n);
   }
 
-  if (!roots.length)
-    throw new Error(
-      selection ? "Nothing is selected in the open file." : "Name a node with --node <id>, or pass --selection.",
-    );
+  if (!roots.length) throw new Error("Name a node with --node <id>, or pass --selection.");
 
-  const describe = async (n: BaseNode): Promise<Layer> => {
+  return { roots };
+}
+
+function collapsedTextOverrides(
+  instance: InstanceNode,
+  properties?: Record<string, string | boolean>,
+): TextOverride[] | undefined {
+  const propValues = stringPropertyValues(properties);
+  const out: TextOverride[] = [];
+
+  const visit = (parent: ChildrenMixin) => {
+    for (const child of parent.children) {
+      if ("visible" in child && !child.visible) continue;
+
+      if (child.type === "TEXT") {
+        if (child.characters && !propValues.has(child.characters))
+          out.push({ name: child.name, text: child.characters });
+        continue;
+      }
+
+      if ("children" in child) visit(child);
+    }
+  };
+
+  visit(instance);
+
+  return out.length ? out : undefined;
+}
+
+async function collectInstanceDescendants(
+  instance: InstanceNode,
+  name: Names,
+  maxDepth: number,
+): Promise<InstanceDescendant[]> {
+  const out: InstanceDescendant[] = [];
+
+  const visit = async (parent: ChildrenMixin, prefix: string, remaining: number) => {
+    if (remaining <= 0) return;
+    const seen = new Map<string, number>();
+
+    for (const child of parent.children) {
+      const count = (seen.get(child.name) ?? 0) + 1;
+      seen.set(child.name, count);
+      const segment = count > 1 ? `${child.name}#${count}` : child.name;
+      const path = prefix ? `${prefix} / ${segment}` : segment;
+
+      const ownerSize: readonly [number, number] | undefined =
+        "width" in child ? [child.width, child.height] : undefined;
+
+      out.push({
+        path,
+        name: child.name,
+        visible: "visible" in child && !child.visible ? false : undefined,
+        opacity: "opacity" in child && child.opacity < 1 ? round(child.opacity) : undefined,
+        fills: await fillsOf(child, name, ownerSize),
+        strokes: await strokesOf(child, name, ownerSize),
+        text: child.type === "TEXT" ? child.characters : undefined,
+      });
+
+      if ("children" in child && remaining > 1) await visit(child, path, remaining - 1);
+    }
+  };
+
+  await visit(instance, "", maxDepth);
+
+  return out;
+}
+
+async function walkLayers(
+  target: NodeTarget,
+  depth: number,
+  options: InspectOptions,
+  compact: boolean,
+): Promise<TargetedLayers> {
+  const name = names();
+  const include = options.include ?? [];
+  const on = new Set(include.includes("all") ? SECTIONS : include.filter((x): x is Section => x !== "all"));
+  const { page, roots } = await resolveTarget(target);
+  const colorProfile = compact ? undefined : documentColorProfile();
+  const expandedBaselines = new Map<string, InstanceDescendant[]>();
+  const dedupedDescendants = new Map<string, InstanceDescendant[]>();
+
+  const describe = async (n: BaseNode, level: number): Promise<Layer> => {
     if (n.type === "PAGE") await n.loadAsync();
     const parent = n.parent;
 
@@ -412,18 +630,21 @@ export async function layers(
       parent.layoutMode !== "NONE" &&
       !("layoutPositioning" in n && n.layoutPositioning === "ABSOLUTE");
 
+    const ownerSize: readonly [number, number] | undefined = "width" in n ? [n.width, n.height] : undefined;
     const padding = "layoutMode" in n ? [n.paddingTop, n.paddingRight, n.paddingBottom, n.paddingLeft].map(round) : [];
     const main = n.type === "INSTANCE" ? await n.getMainComponentAsync() : undefined;
-
-    const values =
-      n.type === "INSTANCE" ? Object.entries(n.componentProperties).map(([key, p]) => [key, p.value] as const) : [];
+    const properties = n.type === "INSTANCE" ? instanceProperties(n) : undefined;
+    const componentMeta = n.type === "COMPONENT" || n.type === "COMPONENT_SET" ? componentDocsOf(n) : undefined;
+    const mainMeta = main && level === 0 ? componentDocsOf(main) : undefined;
+    const hasDrawnFill = "fills" in n && n.fills !== figma.mixed ? n.fills.some(paintIsDrawn) : undefined;
 
     return {
       id: n.id,
       type: n.type,
       name: n.name,
+      colorProfile: level === 0 ? colorProfile : undefined,
       visible: "visible" in n && !n.visible ? false : undefined,
-      size: "width" in n ? [round(n.width), round(n.height)] : undefined,
+      size: ownerSize ? [round(ownerSize[0]), round(ownerSize[1])] : undefined,
       at: "x" in n && !placed ? [round(n.x), round(n.y)] : undefined,
       sizing:
         placed &&
@@ -448,17 +669,8 @@ export async function layers(
               wrap: n.layoutWrap === "WRAP" || undefined,
             }
           : undefined,
-      fills: !("fills" in n)
-        ? undefined
-        : "fillStyleId" in n && n.fillStyleId !== figma.mixed && n.fillStyleId
-          ? await name.style(n.fillStyleId)
-          : await paintsOf(n.fills, name),
-      strokes:
-        "strokes" in n && n.strokes.length
-          ? n.strokeStyleId
-            ? await name.style(n.strokeStyleId)
-            : await paintsOf(n.strokes, name)
-          : undefined,
+      fills: await fillsOf(n, name, ownerSize),
+      strokes: await strokesOf(n, name, ownerSize),
       strokeWeight: !("strokes" in n && n.strokes.length)
         ? undefined
         : n.strokeWeight !== figma.mixed
@@ -478,7 +690,7 @@ export async function layers(
         "effects" in n && n.effects.length
           ? n.effectStyleId
             ? await name.style(n.effectStyleId)
-            : n.effects.map(effectOf)
+            : n.effects.map((e) => effectOf(e, hasDrawnFill))
           : undefined,
       variables: "boundVariables" in n ? await boundOf(n.boundVariables, name) : undefined,
       references:
@@ -504,39 +716,102 @@ export async function layers(
         n.type === "TEXT" && !n.textStyleId && n.fontName !== figma.mixed
           ? [n.fontName.family, n.fontName.style, n.fontSize === figma.mixed ? "MIXED" : n.fontSize]
           : undefined,
+      description: componentMeta?.description,
+      descriptionMarkdown: componentMeta?.descriptionMarkdown,
+      documentationLinks: componentMeta?.documentationLinks,
+      propertyDefinitions: componentMeta?.propertyDefinitions,
       main: main
         ? {
             name: componentFullName(main),
             id: main.id,
             remote: main.remote || undefined,
+            description: mainMeta?.description,
+            descriptionMarkdown: mainMeta?.descriptionMarkdown,
+            documentationLinks: mainMeta?.documentationLinks,
+            propertyDefinitions: mainMeta?.propertyDefinitions,
           }
         : undefined,
-      properties: values.length ? Object.fromEntries(values) : undefined,
+      properties,
       ...(await details(n, on, name)),
     };
   };
 
   const walk = async (n: BaseNode, level: number): Promise<Layer> => {
-    const o = await describe(n);
+    const o = await describe(n, level);
 
     if (!("children" in n && n.children.length)) return o;
 
-    return level < depth && (n.type !== "INSTANCE" || level === 0 || options.expandInstances === true)
-      ? { ...o, children: await Promise.all(n.children.map((c) => walk(c, level + 1))) }
-      : { ...o, childCount: n.children.length };
+    if (compact && n.type === "INSTANCE" && o.main && level < depth) {
+      const baseline = expandedBaselines.get(o.main.id);
+
+      if (baseline) {
+        const candidate = await collectInstanceDescendants(n, name, depth - level);
+        dedupedDescendants.set(n.id, candidate);
+        const { textOverrides, styleDiffs } = diffInstanceDescendants(baseline, candidate, o.properties);
+
+        return {
+          ...o,
+          deduped: true,
+          textOverrides,
+          styleDiffs,
+          childCount: n.children.length,
+        };
+      }
+
+      const children: Layer[] = [];
+
+      for (const child of n.children) children.push(await walk(child, level + 1));
+      expandedBaselines.set(o.main.id, layerToDescendants(children, dedupedDescendants));
+
+      return { ...o, children };
+    }
+
+    const descend = level < depth && (n.type !== "INSTANCE" || level === 0 || options.expandInstances === true);
+
+    if (descend) {
+      if (compact) {
+        const children: Layer[] = [];
+
+        for (const child of n.children) children.push(await walk(child, level + 1));
+
+        return { ...o, children };
+      }
+
+      return { ...o, children: await Promise.all(n.children.map((c) => walk(c, level + 1))) };
+    }
+
+    const collapsed: Layer = { ...o, childCount: n.children.length };
+
+    if (n.type === "INSTANCE") collapsed.textOverrides = collapsedTextOverrides(n, o.properties);
+
+    if (n.type === "COMPONENT_SET") collapsed.variants = n.children.map((v) => ({ name: v.name, id: v.id }));
+
+    return collapsed;
   };
 
-  return Promise.all(roots.map((r) => walk(r, 0)));
+  if (compact) {
+    const out: Layer[] = [];
+
+    for (const root of roots) out.push(await walk(root, 0));
+
+    return { page, layers: out };
+  }
+
+  return { page, layers: await Promise.all(roots.map((r) => walk(r, 0))) };
 }
 
-/** The names of a node and its ancestors below its page. */
-function pathOf(n: BaseNode) {
-  const names: string[] = [];
+export function layers(target: NodeTarget, depth: number, options: InspectOptions = {}): Promise<TargetedLayers> {
+  return walkLayers(target, depth, options, false);
+}
 
-  for (let at: BaseNode | null = n; at && at.type !== "PAGE" && at.type !== "DOCUMENT"; at = at.parent)
-    names.unshift(at.name);
+export async function compactLayers(
+  target: NodeTarget,
+  depth: number,
+  options: InspectOptions = {},
+): Promise<TargetedCompact> {
+  const { page, layers: raw } = await walkLayers(target, depth, options, true);
 
-  return names.join(" / ");
+  return { page, compact: compactInspect(raw, { colorProfile: documentColorProfile() }) };
 }
 
 const textOf = (n: BaseNode) =>
@@ -549,13 +824,19 @@ const textOf = (n: BaseNode) =>
 const has = (value: string | undefined, part: string | undefined) =>
   part === undefined || (value !== undefined && value.toLowerCase().includes(part.toLowerCase()));
 
-export const propertyValues = (n: InstanceNode) =>
-  Object.fromEntries(Object.entries(n.componentProperties).map(([key, p]) => [key, p.value]));
+function owningPropOf(n: BaseNode): { key: string; instance: string } | undefined {
+  if (!("componentPropertyReferences" in n) || !n.componentPropertyReferences) return undefined;
+  const key = n.componentPropertyReferences.characters ?? n.componentPropertyReferences.visible;
 
-/**
- * Layers matching every filter of `query`, in document order: under `node`, on `page` (or every page for "all"), or else on the current
- * page. Only the first `limit` (50 by default) are described; `total` counts them all.
- */
+  if (!key) return undefined;
+
+  for (let at: BaseNode | null = n.parent; at && at.type !== "PAGE" && at.type !== "DOCUMENT"; at = at.parent) {
+    if (at.type === "INSTANCE" && key in (instanceProperties(at) ?? {})) return { key, instance: at.id };
+  }
+
+  return undefined;
+}
+
 export async function findNodes(query: FindQuery): Promise<FindResults> {
   const limit = query.limit ?? 50;
   const types = query.type?.split(",").flatMap((t) => (t.trim() ? [t.trim().toUpperCase()] : []));
@@ -584,7 +865,6 @@ export async function findNodes(query: FindQuery): Promise<FindResults> {
     if (root.type === "PAGE") await root.loadAsync();
     else if (matches(root)) candidates.push(root);
 
-    // A loop, not a spread: a page can hold more matches than a call takes arguments.
     if ("findAll" in root) for (const n of root.findAll(matches)) candidates.push(n);
   }
 
@@ -606,11 +886,12 @@ export async function findNodes(query: FindQuery): Promise<FindResults> {
       type: n.type,
       name: n.name,
       page: pageOf(n).name,
-      path: pathOf(n),
+      path: nodePathOf(n),
       size: "width" in n ? [round(n.width), round(n.height)] : undefined,
       text: text === undefined ? undefined : text.length > 200 ? `${text.slice(0, 200)}…` : text,
       main,
-      properties: n.type === "INSTANCE" ? propertyValues(n) : undefined,
+      properties: n.type === "INSTANCE" ? instanceProperties(n) : undefined,
+      prop: n.type === "INSTANCE" ? undefined : owningPropOf(n),
     });
   }
 

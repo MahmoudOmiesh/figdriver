@@ -1,21 +1,13 @@
-import { hexOf, parseColor } from "../src/core/css";
-import type {
-  Collection,
-  Inventory,
-  TokenImportPlan,
-  TokenImportSummary,
-  TokenImportVariable,
-  Value,
-} from "../src/core/protocol";
+import { hexAlphaOf, parseColor, rgb } from "../src/core/css";
+import type { Collection, TokenImportPlan, TokenImportVariable, Value } from "../src/core/protocol";
 import { messageOf } from "../src/core/snapshot";
-import { aliasTarget, cssProperty, cssSlug, modeKey, unboundAlias, upsertsOf } from "../src/core/tokens";
+import { cssProperty, cssSlug } from "../src/core/tokens";
 import type { TokensResult } from "./result";
 import { Problem } from "./shared";
 
 export type TokenFormat = TokensResult["format"];
 
-/** `collection` keeps one collection, by name or id; `strict` throws instead of leaving a variable out. */
-export type TokenOptions = { collection?: string; strict?: boolean };
+type TokenOptions = { collection?: string; strict?: boolean };
 
 type Variable = Collection["variables"][number];
 
@@ -41,10 +33,6 @@ function pick(collections: Collection[], wanted: string | undefined) {
   return found;
 }
 
-/**
- * Follows aliases by id through every collection of the file, so two variables of one name never swap, and an alias into a collection
- * left out of the export still ends at a value. An alias without an id matches by name among variables of its own type.
- */
 function resolver(collections: Collection[]) {
   const byId = new Map(collections.flatMap((c) => c.variables.map((v) => [v.id, { v, collection: c }] as const)));
   const all = [...byId.values()];
@@ -58,10 +46,6 @@ function resolver(collections: Collection[]) {
     return named.find((e) => e.collection === from.collection) ?? named[0];
   };
 
-  /**
-   * `e`'s value in `mode` as `ref` names an exported target or `literal` writes a value. An alias within a collection follows the same
-   * mode; one into another collection takes that collection's default mode, as Figma does where a layer sets no mode.
-   */
   function resolve(
     e: Entry,
     mode: string,
@@ -88,7 +72,6 @@ function resolver(collections: Collection[]) {
     );
   }
 
-  /** Why `e` has no value in `mode`, for its warning. */
   function why(e: Entry, mode: string) {
     const value = valueIn(e, mode);
 
@@ -115,7 +98,6 @@ const SCOPE_NAMESPACES = new Map([
   ["LETTER_SPACING", "tracking"],
 ]);
 
-/** Tailwind v4 makes utilities only from namespaced theme variables, so colors take `--color-` and numbers their one scope's namespace. */
 function tailwindProperty(v: Variable, property: string) {
   const spaces = new Set(v.scopes?.map((s) => SCOPE_NAMESPACES.get(s)));
   const [only] = spaces;
@@ -126,7 +108,6 @@ function tailwindProperty(v: Variable, property: string) {
 
 const selectorOf = (mode: string | null, root = ":root") => (mode === null ? root : `[data-theme="${mode}"]`);
 
-/** One block per mode: the default modes under `null`, each other mode under its slug. */
 function declarations(collections: Collection[], options: TokenOptions, tailwind: boolean) {
   const selected = pick(collections, options.collection);
   const { byId, resolve, why } = resolver(collections);
@@ -200,10 +181,8 @@ const numberOf = (x: Json) => (x === Number(x) ? x : undefined);
 
 const dtcgType = (v: Variable) => (v.type === "COLOR" ? "color" : unitless(v) ? "number" : "dimension");
 
-/** DTCG names may not hold `.`, `{` or `}`, or start with `$`. */
 const segment = (name: string) => name.replace(/[.{}]/g, "_").replace(/^\$/, "_");
 
-/** The group at `path` under `root`, made where missing. */
 function groupAt(root: Group, path: string[]) {
   let at = root;
 
@@ -217,10 +196,6 @@ function groupAt(root: Group, path: string[]) {
 
 const pathOf = (e: Entry) => [e.collection.name, ...e.v.name.split("/")].map(segment);
 
-/**
- * W3C design tokens: a group per collection, a token per color or number variable, the default mode as `$value`, and every mode under
- * `$extensions["com.figdriver"].modes` beside the variable's id.
- */
 function dtcgOf(collections: Collection[], options: TokenOptions) {
   const selected = pick(collections, options.collection);
   const { byId, resolve, why } = resolver(collections);
@@ -274,12 +249,6 @@ function dtcgOf(collections: Collection[], options: TokenOptions) {
   return { text: `${JSON.stringify(root, null, 2)}\n`, warnings, count };
 }
 
-/**
- * The file's color and number variables as CSS custom properties, a Tailwind v4 theme, or W3C design tokens. CSS writes one rule per
- * mode: the default mode under `:root`, any other under `[data-theme="<mode>"]`. A variable exports as the property its WEB code
- * syntax names, else as its slugged name. An alias becomes `var(--…)`, or its target's value when the CSS does not declare the
- * target. A variable with no CSS form is left out and named in `warnings`.
- */
 export function exportTokens(collections: Collection[], format: TokenFormat, options: TokenOptions = {}) {
   if (format === "dtcg") return dtcgOf(collections, options);
   const { blocks, warnings, count } = declarations(collections, options, format === "tailwind");
@@ -291,29 +260,18 @@ type Parsed = string | number | { alias: string };
 
 type Draft = { values: Map<string, Parsed>; type?: TokenImportVariable["type"]; scopes?: string[]; web?: string };
 
-/** #rrggbb with `alpha` appended as a byte when it is below 1. */
-function withAlpha(hex: string, alpha: number) {
-  const byte = Math.round(alpha * 255);
-
-  return byte < 255 ? hex + byte.toString(16).padStart(2, "0") : hex;
-}
-
-/** A CSS color as #rrggbb, or #rrggbbaa when translucent. */
 function colorHex(css: string) {
-  if (/^#[0-9a-f]{8}$/i.test(css)) return css.toLowerCase();
   const c = parseColor(css.toLowerCase());
 
-  return c && withAlpha(hexOf(c), c.a);
+  return c && hexAlphaOf(c);
 }
 
-/** A length in px: px or unitless as is, rem and em at 16px. */
 function pixels(css: string) {
   const m = css.trim().match(/^(-?(?:\d+\.?\d*|\.\d+))(px|r?em)?$/);
 
   return m ? Number(m[1]) * (m[2]?.endsWith("em") ? 16 : 1) : undefined;
 }
 
-/** Types every variable by its values, or an alias's by its target's, and fills a mode it never set from its first value. */
 function planOf(collection: string, modes: string[], drafts: Map<string, Draft>, warnings: string[]): TokenImportPlan {
   const typeOf = (name: string, seen = new Set<string>()): TokenImportVariable["type"] | undefined => {
     const d = drafts.get(name);
@@ -370,7 +328,6 @@ function parseCssValue(css: string): Parsed | undefined {
   return alias ? { alias: alias[1] } : (pixels(css) ?? colorHex(css));
 }
 
-/** Custom properties under `:root` or `@theme` fill the default mode; those under `[data-theme="<mode>"]` fill that mode. */
 function parseCss(content: string, collection: string) {
   const modes = ["Default"];
   const drafts = new Map<string, Draft>();
@@ -408,10 +365,6 @@ const extensionOf = (x: Json) => {
 
 const textsOf = (x: Json) => (Array.isArray(x) ? x.flatMap((s) => textOf(s) ?? []) : undefined);
 
-/**
- * Color, dimension and number tokens. A file `tokens export --format dtcg` wrote holds a group per collection: `collection` picks one,
- * and its modes come back from `$extensions["com.figdriver"]`. Any other file is one collection with one mode.
- */
 function parseDtcg(content: string, collection: string | undefined) {
   let root: Json;
 
@@ -509,7 +462,7 @@ function dtcgValue(
     const alpha = isGroup(raw) ? numberOf(raw.alpha) : undefined;
     const color = hex === undefined ? undefined : colorHex(hex);
 
-    return color && alpha !== undefined && alpha < 1 ? withAlpha(color.slice(0, 7), alpha) : color;
+    return color && alpha !== undefined && alpha < 1 ? hexAlphaOf(rgb(color), alpha) : color;
   }
 
   if (isGroup(raw)) {
@@ -522,32 +475,6 @@ function dtcgValue(
   return numberOf(raw) ?? (text === undefined ? undefined : pixels(text));
 }
 
-/** Reads a tokens file into the variables `tokens import` upserts into `collection` (by default the file's own, or "Tokens"). */
 export function parseTokensFile(content: string, format: "css" | "dtcg", collection?: string) {
   return format === "css" ? parseCss(content, collection ?? "Tokens") : parseDtcg(content, collection);
-}
-
-/** What `importTokens` would change in a file with this inventory, for `tokens import --dry-run`, assuming Figma adds every mode. */
-export function previewImport(plan: TokenImportPlan, inventory: Inventory): TokenImportSummary {
-  const existing = inventory.collections.find((c) => c.name === plan.collection);
-  const modes = [...(existing?.modes ?? plan.modes.slice(0, 1))];
-
-  for (const mode of plan.modes.slice(1)) if (!modes.some((m) => modeKey(m) === modeKey(mode))) modes.push(mode);
-  const own = (existing?.variables ?? []).map((v) => ({ ...v, web: v.codeSyntax?.WEB }));
-  const local = inventory.collections.flatMap((c) => c.variables);
-  const { upserts, warnings } = upsertsOf(plan, own);
-  const upserted = new Map(upserts.map(({ planned }) => [planned.name, planned]));
-
-  for (const { planned } of upserts) {
-    for (const mode of plan.modes) {
-      const value = planned.values[mode] ?? planned.values[plan.modes[0]];
-
-      if (value instanceof Object && !aliasTarget(value.alias, planned.type, upserted, local))
-        warnings.push(unboundAlias(planned.name, mode, value.alias));
-    }
-  }
-
-  const updated = upserts.filter((u) => u.match).length;
-
-  return { collection: plan.collection, created: upserts.length - updated, updated, modes, warnings };
 }

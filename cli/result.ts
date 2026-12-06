@@ -1,5 +1,7 @@
 import type {
   AuditRules,
+  ColorProfile,
+  CompactInspect,
   EditorCapabilities,
   ExportBounds,
   ExportFormat,
@@ -11,12 +13,16 @@ import type {
   Layer,
   Outcome,
   OwnedAudit,
+  RawImageFormat,
   RunPage,
+  SectionPlanEntry,
   TokenImportSummary,
 } from "../src/core/protocol.js";
 
 export type {
   AuditRules,
+  ColorProfile,
+  CompactInspect,
   EditorCapabilities,
   ExportBounds,
   ExportFormat,
@@ -24,7 +30,9 @@ export type {
   FindQuery,
   Imported,
   ImportSummary,
+  RawImageFormat,
   RunPage,
+  SectionPlanEntry,
   TokenImportSummary,
 };
 
@@ -130,16 +138,28 @@ export type RunResult = Common & {
 export type AuditResult = Common &
   InFile & { command: "audit" | "import audit"; design: string | null; ruleset: AuditRules; audit: AuditReport };
 
+export type ExportedImage = {
+  hash: string;
+  sha1: string;
+  format: RawImageFormat;
+  file: string;
+  width?: number;
+  height?: number;
+  nodes: { id: string; name: string; index: number; scaleMode?: string; filtersApplied?: true }[];
+};
+
 /**
  * `node` is the exported node id when a single node was exported, otherwise null.
+ * With `--images`, `format` is `"images"` and `images` lists each extracted source image file.
  */
 export type ExportResult = Common &
   InFile & {
     command: "export";
     node: string | null;
-    format: ExportFormat;
+    format: ExportFormat | "images";
     bounds: ExportBounds;
     screens: Screen[];
+    images?: ExportedImage[];
   };
 
 /**
@@ -159,8 +179,8 @@ export type ParityResult = Common &
 
 export type EvalResult = Common & InFile & { command: "eval"; pageSource: "flag" | "current"; result: unknown };
 
-/** `result` is the file's inventory, or the layers named with `--node`, `--page`, or `--selection`. */
-export type InspectResult = Common & InFile & { command: "inspect"; result: Inventory | Layer[] };
+/** `result` is the file's inventory, the layers named with `--node`/`--page`/`--selection`, or a `CompactInspect` with `--compact`. */
+export type InspectResult = Common & InFile & { command: "inspect"; result: Inventory | Layer[] | CompactInspect };
 
 /** `total` counts every match; `matches` holds the first `--limit` of them, and `truncated` says whether that left any out. */
 export type FindResult = Common &

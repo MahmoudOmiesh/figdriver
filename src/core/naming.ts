@@ -53,7 +53,6 @@ export function nameOf(el: El): string {
 
 const hostOf = (el: El, parent: El | undefined) => (el.tag === "#text" && parent ? parent : el);
 
-/** Components name text layers by role so their properties read well; elsewhere a short text names itself. */
 export function textName(el: TextEl, parent: El | undefined, library: boolean) {
   const host = hostOf(el, parent);
 
@@ -87,7 +86,6 @@ export function textRole(el: El, parent: El | undefined, r: Run) {
   return "Text";
 }
 
-/** 32-bit FNV-1a hex hash. */
 export function fnv1a(input: string) {
   let hash = 0x811c9dc5;
 
@@ -99,7 +97,6 @@ export function fnv1a(input: string) {
   return (hash >>> 0).toString(16);
 }
 
-/** Safe, bounded filename stem for a captured image URL, hashing inline data/blob URIs and overly long paths. */
 export function assetSlug(url: string, taken: Set<string>): string {
   const hash = fnv1a(url).padStart(8, "0");
   let base: string;

@@ -223,6 +223,69 @@ describe("a write", () => {
     expect(held()).toBeNull();
     s.close();
   });
+
+  test("commits one undo step after sync, async, and throwing writes, and ignores commitUndo failures", async () => {
+    let commits = 0;
+    let shouldThrow = false;
+    tab.page = page(FILE);
+    tab.page.figma = {
+      commitUndo: () => {
+        commits++;
+
+        if (shouldThrow) throw new Error("no undo stack");
+      },
+    };
+    const s = await session();
+
+    expect(await s.write("eval", async () => {}, "1 + 2", 5)).toBe(3);
+    expect(commits).toBe(1);
+
+    let midWriteCommits = -1;
+    tab.page.checkCommits = () => {
+      midWriteCommits = commits;
+    };
+
+    expect(
+      await s.write("eval", async () => {}, "Promise.resolve().then(() => { checkCommits(); return 9; })", 5),
+    ).toBe(9);
+    expect(midWriteCommits).toBe(1);
+    expect(commits).toBe(2);
+
+    // Sync throw still commits an undo step for any edits made before the throw.
+    await expect(s.write("eval", async () => {}, '(() => { throw new Error("sync boom"); })()', 5)).rejects.toThrow(
+      "sync boom",
+    );
+    expect(commits).toBe(3);
+
+    // Async rejection after the write has started also commits an undo step in .finally().
+    let failAsync!: (e: Error) => void;
+    tab.page.pendingReject = new Promise((_resolve, reject) => {
+      failAsync = reject;
+    });
+    const rejecting = s.write("eval", async () => {}, "pendingReject", 5);
+    setTimeout(() => failAsync(new Error("async boom")), 20);
+    await expect(rejecting).rejects.toThrow("async boom");
+    expect(commits).toBe(4);
+
+    shouldThrow = true;
+    expect(await s.write("eval", async () => {}, "4 + 5", 5)).toBe(9);
+    expect(commits).toBe(5);
+
+    // A write that fails in prepare never ran expression and must not commit an undo step.
+    shouldThrow = false;
+    await expect(
+      s.write(
+        "eval",
+        async () => {
+          throw new Error("prep failed");
+        },
+        "1",
+        5,
+      ),
+    ).rejects.toThrow("prep failed");
+    expect(commits).toBe(5);
+    s.close();
+  });
 });
 
 describe("console streaming", () => {

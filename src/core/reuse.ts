@@ -7,7 +7,6 @@ type Rules = { assignments: Map<El, Assigned>; mains: Map<ComponentRule, Map<str
 
 type Keyed = Layout[keyof Layout] | Sizing;
 
-/** Whole pixels: layout inference leaves sub-pixel noise, such as a 0.01px padding, that no one can see. */
 const key = (v: Keyed | Keyed[]) => JSON.stringify(v, (_, x) => (Number.isFinite(x) ? Math.round(x) : x));
 
 function placeKey(el: El, l: Layout) {
@@ -23,14 +22,9 @@ function placeKey(el: El, l: Layout) {
   ]);
 }
 
-/** Whether a rule's BOOLEAN properties can hide `el`, a layer of its main. */
 export const optionalIn = (rule: ComponentRule | undefined) => (el: El, parent: El) =>
   Object.values(rule?.booleans ?? {}).some((match) => match(el, parent));
 
-/**
- * Which child of `w` stands for each child of `s`, or undefined for an optional child `w` leaves out, which its instance hides. Gives
- * nothing when the children differ in any other way.
- */
 export function childPairs(s: FrameEl, w: FrameEl, optional: (el: El, parent: El) => boolean) {
   if (s.children.length === w.children.length) return s.children.map((_, i) => i);
   const out: (number | undefined)[] = [];
@@ -47,7 +41,6 @@ export function childPairs(s: FrameEl, w: FrameEl, optional: (el: El, parent: El
   return j === w.children.length ? out : undefined;
 }
 
-/** The layer of `want` at `path` in `shown`, or nothing when an optional layer on the way is left out. */
 export function counterpart(shown: El, want: El, path: number[], optional: (el: El, parent: El) => boolean) {
   let s = shown,
     w = want;
@@ -64,7 +57,6 @@ export function counterpart(shown: El, want: El, path: number[], optional: (el: 
   return w;
 }
 
-/** The names a reuse gap gives the auto layout fields: `main` and `cross` are both alignment, `cols` and `rows` both tracks. */
 const LAYOUT_NAMES = new Map([
   ["main", "align"],
   ["cross", "align"],
@@ -74,7 +66,6 @@ const LAYOUT_NAMES = new Map([
   ["rows", "tracks"],
 ]);
 
-/** The auto layout properties `s` and `w` set apart, such as `gap, padding`, or nothing when they match. */
 function layoutChanges(s: Layout["container"], w: Layout["container"]) {
   if (s?.mode !== w?.mode) return "mode";
   const sf = new Map(Object.entries(s ?? {}).map(([k, v]) => [k, key(v)]));
@@ -86,10 +77,6 @@ function layoutChanges(s: Layout["container"], w: Layout["container"]) {
 
 const listed = (els: El[]) => `${els.length} (${truncateList(els.map(selectorOf), 6)})`;
 
-/**
- * The first difference between `want` and an instance of the main built from `shown` that import.ts cannot override. Overrides carry
- * text, icons, paints, strokes, corners, opacity, effects, clipping and nested swaps; structure, layout, sizing and placement stay the main's.
- */
 export function reuseGap(shown: El, want: El, rules: Rules): string | undefined {
   const mainOf = (a: Assigned) => rules.mains.get(a.rule)!.get(a.value)!;
   const optional = optionalIn(rules.assignments.get(want)?.rule);
@@ -118,7 +105,6 @@ export function reuseGap(shown: El, want: El, rules: Rules): string | undefined 
 
     if ((sp || s.kind !== "frame") && placeKey(s, sl) !== placeKey(w, wl)) return at("has another size or position");
 
-    // With an optional child hidden, a lone child leaves no gap to measure, and the gap the main has still holds.
     const lone = pairs.includes(undefined) && w.kind === "frame" && w.children.length < 2;
     const flat = (c: Layout["container"]) => (lone && c && c.mode !== "GRID" ? { ...c, gap: 0 } : c);
     const changed = layoutChanges(flat(sl.container), flat(wl.container));

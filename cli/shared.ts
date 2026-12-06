@@ -1,26 +1,12 @@
-import type { Audit, AuditReport } from "./result";
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 export class Problem extends Error {}
 
-/** How many of a command's mutually exclusive flags were passed. */
 export const chosen = (...on: boolean[]) => on.filter(Boolean).length;
 
 export const maxMismatchOf = (flags: { "max-mismatch"?: string }) =>
   flags["max-mismatch"] === undefined ? undefined : Number(flags["max-mismatch"]);
-
-/** A design named but absent from the file is an error, so an empty audit never reads as a clean one. */
-export function auditReport(audit: Audit, design: string | null, found = audit.owners.length > 0): AuditReport {
-  if (design && !audit.owners.length)
-    throw new Problem(
-      `The open file holds no output of the design "${design}", so there is nothing to audit. Build it first: figdriver import run <dir>`,
-    );
-
-  return {
-    ...audit,
-    found,
-    clean: Object.values(audit.problems).every((paths) => !paths.length),
-  };
-}
 
 export const slug = (name: string) =>
   name
@@ -28,19 +14,42 @@ export const slug = (name: string) =>
     .replace(/^-|-$/g, "")
     .toLowerCase();
 
-/** A file path per screen, no two alike: screens whose names slug alike add their node id, and a name already taken gets a number. */
-export function screenFiles(dir: string, screens: { name: string; id: string }[], ext = "png") {
-  const bases = screens.map((s) => slug(s.name) || "screen");
-  const taken = new Set<string>();
+export const usersAre = (users: string[]) => `${users.join(", ")} ${users.length === 1 ? "is" : "are"}`;
 
-  return screens.map((s, i) => {
-    const raw = bases[i] ?? "screen";
-    const base = bases.indexOf(raw) !== bases.lastIndexOf(raw) ? `${raw}-${slug(s.id)}` : raw;
-    let name = base;
+export const isFile = (path: string) => statSync(path, { throwIfNoEntry: false })?.isFile();
 
-    for (let n = 2; taken.has(name); n++) name = `${base}-${n}`;
-    taken.add(name);
+export function write(file: string, data: string | Uint8Array) {
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, data);
+}
 
-    return `${dir}/${name}.${ext}`;
-  });
+export function swapIn(moves: [from: string, to: string][]) {
+  if (!moves.length) return;
+  const base = dirname(resolve(moves[0][1]));
+  mkdirSync(base, { recursive: true });
+  const backup = mkdtempSync(join(base, ".figdriver-old-"));
+  const done: { to: string; old: string; had: boolean }[] = [];
+
+  try {
+    for (const [i, [from, to]] of moves.entries()) {
+      const old = join(backup, String(i));
+      const had = existsSync(to);
+      mkdirSync(dirname(to), { recursive: true });
+
+      if (had) renameSync(to, old);
+      done.push({ to, old, had });
+      renameSync(from, to);
+    }
+  } catch (e) {
+    for (const { to, old, had } of done.reverse()) {
+      rmSync(to, { recursive: true, force: true });
+
+      if (had) renameSync(old, to);
+    }
+
+    rmSync(backup, { recursive: true, force: true });
+    throw e;
+  }
+
+  rmSync(backup, { recursive: true, force: true });
 }

@@ -13,7 +13,6 @@ const FIGMA_HOSTS = new Set(["www.figma.com", "figma.com"]);
 const FIGMA_FILE_PATH = /^\/(design|file|board|slides|make|buzz|site)\//;
 const NODE_ID = /^I?\d+:\d+(?:;I?\d+:\d+)*$/;
 
-// Only a parsed https URL on Figma's own host counts, so a page that merely mentions a Figma URL never receives code.
 export function isFigmaFile(url: string) {
   const u = URL.parse(url);
 
@@ -33,7 +32,6 @@ export function fileKeyOf(url: string) {
   return parts[3] === "branch" && parts[4] ? parts[4] : parts[2];
 }
 
-/** A bare file key as typed, or the key of a Figma file URL. */
 const keyOf = (typed: string) => (/^[A-Za-z0-9]+$/.test(typed) ? typed : fileKeyOf(typed));
 
 export function parseFile(typed: string) {
@@ -89,7 +87,6 @@ export function pickFile<T extends Pick<Target, "title" | "url">>(
   if (key) {
     const matches = files.filter((t) => fileKeyOf(t.url) === key);
 
-    // The write lock lives in one tab, so a second tab of the file would not see it.
     if (writes && matches.length > 1) {
       throw new Problem(
         `The file ${key} is open in ${matches.length} tabs, and ${command} writes through one tab only, so a write through another would not see it. ` +

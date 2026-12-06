@@ -11,11 +11,8 @@ export type Audit = {
     textsWithoutStyle: string[];
     detachedInstances: string[];
     rawPaintsOnTokenColors: string[];
-    /** Auto layout frames with a negative gap. */
     negativeSpacing: string[];
-    /** Auto layout children that cover a sibling by more than 2px. */
     overlappingSiblings: string[];
-    /** Prototype links to layers that no longer exist. */
     brokenLinks: string[];
   };
   rawPaints: { translucentTokenColors: number; offToken: number; offTokenColors: string[] };
@@ -53,7 +50,6 @@ export type Imported = ImportSummary & {
   output: string[];
 };
 
-/** An alias names its target and, when read from a file, carries its id, so two variables of one name never swap. */
 export type Value = string | number | boolean | { alias: string; id?: string };
 
 export type Collection = {
@@ -70,9 +66,22 @@ export type Collection = {
   }[];
 };
 
+export type ColorProfile = "DISPLAY_P3";
+
 export type PaintSummary =
   | { color: string; variable?: string; visible?: false }
-  | { type: string; visible?: false; opacity?: number; stops?: string[]; image?: string | null; video?: string | null };
+  | {
+      type: string;
+      visible?: false;
+      opacity?: number;
+      stops?: string[];
+      angle?: number;
+      image?: string | null;
+      video?: string | null;
+      scaleMode?: string;
+      crop?: string;
+      filtersApplied?: true;
+    };
 
 export type EffectSummary = {
   type: string;
@@ -81,10 +90,25 @@ export type EffectSummary = {
   offset?: [number, number];
   radius?: number;
   spread?: number;
+  blendMode?: string;
+  showBehind?: true;
+  blurType?: string;
+  startRadius?: number;
+  startOffset?: [number, number];
+  endOffset?: [number, number];
+  drawn?: false;
+};
+
+export type ComponentPropertyDef = {
+  type: string;
+  default: string | boolean;
+  options?: string[];
+  preferredValues?: { type: string; key: string }[];
 };
 
 export type Inventory = {
   file: string;
+  colorProfile?: ColorProfile;
   pages: {
     name: string;
     id: string;
@@ -114,18 +138,27 @@ export type Inventory = {
     id: string;
     page: string;
     description?: string;
-    properties?: Record<
-      string,
-      { type: string; default: string | boolean; options?: string[]; preferredValues?: { type: string; key: string }[] }
-    >;
+    documentationLinks?: string[];
+    properties?: Record<string, ComponentPropertyDef>;
     variants?: { name: string; id: string }[];
   }[];
 };
+
+export type StyleDiff = {
+  path: string;
+  visible?: false;
+  opacity?: number;
+  fills?: string | PaintSummary[];
+  strokes?: string | PaintSummary[];
+};
+
+export type TextOverride = { name: string; text: string };
 
 export type Layer = {
   id: string;
   type: string;
   name: string;
+  colorProfile?: ColorProfile;
   visible?: false;
   size?: [number, number];
   at?: [number, number];
@@ -148,22 +181,34 @@ export type Layer = {
   references?: Record<string, string>;
   text?: string;
   textStyle?: string | (readonly [number, number, string | null | undefined])[];
-  font?: [string, string, number | "MIXED"];
-  main?: { name: string; id: string; remote?: true };
+  font?: string | [string, string, number | "MIXED"];
+  description?: string;
+  descriptionMarkdown?: string;
+  documentationLinks?: string[];
+  propertyDefinitions?: Record<string, ComponentPropertyDef>;
+  variants?: { name: string; id: string }[];
+  main?: {
+    name: string;
+    id: string;
+    remote?: true;
+    description?: string;
+    descriptionMarkdown?: string;
+    documentationLinks?: string[];
+    propertyDefinitions?: Record<string, ComponentPropertyDef>;
+  };
   properties?: Record<string, string | boolean>;
-  /** With --include prototype. */
+  textOverrides?: TextOverride[];
+  styleDiffs?: StyleDiff[];
+  deduped?: true;
   reactions?: {
     trigger: string;
     actions: { type: string; destination?: string; navigation?: string; transition?: string }[];
   }[];
   overflow?: string;
-  /** With --include handoff. */
   devStatus?: { type: string; description?: string };
   annotations?: { label?: string; properties?: string[] }[];
   devResources?: { name: string; url: string }[];
-  /** With --include variables: each collection's name mapped to the mode the layer sets for it. */
   explicitModes?: Record<string, string>;
-  /** With --include text-runs. */
   runs?: {
     start: number;
     end: number;
@@ -173,7 +218,6 @@ export type Layer = {
     decoration?: string;
     link?: string;
   }[];
-  /** With --include grids. */
   layoutGrids?: object[];
   constraints?: { horizontal: string; vertical: string };
   clipsContent?: boolean;
@@ -182,12 +226,9 @@ export type Layer = {
   bounds?: { minW?: number; maxW?: number; minH?: number; maxH?: number };
   dashPattern?: number[];
   strokeAlign?: string;
-  /** With --include vectors. */
   vectorPaths?: string[];
-  /** FigJam and Slides nodes describe themselves without --include. */
   sticky?: { text: string; authorVisible?: boolean; authorName?: string };
   connector?: { text?: string; start?: string; end?: string };
-  /** A FigJam shape with text: `kind` is its shape type, such as ROUNDED_RECTANGLE. */
   diagram?: { kind: string; text: string };
   table?: { rows: number; cols: number; cells?: string[][] };
   slide?: { skipped?: boolean; row?: number; col?: number };
@@ -199,7 +240,57 @@ export type InspectInclude = "prototype" | "handoff" | "variables" | "text-runs"
 
 export type InspectOptions = { include?: InspectInclude[]; expandInstances?: boolean };
 
-/** Filters are ANDed. `page` is a page's name or id, or "all"; without `page` or `node` the current page is searched. */
+export type NodeTarget = { kind: "nodes"; ids: string[] } | { kind: "selection" } | { kind: "page"; page: string };
+
+export type CompactStyleValue = PaintSummary[] | EffectSummary[] | [string, string, number | "MIXED"];
+
+export type SectionPlanEntry = {
+  id: string;
+  name: string;
+  type: string;
+  size?: [number, number];
+  nodes: number;
+};
+
+export type CompactInspect = {
+  colorProfile?: ColorProfile;
+  styles?: Record<string, CompactStyleValue>;
+  nodes?: Layer[];
+  degraded?: "layout-only" | "section-plan";
+  note?: string;
+  sections?: SectionPlanEntry[];
+};
+
+export type RawImageFormat = "png" | "jpg" | "gif" | "webp" | "bin";
+
+export type ImageFillRef = {
+  index: number;
+  hash: string;
+  scaleMode?: string;
+  filtersApplied?: true;
+};
+
+export type NodeImageFills = {
+  id: string;
+  name: string;
+  images: ImageFillRef[];
+  mixed?: true;
+};
+
+export type ImageFillAsset = {
+  hash: string;
+  width?: number;
+  height?: number;
+  data: string;
+};
+
+export type ImageFillExport = {
+  page?: { name: string; id: string };
+  nodes: NodeImageFills[];
+  assets: ImageFillAsset[];
+  missing: string[];
+};
+
 export type FindQuery = {
   page?: string;
   node?: string;
@@ -210,7 +301,6 @@ export type FindQuery = {
   limit?: number;
 };
 
-/** `path` is the names of the layer's ancestors below its page and its own, joined with " / ". */
 export type FindMatch = {
   id: string;
   type: string;
@@ -221,6 +311,7 @@ export type FindMatch = {
   text?: string;
   main?: string;
   properties?: Record<string, string | boolean>;
+  prop?: { key: string; instance: string };
 };
 
 export type FindResults = { matches: FindMatch[]; total: number; truncated: boolean };
@@ -235,7 +326,6 @@ export type EditorCapabilities = {
   buzz: boolean;
 };
 
-/** A color is #rrggbb or #rrggbbaa; an alias names a variable of the plan or, failing that, any local variable of its type. */
 export type TokenImportVariable = {
   name: string;
   type: "COLOR" | "FLOAT";
@@ -244,7 +334,6 @@ export type TokenImportVariable = {
   codeSyntaxWeb?: string;
 };
 
-/** `modes[0]` fills the collection's default mode, whatever its name; other modes match existing ones by name or are added. */
 export type TokenImportPlan = { collection: string; modes: string[]; variables: TokenImportVariable[] };
 
 export type TokenImportSummary = {
@@ -264,7 +353,6 @@ export type TabStatus = {
   missing: string | null;
   me: string | null;
   users: string[] | null;
-  /** Empty unless asked for: listing owners loads every page. */
   owners: string[];
   pageCount: number;
   capabilities: EditorCapabilities;
@@ -272,37 +360,33 @@ export type TabStatus = {
 
 export type ExportFormat = "png" | "svg" | "pdf" | "jpg";
 
-/** `render` includes what paints outside a node, such as a drop shadow; `layout` clips the export to the node's own box. */
 export type ExportBounds = "render" | "layout";
 
 export type ExportOptions = { scale?: number; format?: ExportFormat; bounds?: ExportBounds };
 
-/** `data` is the exported file, base64-encoded, in `format`. */
 export type ScreenShot = { name: string; id: string; data: string; format: ExportFormat };
 
-export type PageFrames = { page: { name: string; id: string }; shots: ScreenShot[] };
+export type PageSummary = { name: string; id: string };
 
-export type PageLayers = { page: { name: string; id: string }; layers: Layer[] };
+export type ExportedNodes = { page?: PageSummary; shots: ScreenShot[] };
+
+export type TargetedLayers = { page?: PageSummary; layers: Layer[] };
+
+export type TargetedCompact = { page?: PageSummary; compact: CompactInspect };
 
 export type SectionShot = {
   name: string;
   id: string;
   box: [number, number, number, number];
-  /** The color the section sat on in the page, as hex, so a section with transparent parts compares against it instead of white. */
   bg?: string;
   png: string;
 };
 
-/**
- * `run` audits figdriver's own output. `authored` audits a person's file: no auto layout demands, library instances are fine, and every
- * local color variable counts as a token.
- */
 export type AuditRules = "run" | "authored";
 
-/** `layers` counts the page's top-level layers audited. */
-export type PageAudit = OwnedAudit & { page: { name: string; id: string }; layers: number };
+export type PageAudit = OwnedAudit & { page: PageSummary; layers: number };
 
-export type DesignTree = {
+type DesignTree = {
   variables: readonly object[];
   textStyles: object[];
   paintStyles: object[];
@@ -316,13 +400,14 @@ export type InspectApi = {
   audit(design: string | null, rules?: AuditRules): Promise<OwnedAudit>;
   auditPage(page: string, rules: AuditRules): Promise<PageAudit>;
   screens(design: string | null, options: ExportOptions): Promise<ScreenShot[]>;
-  pageFrames(page: string | null, options: ExportOptions): Promise<PageFrames>;
-  nodes(ids: string[], options: ExportOptions, selection?: boolean): Promise<ScreenShot[]>;
+  exportNodes(target: NodeTarget, options: ExportOptions): Promise<ExportedNodes>;
+  imageFills(target: NodeTarget): Promise<ImageFillExport>;
   sections(ids: string[]): Promise<SectionShot[]>;
   tree(): Promise<DesignTree>;
+  collections(): Promise<Collection[]>;
   inventory(): Promise<Inventory>;
-  layers(ids: string[], selection: boolean, depth: number, options?: InspectOptions): Promise<Layer[]>;
-  pageLayers(page: string, depth: number, options?: InspectOptions): Promise<PageLayers>;
+  layers(target: NodeTarget, depth: number, options?: InspectOptions): Promise<TargetedLayers>;
+  compactLayers(target: NodeTarget, depth: number, options?: InspectOptions): Promise<TargetedCompact>;
   find(query: FindQuery): Promise<FindResults>;
   importTokens(plan: TokenImportPlan): Promise<TokenImportSummary>;
 };

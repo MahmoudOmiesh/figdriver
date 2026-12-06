@@ -1,10 +1,12 @@
-import type { FindQuery, InspectInclude, Layer } from "../../src/core/protocol";
+import { sectionPlanOf } from "../../src/core/inspect";
+import type { FindQuery, InspectInclude, Layer, NodeTarget } from "../../src/core/protocol";
 import type { FindResult, InspectResult } from "../result";
 import { inspect, withFigma, type CommonFlags } from "../session";
 import { chosen, Problem } from "../shared";
 import { parseNodeId } from "../target";
 
 const INSPECT_OVERFLOW_CHARS = 16_000;
+const COMPACT_DEFAULT_DEPTH = 64;
 
 const INCLUDES: InspectInclude[] = ["prototype", "handoff", "variables", "text-runs", "grids", "vectors", "all"];
 
@@ -22,8 +24,13 @@ function includesOf(typed: string) {
 
 function summarizeOverflow(layers: Layer[], size: number, pageName?: string, nodeId?: string) {
   const kb = (size / 1024).toFixed(1);
-  const top = layers.slice(0, 12).map((l) => `  ${l.id}  ${l.type}  ${l.name}`);
-  const more = layers.length > 12 ? [`  … and ${layers.length - 12} more top-level nodes`] : [];
+  const plan = sectionPlanOf(layers);
+
+  const top = plan
+    .slice(0, 12)
+    .map((s) => `  ${s.id}  ${s.type}  ${s.name}  (${s.nodes} node${s.nodes === 1 ? "" : "s"})`);
+
+  const more = plan.length > 12 ? [`  … and ${plan.length - 12} more top-level nodes`] : [];
 
   const narrow = nodeId
     ? `figdriver find --under ${nodeId} --type TEXT,INSTANCE`
@@ -32,10 +39,10 @@ function summarizeOverflow(layers: Layer[], size: number, pageName?: string, nod
       : `figdriver find --type TEXT,INSTANCE`;
 
   return [
-    `inspect output is ${kb} KB (over 16 KB limit for terminal display). Top-level layers:`,
+    `inspect output is ${kb} KB (over 16 KB limit for terminal display). Top-level sections:`,
     ...top,
     ...more,
-    `Narrow targets with \`${narrow}\`, lower \`--depth 1\`, or pass \`--json\` for the full tree.`,
+    `Pass \`--compact\` for deduplicated output with automatic budgeting, narrow with \`${narrow}\`, lower \`--depth 1\`, or pass \`--json\` for the full tree.`,
   ].join("\n");
 }
 
@@ -47,55 +54,69 @@ export async function runInspect(
     depth?: string;
     include?: string;
     "expand-instances"?: boolean;
+    compact?: boolean;
     json?: boolean;
   },
+  say: (line: string) => void,
 ): Promise<InspectResult | void> {
   const targets = chosen(!!flags.node?.length, !!flags.selection, flags.page !== undefined);
   const layered = targets > 0;
 
-  if ((flags.depth !== undefined || flags.include !== undefined || flags["expand-instances"]) && !layered)
+  if (
+    (flags.depth !== undefined || flags.include !== undefined || flags["expand-instances"] || flags.compact) &&
+    !layered
+  )
     throw new Problem(
-      "--depth, --include, and --expand-instances describe layers. Pass them with --node, --page, or --selection.",
+      "--depth, --include, --expand-instances, and --compact describe layers. Pass them with --node, --page, or --selection.",
+    );
+
+  if (flags.compact && flags["expand-instances"])
+    throw new Problem(
+      "Pass either --compact (expands each component's first instance and deduplicates repeats) or --expand-instances, not both.",
     );
 
   if (targets > 1) throw new Problem("Pass at most one of --node, --page, or --selection.");
 
   const nodeIds = flags.node?.map(parseNodeId) ?? [];
-  const depth = Number(flags.depth ?? 3);
+  const depth = flags.depth === undefined ? (flags.compact ? COMPACT_DEFAULT_DEPTH : 3) : Number(flags.depth);
 
   const options = {
     include: flags.include === undefined ? undefined : includesOf(flags.include),
     expandInstances: flags["expand-instances"] || undefined,
   };
 
-  const [file, page, result] = await withFigma(flags, "inspect", async (s, file, current) => {
-    if (flags.page !== undefined) {
-      const resolved = await inspect(s, "pageLayers", flags.page, depth, options);
+  const target: NodeTarget | null =
+    flags.page !== undefined
+      ? { kind: "page", page: flags.page }
+      : flags.selection
+        ? { kind: "selection" }
+        : nodeIds.length
+          ? { kind: "nodes", ids: nodeIds }
+          : null;
 
-      return [file, resolved.page, resolved.layers] as const;
+  const [file, page, result] = await withFigma(flags, "inspect", async (s, file, current) => {
+    if (!target) return [file, current, await inspect(s, "inventory")] as const;
+
+    if (flags.compact) {
+      const resolved = await inspect(s, "compactLayers", target, depth, options);
+
+      return [file, resolved.page ?? current, resolved.compact] as const;
     }
 
-    return [
-      file,
-      current,
-      nodeIds.length || flags.selection
-        ? await inspect(s, "layers", nodeIds, !!flags.selection, depth, options)
-        : await inspect(s, "inventory"),
-    ] as const;
+    const resolved = await inspect(s, "layers", target, depth, options);
+
+    return [file, resolved.page ?? current, resolved.layers] as const;
   });
 
   if (!flags.json) {
+    if (flags.compact) return say(JSON.stringify(result));
     const text = JSON.stringify(result, null, 1);
 
     if (layered && Array.isArray(result) && text.length > INSPECT_OVERFLOW_CHARS) {
-      const roots = flags.page !== undefined && result.length === 1 && result[0].children ? result[0].children : result;
-
-      return console.log(
-        summarizeOverflow(roots, text.length, flags.page !== undefined ? page.name : undefined, nodeIds[0]),
-      );
+      return say(summarizeOverflow(result, text.length, flags.page !== undefined ? page.name : undefined, nodeIds[0]));
     }
 
-    return console.log(text);
+    return say(text);
   }
 
   return { command: "inspect", ok: true, file, page, result, warnings: [], files: [] };
@@ -140,11 +161,12 @@ export async function runFind(
     const where = query.page === "all" ? `${m.page} / ` : "";
     const main = m.main ? `  ⟶ ${m.main}` : "";
     const props = m.properties ? `  ${JSON.stringify(m.properties)}` : "";
+    const prop = m.prop ? `  prop=${JSON.stringify(m.prop.key)} on ${m.prop.instance}` : "";
 
     const text =
       m.text === undefined ? "" : `  ${JSON.stringify(m.text.length > 60 ? `${m.text.slice(0, 60)}…` : m.text)}`;
 
-    say(`${m.id}  ${m.type}  ${where}${m.path}${main}${props}${text}`);
+    say(`${m.id}  ${m.type}  ${where}${m.path}${main}${props}${prop}${text}`);
   }
 
   say(
@@ -156,6 +178,6 @@ export async function runFind(
   return { command: "find", ok: true, file, page, query, ...found, warnings: [], files: [] };
 }
 
-export async function runTree(flags: CommonFlags) {
-  await withFigma(flags, "tree", async (s) => console.log(JSON.stringify(await inspect(s, "tree"), null, 1)));
+export async function runTree(flags: CommonFlags, say: (line: string) => void) {
+  await withFigma(flags, "tree", async (s) => say(JSON.stringify(await inspect(s, "tree"), null, 1)));
 }

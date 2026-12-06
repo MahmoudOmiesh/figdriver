@@ -1,11 +1,159 @@
-import { extname } from "node:path";
-import type { AuditRules, ExportFormat, ExportOptions } from "../../src/core/protocol";
-import { write } from "../fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { basename, dirname, extname, join, resolve } from "node:path";
+import type {
+  AuditRules,
+  ExportBounds,
+  ExportFormat,
+  ExportOptions,
+  ImageFillExport,
+  NodeTarget,
+  RawImageFormat,
+  ScreenShot,
+} from "../../src/core/protocol";
+import { truncateList } from "../../src/core/snapshot";
+import type { Session } from "../cdp";
 import { runNodeParity } from "../parity";
-import type { AuditResult, ExportResult, ParityResult } from "../result";
-import { exportScreens, inspect, reportAudit, withFigma, writeShotDir, type CommonFlags } from "../session";
-import { auditReport, chosen, maxMismatchOf, Problem } from "../shared";
+import type {
+  Audit,
+  AuditReport,
+  AuditResult,
+  ExportedImage,
+  ExportResult,
+  PageRef,
+  ParityResult,
+  Screen,
+} from "../result";
+import { inspect, withFigma, type CommonFlags } from "../session";
+import { chosen, maxMismatchOf, Problem, slug, swapIn, write } from "../shared";
 import { parseNodeId } from "../target";
+
+export function screenFiles(dir: string, screens: { name: string; id: string }[], ext = "png") {
+  const bases = screens.map((s) => slug(s.name) || "screen");
+  const taken = new Set<string>();
+
+  return screens.map((s, i) => {
+    const raw = bases[i] ?? "screen";
+    const base = bases.indexOf(raw) !== bases.lastIndexOf(raw) ? `${raw}-${slug(s.id)}` : raw;
+    let name = base;
+
+    for (let n = 2; taken.has(name); n++) name = `${base}-${n}`;
+    taken.add(name);
+
+    return `${dir}/${name}.${ext}`;
+  });
+}
+
+export async function writeShotDir(
+  shots: ScreenShot[],
+  dir: string,
+  replace: boolean,
+  say: (line: string) => void,
+): Promise<Screen[]> {
+  const files = screenFiles(dir, shots, shots[0]?.format);
+  mkdirSync(dirname(resolve(dir)), { recursive: true });
+  const stage = mkdtempSync(join(dirname(resolve(dir)), ".screens-"));
+  const out = join(stage, "out");
+  mkdirSync(out, { recursive: true });
+
+  try {
+    shots.forEach(({ data }, i) => write(join(out, basename(files[i])), Buffer.from(data, "base64")));
+    swapIn(replace ? [[out, dir]] : files.map((f) => [join(out, basename(f)), f]));
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
+  }
+
+  for (const f of files) say(`  ${f}`);
+
+  return shots.map(({ name, id }, i) => ({ name, id, file: files[i] }));
+}
+
+export async function exportScreens(
+  s: Session,
+  dir: string,
+  design: string | null,
+  options: ExportOptions,
+  replace: boolean,
+  say: (line: string) => void,
+): Promise<Screen[]> {
+  return writeShotDir(await inspect(s, "screens", design, options), dir, replace, say);
+}
+
+export function auditReport(audit: Audit, design: string | null, found = audit.owners.length > 0): AuditReport {
+  if (design && !audit.owners.length)
+    throw new Problem(
+      `The open file holds no output of the design "${design}", so there is nothing to audit. Build it first: figdriver import run <dir>`,
+    );
+
+  return {
+    ...audit,
+    found,
+    clean: Object.values(audit.problems).every((paths) => !paths.length),
+  };
+}
+
+export function reportAudit(a: AuditReport, say: (line: string) => void, page?: PageRef) {
+  const where = page && `page "${page.name}" (${page.id})`;
+
+  if (!a.found) return say(where ? `audit: ${where} holds no layers` : "audit: found nothing built by figdriver");
+  say(
+    `audit: ${a.frames} frames, ${a.texts} texts, ${a.instances} instances, ${where ? `on ${where}` : `built by ${a.owners.join(", ")}`}`,
+  );
+
+  for (const [name, paths] of Object.entries(a.problems).filter(([, paths]) => paths.length)) {
+    say(`  ✗ ${name} (${paths.length})`);
+
+    for (const p of paths.slice(0, 10)) say(`      ${p}`);
+
+    if (paths.length > 10) say(`      and ${paths.length - 10} more`);
+  }
+
+  if (a.clean)
+    say(
+      where
+        ? "  ✓ no problems found"
+        : "  ✓ every frame has auto layout, every text a text style, every instance its main, and no token color is painted raw",
+    );
+  const { offToken, offTokenColors, translucentTokenColors } = a.rawPaints;
+
+  if (offToken)
+    say(
+      `  · ${offToken} paints use ${offTokenColors.length} colors the theme never named: ${offTokenColors.slice(0, 12).join(" ")}`,
+    );
+
+  if (translucentTokenColors) say(`  · ${translucentTokenColors} translucent token colors stay raw, by design`);
+}
+
+function boundsOf(typed: string | undefined, fallback: ExportBounds): ExportBounds {
+  if (typed === undefined) return fallback;
+
+  if (typed === "render" || typed === "layout") return typed;
+  throw new Problem(`--bounds takes render or layout, not "${typed}".`);
+}
+
+export function detectImageFormat(bytes: Uint8Array): RawImageFormat {
+  if (bytes.length >= 4 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47)
+    return "png";
+
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "jpg";
+
+  if (bytes.length >= 3 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) return "gif";
+
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  )
+    return "webp";
+
+  return "bin";
+}
 
 const FORMATS: readonly ExportFormat[] = ["png", "svg", "pdf", "jpg"];
 
@@ -17,9 +165,81 @@ const EXTENSIONS = new Map<string, ExportFormat>([
   [".jpeg", "jpg"],
 ]);
 
-type ExportFlags = { scale?: string; format?: string; bounds?: string };
+type ExportFlags = { scale?: string; format?: string; bounds?: string; images?: boolean };
 
-/** `--format`, or else the extension of a single output file, or else `png`. Vector formats take no `--scale`. */
+export function writeImageFills(outDir: string, exported: ImageFillExport, say: (line: string) => void) {
+  const refsByHash = new Map<string, ExportedImage["nodes"]>();
+  const filteredNodes: string[] = [];
+  const mixedNodes: string[] = [];
+
+  for (const node of exported.nodes) {
+    if (node.mixed) mixedNodes.push(`${node.name} (${node.id})`);
+
+    for (const ref of node.images) {
+      if (ref.filtersApplied) filteredNodes.push(`${node.name} (${node.id})`);
+      const list = refsByHash.get(ref.hash) ?? [];
+      list.push({
+        id: node.id,
+        name: node.name,
+        index: ref.index,
+        scaleMode: ref.scaleMode,
+        filtersApplied: ref.filtersApplied,
+      });
+      refsByHash.set(ref.hash, list);
+    }
+  }
+
+  const images: ExportedImage[] = [];
+  const files: string[] = [];
+  const written = new Set<string>();
+
+  if (exported.assets.length) mkdirSync(outDir, { recursive: true });
+
+  for (const asset of exported.assets) {
+    const bytes = Buffer.from(asset.data, "base64");
+    const format = detectImageFormat(bytes);
+    const sha1 = createHash("sha1").update(bytes).digest("hex");
+    const file = join(outDir, `${sha1}.${format}`);
+
+    if (!written.has(file)) {
+      write(file, bytes);
+      written.add(file);
+      files.push(file);
+      say(`  ${file}`);
+    }
+
+    images.push({
+      hash: asset.hash,
+      sha1,
+      format,
+      file,
+      width: asset.width,
+      height: asset.height,
+      nodes: refsByHash.get(asset.hash) ?? [],
+    });
+  }
+
+  const warnings: string[] = [];
+
+  if (exported.missing.length)
+    warnings.push(
+      `Could not read ${exported.missing.length} image hash${exported.missing.length === 1 ? "" : "es"} from Figma.`,
+    );
+
+  if (filteredNodes.length)
+    warnings.push(
+      `Raw image bytes omit Figma color adjustments on ${truncateList(filteredNodes, 5)}. Export those nodes without --images for the graded render.`,
+    );
+
+  if (mixedNodes.length) warnings.push(`Skipped mixed text-range fills on ${truncateList(mixedNodes, 5)}.`);
+
+  if (!images.length) say("No image fills found.");
+
+  for (const warning of warnings) say(`! ${warning}`);
+
+  return { images, files, warnings };
+}
+
 function exportOptions(flags: ExportFlags, file?: string) {
   const typed = flags.format;
   const format = FORMATS.find((f) => f === typed);
@@ -37,8 +257,7 @@ function exportOptions(flags: ExportFlags, file?: string) {
 
   return {
     format: chosen,
-    // main validates --bounds as one of its two values.
-    bounds: flags.bounds === "layout" ? "layout" : "render",
+    bounds: boundsOf(flags.bounds, "render"),
     scale: Number(flags.scale ?? 1),
   } satisfies ExportOptions;
 }
@@ -68,6 +287,54 @@ export async function runExport(
 
   const hasExportExt = EXTENSIONS.has(extname(out).toLowerCase());
 
+  if (flags.images) {
+    if (flags.screens)
+      throw new Problem(
+        "--images extracts original image fills from a node, --node, --selection, or --page, not --screens.",
+      );
+
+    if (flags.format !== undefined || flags.scale !== undefined || flags.bounds !== undefined)
+      throw new Problem(
+        "--images writes the original uploaded image bytes, so leave out --format, --scale, and --bounds.",
+      );
+
+    if (hasExportExt)
+      throw new Problem(
+        `"${out}" looks like a single file path, but --images writes a folder of extracted images. Pass an output folder instead.`,
+      );
+
+    const ids = id ? [parseNodeId(id)] : (flags.node ?? []).map(parseNodeId);
+
+    const target: NodeTarget =
+      flags.page !== undefined
+        ? { kind: "page", page: flags.page }
+        : flags.selection
+          ? { kind: "selection" }
+          : { kind: "nodes", ids };
+
+    const [file, page, exported] = await withFigma(flags, "export", async (s, file, current) => {
+      const raw = await inspect(s, "imageFills", target);
+
+      return [file, raw.page ?? current, raw] as const;
+    });
+
+    const { images, files, warnings } = writeImageFills(out, exported, say);
+
+    return {
+      command: "export",
+      ok: true,
+      file,
+      page,
+      node: !flags.selection && flags.page === undefined && ids.length === 1 ? ids[0] : null,
+      format: "images",
+      bounds: "render",
+      screens: [],
+      images,
+      warnings,
+      files,
+    };
+  }
+
   const singleNodeId = id
     ? parseNodeId(id)
     : flags.node?.length === 1 && hasExportExt
@@ -78,7 +345,8 @@ export async function runExport(
     const options = exportOptions(flags, out);
 
     const [file, page, shot] = await withFigma(flags, "export", async (s, file, current) => {
-      const [item] = await inspect(s, "nodes", [singleNodeId], options, false);
+      const { shots } = await inspect(s, "exportNodes", { kind: "nodes", ids: [singleNodeId] }, options);
+      const [item] = shots;
 
       if (!item) throw new Problem(`No exportable node with id ${singleNodeId}`);
 
@@ -122,22 +390,24 @@ export async function runExport(
       return [file, current, built] as const;
     }
 
-    if (flags.page !== undefined) {
-      const { page: resolved, shots } = await inspect(s, "pageFrames", flags.page, options);
+    const target: NodeTarget =
+      flags.page !== undefined
+        ? { kind: "page", page: flags.page }
+        : flags.selection
+          ? { kind: "selection" }
+          : { kind: "nodes", ids };
 
-      if (!shots.length)
-        throw new Problem(
-          `Page "${resolved.name}" (${resolved.id}) in ${file.name} holds no top-level or section frames to export.`,
-        );
+    const { page: resolved, shots } = await inspect(s, "exportNodes", target, options);
 
-      return [file, resolved, await writeShotDir(shots, out, false, say)] as const;
+    if (flags.page !== undefined && !shots.length) {
+      const targetPage = resolved ?? current;
+
+      throw new Problem(
+        `Page "${targetPage.name}" (${targetPage.id}) in ${file.name} holds no top-level or section frames to export.`,
+      );
     }
 
-    return [
-      file,
-      current,
-      await writeShotDir(await inspect(s, "nodes", ids, options, flags.selection === true), out, false, say),
-    ] as const;
+    return [file, resolved ?? current, await writeShotDir(shots, out, false, say)] as const;
   });
 
   return {
@@ -164,7 +434,7 @@ export async function runNodeParityCommand(
     throw new Problem("Pass both a node id and a reference PNG: figdriver parity <node-id> <reference.png>");
 
   const id = parseNodeId(nodeId);
-  const options: ExportOptions = { bounds: flags.bounds === "render" ? "render" : "layout" };
+  const options: ExportOptions = { bounds: boundsOf(flags.bounds, "layout") };
 
   return runNodeParity(
     id,
@@ -173,7 +443,8 @@ export async function runNodeParityCommand(
     maxMismatchOf(flags),
     () =>
       withFigma(flags, "parity", async (s, file, page) => {
-        const [shot] = await inspect(s, "nodes", [id], options, false);
+        const { shots } = await inspect(s, "exportNodes", { kind: "nodes", ids: [id] }, options);
+        const [shot] = shots;
 
         return [file, page, shot] as const;
       }),

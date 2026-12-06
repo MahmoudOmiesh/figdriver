@@ -7,7 +7,6 @@ import { auditOf, editedLayers, fingerprintOf, recordLayers } from "./review";
 
 export type Hook = (key: HookKey, summary?: ImportSummary) => void | Promise<void>;
 
-/** `renames` maps old part names to new ones, from the spec, so a rerun moves what used a renamed part. */
 export type Options = { force: boolean; page?: string; hook?: Hook; renames?: Record<string, string> };
 
 type Draw = (others: SceneNode[], kept?: Vector) => Promise<{ summary: ImportSummary; source?: SceneNode }>;
@@ -44,7 +43,6 @@ const NO_AUDIT: Audit = {
   rawPaints: { translucentTokenColors: 0, offToken: 0, offTokenColors: [] },
 };
 
-/** An error's message without its closing period, to sit inside a sentence of ours. */
 const clause = (message: string) => message.replace(/[.\s]+$/, "");
 
 function addPage(name: string) {
@@ -111,7 +109,6 @@ export async function run(
   const anchor: Vector | undefined = anchored && JSON.parse(read(anchored, "anchor"));
   const otherPage = await otherPageOf(name, home);
   const ids = new Set(previous.map((x) => x.id));
-  // Earlier drafts go before the build page is made, so they make room for it.
   const earlier = await draftsOf(draftName);
   const { remove, letGo, removeParts } = cleanup(earlier.drafts, earlier.used);
 
@@ -193,7 +190,6 @@ export async function run(
     fresh = (await ownedItems(name, build)).filter((x) => !ids.has(x.id));
     output = build.children.filter(outputOf(name));
     audit = await auditOf(output);
-    // Checked after the build, so an edit made while it ran counts.
     await hook("check", summary);
 
     const clean =
@@ -261,7 +257,6 @@ export async function run(
           build.flowStartingPoints = flows;
         },
       },
-      // Prototype links reach only layers on their own page, so they move once the new screens are on it.
       home &&
         previous.length > 0 && {
           key: "links",
@@ -273,8 +268,6 @@ export async function run(
         key: "flows",
         done: "merged its prototype flows into the page's",
         async run() {
-          // Only the flows an earlier run made go: each starts at a screen of its output that carries the flow's name. A page holds one
-          // flow per start, so at a screen where this run starts one, its own takes the place of a flow moved there.
           const kept = [];
 
           for (const f of home.flowStartingPoints) {
@@ -311,7 +304,6 @@ export async function run(
       steps.filter((s) => !!s),
       hook,
       async () => {
-        // Fingerprinted before the old output goes, without the old variables and styles, so little that can fail is left after it goes.
         const fingerprint = await fingerprintOf(output, name, ids);
 
         for (const n of output) write(n, "fingerprint", fingerprint);

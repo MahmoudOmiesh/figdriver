@@ -43,7 +43,6 @@ function createVariables(owner: string, theme: Theme, warnings: Set<string>) {
   colorCol.renameMode(light, "Light");
   const color: Record<string, Variable> = {};
 
-  // Aliases go last, after the variables they point at exist.
   const colorEntries = Object.entries(theme.colors).sort(
     ([a], [b]) => Number(a in theme.colorAliases) - Number(b in theme.colorAliases),
   );
@@ -58,7 +57,6 @@ function createVariables(owner: string, theme: Theme, warnings: Set<string>) {
     color[name] = v;
   }
 
-  // A new mode starts with the first mode's values, so it sets only the colors it changes.
   for (const [mode, values] of Object.entries(theme.colorModes)) {
     let modeId: string;
 
@@ -76,7 +74,6 @@ function createVariables(owner: string, theme: Theme, warnings: Set<string>) {
 
   let dimCol: VariableCollection | undefined;
 
-  // Created on first use, so a theme without spacing or radii gets no empty collection.
   const dimensions = () => {
     if (!dimCol) {
       dimCol = own(figma.variables.createVariableCollection("Dimension"), owner);
@@ -154,7 +151,6 @@ function createElevations(owner: string, theme: Theme) {
   return elevation;
 }
 
-// One component per icon holding a single flattened "Vector" so recolors survive instance swaps.
 function createIconLibrary(
   owner: string,
   theme: Theme,
@@ -259,7 +255,6 @@ export function createKit(
     const declared = el.vars?.[css];
     const token = tokenFor(hex, use, declared);
 
-    // Instances render a variable-bound paint at full opacity whatever the main says, so translucent token colors stay raw.
     if (!token || c.a !== 1) return { type: "SOLID", color: { r: c.r, g: c.g, b: c.b }, opacity: c.a };
     const among = guessedAmong(hex, declared);
 
@@ -274,10 +269,6 @@ export function createKit(
     return solid(token);
   }
 
-  /**
-   * Adds each video the build uses to the file, once. Figma takes video only in a paid team's file outside Drafts, so after a
-   * plan refusal every remaining video shows its still frame and one warning says why.
-   */
   async function uploadVideos(used?: ReadonlySet<string>) {
     for (const [name, bytes] of Object.entries(spec.videos ?? {})) {
       if (used && !used.has(name)) continue;
@@ -483,7 +474,6 @@ export function createKit(
       f.counterAxisAlignItems = c.mode === "VERTICAL" && c.cross === "BASELINE" ? "MIN" : c.cross;
       f.layoutWrap = c.wrap ? "WRAP" : "NO_WRAP";
 
-      // Figma spaces wrapped lines only once the frame wraps.
       if (c.wrap && c.rowGap !== undefined) {
         f.counterAxisSpacing = c.rowGap;
         bindSpace(f, "counterAxisSpacing", c.rowGap);
@@ -510,7 +500,6 @@ export function createKit(
     }
   }
 
-  /** An SVG that is no icon, such as a logo or a chart, as a vector frame in its own colors, bound to tokens where they match. */
   function buildComplexSvg(el: SvgEl) {
     const f = figma.createNodeFromSvg(svgWithSrgbColors(el.svg));
     f.resize(Math.max(el.box[2], 0.01), Math.max(el.box[3], 0.01));

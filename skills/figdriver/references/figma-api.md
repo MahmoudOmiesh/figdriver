@@ -58,3 +58,11 @@ Read before writing raw Plugin API code in `figdriver eval`. Prefer the `fd` hel
 - `BACKGROUND_BLUR` requires `blurType`.
 - Figma's gradient renderer sorts `gradientStops` unstably in float32 above ~16 stops, which can swap equal-position hard stops. Keep stop positions strictly increasing by at least `1e-5`.
 - A Figma Make embed is a `CODE_INSTANCE`. It has no `resize`, and iframe screenshots fail. `figdriver export` works. See [import.md](import.md).
+
+## Figma to CSS
+
+- When `inspect` reports `colorProfile: "DISPLAY_P3"`, colors come from a Display P3 file: emit raw colors as `color(display-p3 r g b)` rather than plain sRGB hex, which renders visibly duller.
+- Figma effect radii do not match CSS 1:1: emit a layer/background blur as `blur(radius * 0.43)` and a drop/inner shadow blur as `radius * 0.85` in `box-shadow`.
+- Figma paints a `BACKGROUND_BLUR` only behind a layer with at least one drawn fill; when `inspect` marks `drawn: false`, omit `backdrop-filter`.
+- Linear gradient paints include an aspect-ratio-corrected CSS `angle` in degrees, and `IMAGE` `CROP` fills include a `crop` CSS transform for an `<img>` sized to the layer box with `transform-origin: 0 0`.
+- When an `IMAGE` paint reports `filtersApplied: true`, Figma's in-fill color adjustments are not baked into `export --images` raw bytes; export the composited layer instead.

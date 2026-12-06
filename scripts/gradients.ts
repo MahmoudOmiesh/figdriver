@@ -1,5 +1,3 @@
-// Draws each gradient in headless Chromium and in Figma's model of the paint `gradientOf` gives, then reports how far apart they land
-// per pixel in 8-bit steps, both over white. Run after changing gradient or color code:   bun scripts/gradients.ts
 import { PNG } from "pngjs";
 import { ephemeralTab } from "../cli/browser";
 import { gradientOf, type GradientPaintSpec } from "../src/core/css";
@@ -19,6 +17,7 @@ const CASES = [
   "linear-gradient(to right in display-p3, rgb(255, 0, 0), rgb(0, 0, 255))",
   "linear-gradient(to right in xyz, rgb(255, 0, 0), rgb(0, 0, 255))",
   "linear-gradient(to right, oklch(0.6 0.2 260), oklch(0.8 0.15 150))",
+  "linear-gradient(to right in oklch, oklch(0.6 0.2 none), oklch(0.8 0.2 150))",
   "linear-gradient(to right in oklab, oklch(0.623 0.214 259.815), oklch(0.792 0.209 151.711))",
   "linear-gradient(to left bottom, color(display-p3 0.275 0.306 0.8) 0%, color(display-p3 0.118 0.176 0.769) 100%)",
   "linear-gradient(to right, rgb(255, 0, 0), transparent)",
@@ -37,7 +36,6 @@ const CASES = [
   "repeating-conic-gradient(rgb(255, 0, 0) 0deg 15deg, rgb(0, 0, 255) 15deg 30deg)",
 ];
 
-/** What Figma draws at box point (u, v): the gradient position the transform gives, between straight-blended sRGB stops. */
 function figmaAt(paint: GradientPaintSpec, u: number, v: number) {
   const [[a, b, c], [d, e, f]] = paint.gradientTransform;
   const [gx, gy] = [a * u + b * v + c, d * u + e * v + f];
@@ -78,7 +76,9 @@ try {
     "[...document.body.children].map((d) => getComputedStyle(d).backgroundImage)",
   );
 
+  const MAX_P99 = 2.5;
   let worst = 0;
+  let dropped = 0;
 
   for (const [n, css] of computed.entries()) {
     const { data } = await page.send<{ data: string }>("Page.captureScreenshot", {
@@ -91,7 +91,8 @@ try {
     const paint = gradientOf(css, W, H);
 
     if (!paint) {
-      console.log(`DROPPED  ${css}`);
+      dropped++;
+      console.error(`DROPPED  ${css}`);
       continue;
     }
 
@@ -113,6 +114,11 @@ try {
   }
 
   console.log(`worst p99: ${worst.toFixed(1)} of 255`);
+
+  if (dropped > 0 || worst > MAX_P99) {
+    console.error(`Gradient check failed: ${dropped} dropped, worst p99 ${worst.toFixed(1)} (max ${MAX_P99}).`);
+    process.exitCode = 1;
+  }
 } finally {
   await tab.close();
 }

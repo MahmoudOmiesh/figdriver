@@ -21,12 +21,10 @@ import {
 import { ephemeralTab, isolatedTab, running, targets } from "./browser";
 import { bundle, SRC, writeAssets } from "./bundle";
 import { connect, figma, type Session } from "./cdp";
-import { swapIn, write } from "./fs";
 import type { CaptureResult } from "./result";
-import { Problem } from "./shared";
+import { Problem, swapIn, write } from "./shared";
 import { isMakePreview, type Target } from "./target";
 
-// Browsers refuse stylesheets and module scripts served with the wrong MIME type.
 const MIME = new Map(
   Object.entries({
     ".html": "text/html",
@@ -52,7 +50,6 @@ const MIME = new Map(
   }),
 );
 
-// Stable origin written into local snapshots so two captures of the same page produce identical output regardless of ephemeral port.
 export const STABLE_ORIGIN = "http://localhost:4873";
 
 export function servedFile(root: string, path: string) {
@@ -178,9 +175,7 @@ export function starter(name: string, snapshot: Snapshot) {
   const all =
     snapshot.root.kind === "frame" && snapshot.root.children.length ? snapshot.root.children : [snapshot.root];
 
-  // A class no sibling shares tells siblings apart, such as .screen--settings beside .screen--home, where .screen would match both.
   const keyOf = (el: El) => el.cls.find((c) => all.every((o) => o === el || !o.cls.includes(c))) ?? el.cls[0];
-  // One rule per class: a second rule for the same class would match nothing.
   const top = all.filter((el, i) => !el.cls.length || all.findIndex((o) => keyOf(o) === keyOf(el)) === i);
 
   const names = top.map((el) => {
@@ -219,8 +214,6 @@ ${top.map((el, i) => `    { name: ${JSON.stringify(unique[i])}, match: ${rule(el
 `;
 }
 
-// A WebGL canvas clears its pixels once it shows a frame, so one that draws only once reads back blank. Keeping the drawing buffer
-// lets the capture copy what it shows.
 const KEEP_WEBGL_PIXELS = `{
   const getContext = HTMLCanvasElement.prototype.getContext;
   HTMLCanvasElement.prototype.getContext = function (type, options) {
@@ -228,7 +221,6 @@ const KEEP_WEBGL_PIXELS = `{
   };
 }`;
 
-/** Where each kind of captured asset is written under `assets/`, `{}` standing for its name. */
 const EXTENSIONS = new Map([
   ["image/jpeg", "img/{}.jpg"],
   ["video/mp4", "video/{}.mp4"],
@@ -249,7 +241,6 @@ async function navigate(page: Session, url: string) {
   throw new Problem(`${url} did not finish loading in 30s.`);
 }
 
-// Chromium's GPU texture limit (~16,384px) repeats top pixels in a single tall screenshot, so tile above 8,192px.
 const SCREENSHOT_TILE = 8192;
 
 export async function captureScreenshot(
@@ -293,7 +284,6 @@ export function viewportsOf(typed: string) {
 
 type Rect = { x: number; y: number; w: number; h: number };
 
-/** The index of the frame that covers the most of `rect` relative to both their areas, or -1 when none overlaps it. */
 export function bestOverlap(rect: Rect, frames: Rect[]) {
   const score = (f: Rect) => {
     const w = Math.min(rect.x + rect.w, f.x + f.w) - Math.max(rect.x, f.x);
@@ -309,7 +299,6 @@ export function bestOverlap(rect: Rect, frames: Rect[]) {
   return best > 0 ? scores.indexOf(best) : -1;
 }
 
-// Where the embed and every iframe sit, as fractions of the canvas, after the embed is scrolled into view.
 const EMBED_RECT = (id: string) => `(async () => {
   const n = await figma.getNodeByIdAsync(${JSON.stringify(id)});
   figma.viewport.scrollAndZoomIntoView([n]);
@@ -328,7 +317,6 @@ const FRAME_RECTS = `(() => {
 
 const originOf = (url: string) => URL.parse(url)?.origin;
 
-/** The Make preview to capture, the CODE_INSTANCE a rebuild replaces, and a warning when the page holds several and none was named. */
 async function makeEmbed(getTarget: () => Promise<Target>, wanted: string | undefined) {
   const file = await figma(await getTarget());
 
@@ -353,7 +341,6 @@ async function makeEmbed(getTarget: () => Promise<Target>, wanted: string | unde
 
     let preview = previews[0];
 
-    // A preview iframe does not name its CODE_INSTANCE, so match the embed's place on the canvas to the iframe drawn there.
     if (wanted !== undefined && previews.length > 1) {
       const rect = await file.evaluate<Rect>(EMBED_RECT(wanted));
       await sleep(500);
@@ -393,7 +380,6 @@ type Captured = {
   files: string[];
 };
 
-/** The whole page as the browser draws it, wider than the viewport when side-by-side screens extend past it. */
 async function screenshotOf(page: Session) {
   const [w, h] = await page.evaluate<[number, number]>(
     "[document.documentElement.scrollWidth, document.documentElement.scrollHeight]",
@@ -414,7 +400,6 @@ async function screenshotOf(page: Session) {
   );
 }
 
-/** Captures what `page` shows into `dir`: the snapshot, its images, the reference screenshot for a browser tab, and a starter spec. */
 async function captureInto(
   dir: string,
   page: Session,
@@ -429,18 +414,15 @@ async function captureInto(
   try {
     await page.evaluate(await bundle(`${SRC}/page/capture.ts`));
     const { snapshot, bytes, skipped, notes, hasClips } = await page.evaluate<Capture>("designCapture", 180);
-    // The reference shows the page as the snapshot read it, before motion turns back on for the clips.
     let shot = screenshot ? await screenshotOf(page) : undefined;
 
     if (hasClips) {
-      // Clips record with motion on: a page that honors reduced motion holds its canvases and videos still until it lifts.
       await page.send("Emulation.setEmulatedMedia", {
         features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
       });
       await sleep(1000);
       const clips = await page.evaluate<Clips>("designClips()", 120);
 
-      // If a motion-gated canvas drew only after reduced motion lifted, refresh the reference so parity sees it too.
       if (screenshot && Object.values(clips.assets).some((a) => !a.mime.startsWith("video/")))
         shot = await screenshotOf(page);
       await page.send("Emulation.setEmulatedMedia", {
@@ -453,7 +435,6 @@ async function captureInto(
 
     snapshot.root = withoutImages(snapshot.root, (name) => !snapshot.assets[name]);
 
-    // Prune any asset no surviving element references, such as a clip whose still frame failed.
     const used = new Set<string>();
     walk(snapshot.root, (el) => {
       if (el.kind === "image") {
@@ -467,7 +448,6 @@ async function captureInto(
 
     if (embed !== undefined) snapshot.embed = embed;
 
-    // The video folder moves in even when empty, so a recapture drops videos the page no longer has.
     const moved = ["assets/img", "assets/video", "snapshot.json", "assets.gen.ts"];
     mkdirSync(`${stage}/assets/img`, { recursive: true });
     mkdirSync(`${stage}/assets/video`, { recursive: true });
@@ -575,12 +555,10 @@ export async function runCapture(
       tab = (await running()) ? await isolatedTab() : await ephemeralTab();
       page = tab.page;
       await page.front();
-      // The page domain must be on for a script to run before the page's own.
       await page.send("Page.enable");
       await page.send("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_WEBGL_PIXELS });
 
       for (const [i, [width, height]] of viewports.entries()) {
-        // Fixed viewport, 1x scale, and reduced motion make repeated captures deterministic.
         await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
         await page.send("Emulation.setEmulatedMedia", {
           features: [{ name: "prefers-reduced-motion", value: "reduce" }],

@@ -23,7 +23,6 @@ export const BLOCK_LEVEL = /^(block|flex|grid|table|list-item|flow-root)$/;
 export const selectorOf = (el: Pick<El, "tag" | "cls">) => el.tag + el.cls.map((c) => `.${c}`).join("");
 export const textOf = (el: TextEl) => el.runs.map((r) => r.text).join("");
 
-/** A thrown value's message, for a sentence of ours. */
 export const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
 export const truncateList = (items: readonly string[], max: number, sep = ", ") =>
@@ -43,7 +42,6 @@ export function walk(
   for (const c of el.children) walk(c, visit, el, own ?? context);
 }
 
-/** Drop images and background-image URL layers whose assets could not be fetched. */
 export function withoutImages(e: FrameEl, missing: (name: string) => boolean): FrameEl;
 export function withoutImages(e: El, missing: (name: string) => boolean): El;
 export function withoutImages(e: El, missing: (name: string) => boolean): El {
@@ -85,4 +83,41 @@ export function withoutImages(e: El, missing: (name: string) => boolean): El {
   };
 
   return { ...e, children, style, bgImages: e.bgImages.filter((n) => !missing(n)) };
+}
+
+export type TextTarget = { replace?: string | RegExp; range?: [number, number] };
+
+const withoutStatefulFlags = (re: RegExp) => new RegExp(re.source, re.flags.replace(/[gy]/g, ""));
+
+export function textSpan(text: string, target: TextTarget = {}): [number, number] {
+  const { replace, range } = target;
+
+  if (replace !== undefined && range !== undefined) throw new Error("Pass either replace or range, not both.");
+
+  if (range) {
+    const [start, end] = range;
+
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start || end > text.length)
+      throw new Error(`range [${start}, ${end}] is outside the text, which has ${text.length} characters.`);
+
+    return [start, end];
+  }
+
+  if (replace instanceof RegExp) {
+    const match = withoutStatefulFlags(replace).exec(text);
+
+    if (!match) throw new Error(`${replace} does not match the text.`);
+
+    return [match.index, match.index + match[0].length];
+  }
+
+  if (replace !== undefined) {
+    const at = text.indexOf(replace);
+
+    if (at < 0) throw new Error(`"${replace}" does not occur in the text.`);
+
+    return [at, at + replace.length];
+  }
+
+  return [0, text.length];
 }

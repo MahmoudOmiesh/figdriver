@@ -2,7 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { Problem } from "./shared";
 import { fileKeyOf, type Target } from "./target";
 
-export class Timeout extends Problem {}
+class Timeout extends Problem {}
 
 export type Session = Awaited<ReturnType<typeof connect>>;
 
@@ -19,8 +19,7 @@ type Evaluated<V = unknown> = {
   exceptionDetails?: { exception?: { description?: string }; text: string };
 };
 
-// Lease clears a crashed CLI's lock before its expression starts; once started, the promise's .finally() releases it.
-const LEASE_SECONDS = 900;
+const STALE_LOCK_LEASE_SECONDS = 900;
 const CONNECT_TIMEOUT_MS = 15_000;
 const WAIT_POLL_MS = 500;
 const WAIT_LOG_MS = 15_000;
@@ -182,7 +181,6 @@ export async function connect<T extends Pick<Target, "url" | "webSocketDebuggerU
   const thrown = (r: Evaluated) =>
     r.exceptionDetails && new Problem(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
 
-  // Symbols such as figma.mixed cannot cross CDP by value, so objects serialize via JSON with symbols mapped to "MIXED".
   async function valueOf<R>(r: Evaluated, seconds: number): Promise<R> {
     const error = thrown(r);
 
@@ -218,12 +216,14 @@ export async function connect<T extends Pick<Target, "url" | "webSocketDebuggerU
     );
   }
 
+  const activeWrite = (seconds = 120) => evaluate<Write | null>("globalThis.figdriverWrite ?? null", seconds);
+
   async function waitIdle(seconds = 600, onWait?: (line: string) => void): Promise<void> {
     let lastHeld: Write | undefined;
 
     try {
       await pollUntil<void>(seconds, onWait, async (slice) => {
-        const held = await evaluate<Write | null>("globalThis.figdriverWrite ?? null", slice);
+        const held = await activeWrite(slice);
 
         if (!held) return { done: true, value: undefined };
         lastHeld = held;
@@ -249,7 +249,8 @@ export async function connect<T extends Pick<Target, "url" | "webSocketDebuggerU
   ): Promise<R> {
     const id = JSON.stringify(crypto.randomUUID());
     const release = `if (globalThis.figdriverWrite?.id === ${id}) { clearTimeout(globalThis.figdriverWrite.lease); delete globalThis.figdriverWrite; }`;
-    const leaseSeconds = Math.max(LEASE_SECONDS, seconds);
+    const finish = `if (globalThis.figdriverWrite?.id === ${id}) { try { globalThis.figma?.commitUndo?.(); } catch {} clearTimeout(globalThis.figdriverWrite.lease); delete globalThis.figdriverWrite; }`;
+    const leaseSeconds = Math.max(STALE_LOCK_LEASE_SECONDS, seconds);
 
     const acquireExpr = `(() => {
       if (globalThis.figdriverWrite && globalThis.figdriverWrite.id !== ${id}) return { held: globalThis.figdriverWrite };
@@ -265,35 +266,32 @@ export async function connect<T extends Pick<Target, "url" | "webSocketDebuggerU
         `${inProgress(held)}, is still writing to this file. Pass --wait to wait for it, or retry once figdriver doctor no longer lists it. Two writes at once can undo each other. If no figdriver command is running, reload the Figma tab to clear it.`,
       );
 
+    let lastHeld: Write | undefined;
     let taken: { held?: Write; href?: string };
 
-    if (!wait) {
-      try {
-        taken = await evaluate<{ held?: Write; href?: string }>(acquireExpr, 120);
-      } catch (e) {
-        if (e instanceof Timeout) await releaseNow();
-        throw e;
+    const tryAcquire = async (slice: number): Promise<PollStep<{ held?: Write; href?: string }>> => {
+      const res = await evaluate<{ held?: Write; href?: string }>(acquireExpr, slice);
+
+      if (!res.held) return { done: true, value: res };
+      lastHeld = res.held;
+
+      return { done: false, notice: `Waiting for ${inProgress(res.held)} to finish...` };
+    };
+
+    try {
+      if (wait) {
+        taken = await pollUntil(seconds, onWait, tryAcquire);
+      } else {
+        const res = await evaluate<{ held?: Write; href?: string }>(acquireExpr, 120);
+
+        if (res.held) throw lockBusy(res.held);
+        taken = res;
       }
+    } catch (e) {
+      if (wait || e instanceof Timeout) await releaseNow();
 
-      if (taken.held) throw lockBusy(taken.held);
-    } else {
-      let lastHeld: Write | undefined;
-
-      try {
-        taken = await pollUntil(seconds, onWait, async (slice) => {
-          const res = await evaluate<{ held?: Write; href?: string }>(acquireExpr, slice);
-
-          if (!res.held) return { done: true, value: res };
-          lastHeld = res.held;
-
-          return { done: false, notice: `Waiting for ${inProgress(res.held)} to finish...` };
-        });
-      } catch (e) {
-        await releaseNow();
-
-        if (lastHeld && e instanceof Timeout) throw lockBusy(lastHeld);
-        throw e;
-      }
+      if (lastHeld && e instanceof Timeout) throw lockBusy(lastHeld);
+      throw e;
     }
 
     if (fileKeyOf(taken.href!) !== fileKeyOf(t.url)) {
@@ -310,14 +308,13 @@ export async function connect<T extends Pick<Target, "url" | "webSocketDebuggerU
       throw e;
     }
 
-    // In the same evaluate as the code, so the code never runs in a page the tab navigated to while `before` ran.
-    const guard = `if (globalThis.figdriverWrite?.id !== ${id}) throw new Error("The Figma tab navigated or reloaded while figdriver prepared the ${command}, so nothing was written. Retry.");`;
+    const assertWriteLockHeld = `if (globalThis.figdriverWrite?.id !== ${id}) throw new Error("The Figma tab navigated or reloaded while figdriver prepared the ${command}, so nothing was written. Retry.");`;
     let r: Evaluated;
 
     try {
       r = await send<Evaluated>(
         "Runtime.evaluate",
-        { expression: `${guard} ${expression}`, userGesture: true },
+        { expression: `${assertWriteLockHeld} ${expression}`, userGesture: true },
         seconds,
       );
     } catch (e) {
@@ -326,7 +323,7 @@ export async function connect<T extends Pick<Target, "url" | "webSocketDebuggerU
     }
 
     if (r.result.subtype !== "promise") {
-      await releaseNow();
+      await evaluate(finish, 10).catch(() => {});
 
       return valueOf(r, seconds);
     }
@@ -337,7 +334,7 @@ export async function connect<T extends Pick<Target, "url" | "webSocketDebuggerU
         {
           objectId: r.result.objectId,
           awaitPromise: true,
-          functionDeclaration: `function () { if (globalThis.figdriverWrite?.id === ${id}) clearTimeout(globalThis.figdriverWrite.lease); return this.finally(() => { ${release} }); }`,
+          functionDeclaration: `function () { if (globalThis.figdriverWrite?.id === ${id}) clearTimeout(globalThis.figdriverWrite.lease); return this.finally(() => { ${finish} }); }`,
         },
         seconds,
       );
@@ -348,7 +345,6 @@ export async function connect<T extends Pick<Target, "url" | "webSocketDebuggerU
     }
   }
 
-  // Page.bringToFront raises and focuses the window, so call it only when the tab is hidden and would be throttled.
   async function front(seconds = 10) {
     if ((await evaluate<string>("document.visibilityState", seconds)) !== "visible")
       await send("Page.bringToFront", {}, seconds);
@@ -364,7 +360,17 @@ export async function connect<T extends Pick<Target, "url" | "webSocketDebuggerU
     };
   }
 
-  return { target: t, send, evaluate, write, waitIdle, front, console: streamConsole, close: () => ws.close() };
+  return {
+    target: t,
+    send,
+    evaluate,
+    write,
+    activeWrite,
+    waitIdle,
+    front,
+    console: streamConsole,
+    close: () => ws.close(),
+  };
 }
 
 const FIGMA_PROBE = `(() => {
@@ -406,25 +412,7 @@ export async function figma(target: Target, wait = false, waitSeconds = 600, onW
     let viewOnlyHits = 0;
     let responsiveMisses = 0;
 
-    if (!wait) {
-      for (let i = 0; i < MAX_RESPONSIVE_MISSES; i++) {
-        const state = await session.evaluate<string>(FIGMA_PROBE, 120);
-
-        if (state === "ready") return session;
-
-        if (state === "view-only") {
-          if (++viewOnlyHits >= 2) throw new Problem(VIEW_ONLY_ERROR);
-        } else viewOnlyHits = 0;
-
-        await sleep(WAIT_POLL_MS);
-      }
-
-      throw new Problem(NO_FIGMA_API);
-    }
-
-    const remaining = Math.max(0.1, (deadline - Date.now()) / 1000);
-
-    return await pollUntil(remaining, onWait, async (slice) => {
+    const probeOnce = async (slice: number): Promise<PollStep<typeof session>> => {
       const state = await session.evaluate<string>(FIGMA_PROBE, slice);
 
       if (state === "ready") return { done: true, value: session };
@@ -436,7 +424,20 @@ export async function figma(target: Target, wait = false, waitSeconds = 600, onW
       if (++responsiveMisses >= MAX_RESPONSIVE_MISSES) throw new Problem(NO_FIGMA_API);
 
       return { done: false, notice: "Waiting for Figma to load..." };
-    });
+    };
+
+    if (wait) {
+      const remaining = Math.max(0.1, (deadline - Date.now()) / 1000);
+
+      return await pollUntil(remaining, onWait, probeOnce);
+    }
+
+    for (;;) {
+      const step = await probeOnce(120);
+
+      if (step.done) return step.value;
+      await sleep(WAIT_POLL_MS);
+    }
   } catch (e) {
     session.close();
     throw e;

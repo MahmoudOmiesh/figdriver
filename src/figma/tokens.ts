@@ -1,52 +1,50 @@
+import { rgbaOf } from "../core/css";
 import type { TokenImportPlan, TokenImportSummary } from "../core/protocol";
 import { messageOf } from "../core/snapshot";
-import { aliasTarget, modeKey, rgbaOf, unboundAlias, upsertsOf } from "../core/tokens";
+import { reconcileTokenImport } from "../core/tokens";
 
-/** Each plan mode's id in the collection, adding the modes it lacks. The plan's first mode is always the default mode. */
-function modesFor(collection: VariableCollection, plan: TokenImportPlan, warnings: string[]) {
-  const ids = new Map([[plan.modes[0], collection.defaultModeId]]);
+export async function importTokens(plan: TokenImportPlan): Promise<TokenImportSummary> {
+  const local = await figma.variables.getLocalVariablesAsync();
+  const byCollection = new Map<string, { v: Variable; name: string; type: VariableResolvedDataType; web?: string }[]>();
 
-  for (const mode of plan.modes.slice(1)) {
-    const found = collection.modes.find((m) => modeKey(m.name) === modeKey(mode));
+  for (const v of local) {
+    const list = byCollection.get(v.variableCollectionId) ?? [];
+    list.push({ v, name: v.name, type: v.resolvedType, web: v.codeSyntax.WEB });
+    byCollection.set(v.variableCollectionId, list);
+  }
 
-    if (found) {
-      ids.set(mode, found.modeId);
-      continue;
-    }
+  const existingCollections = (await figma.variables.getLocalVariableCollectionsAsync()).map((c) => ({
+    c,
+    name: c.name,
+    modes: [...c.modes].sort((a, b) => Number(b.modeId === c.defaultModeId) - Number(a.modeId === c.defaultModeId)),
+    variables: byCollection.get(c.id) ?? [],
+  }));
 
-    try {
-      ids.set(mode, collection.addMode(mode));
-    } catch (e) {
-      warnings.push(
-        `The ${mode} values were left out: Figma could not add a "${mode}" mode to ${collection.name}: ${messageOf(e)} Figma's Starter plan allows one mode per collection.`,
-      );
+  const reconciled = reconcileTokenImport(plan, existingCollections);
+  const warnings = [...reconciled.skipWarnings];
+  const collection = reconciled.existing?.c ?? figma.variables.createVariableCollection(plan.collection);
+  const modeIds = new Map<string, string>();
+
+  for (const step of reconciled.modeSteps) {
+    if (step.action === "use") {
+      modeIds.set(step.planMode, step.existing.modeId);
+    } else if (step.action === "rename-default") {
+      collection.renameMode(collection.defaultModeId, step.planMode);
+      modeIds.set(step.planMode, collection.defaultModeId);
+    } else {
+      try {
+        modeIds.set(step.planMode, collection.addMode(step.planMode));
+      } catch (e) {
+        warnings.push(
+          `The ${step.planMode} values were left out: Figma could not add a "${step.planMode}" mode to ${collection.name}: ${messageOf(e)} Figma's Starter plan allows one mode per collection.`,
+        );
+      }
     }
   }
 
-  return ids;
-}
+  const byName = new Map<string, Variable>();
 
-/**
- * Finds or creates the plan's collection and upserts its variables in two passes, so an alias binds once its target exists. A mode the
- * plan does not set takes the default mode's value.
- */
-export async function importTokens(plan: TokenImportPlan): Promise<TokenImportSummary> {
-  const warnings: string[] = [];
-  const local = await figma.variables.getLocalVariablesAsync();
-  const found = (await figma.variables.getLocalVariableCollectionsAsync()).find((c) => c.name === plan.collection);
-  const collection = found ?? figma.variables.createVariableCollection(plan.collection);
-
-  if (!found) collection.renameMode(collection.defaultModeId, plan.modes[0]);
-  const modeIds = modesFor(collection, plan, warnings);
-
-  const typed = local.map((v) => ({ v, name: v.name, type: v.resolvedType, web: v.codeSyntax.WEB }));
-  const own = typed.filter(({ v }) => v.variableCollectionId === collection.id);
-  const { upserts, warnings: skipped } = upsertsOf(plan, own);
-
-  warnings.push(...skipped);
-  const byName = new Map<string, (typeof typed)[number]>();
-
-  for (const { planned, match } of upserts) {
+  for (const { planned, match } of reconciled.upserts) {
     const v = match?.v ?? figma.variables.createVariable(planned.name, collection, planned.type);
 
     if (planned.scopes) {
@@ -59,38 +57,44 @@ export async function importTokens(plan: TokenImportPlan): Promise<TokenImportSu
     }
 
     if (planned.codeSyntaxWeb) v.setVariableCodeSyntax("WEB", planned.codeSyntaxWeb);
-    byName.set(planned.name, { v, name: v.name, type: v.resolvedType, web: v.codeSyntax.WEB });
+    byName.set(planned.name, v);
   }
 
-  for (const aliases of [false, true]) {
-    for (const { planned } of upserts) {
-      const { v } = byName.get(planned.name)!;
+  for (const pass of ["literal", "alias"] as const) {
+    for (const assignment of reconciled.assignments) {
+      const modeId = modeIds.get(assignment.mode);
 
-      for (const [mode, modeId] of modeIds) {
-        const value = planned.values[mode] ?? planned.values[plan.modes[0]];
+      if (!modeId) continue;
 
-        if (value === undefined || value instanceof Object !== aliases) continue;
+      if (assignment.kind === "unbound-alias") {
+        if (pass === "alias") warnings.push(assignment.warning);
+        continue;
+      }
 
-        try {
-          if (value instanceof Object) {
-            const target = aliasTarget(value.alias, v.resolvedType, byName, typed);
+      if (assignment.kind !== pass) continue;
+      const v = byName.get(assignment.variable)!;
 
-            if (target) v.setValueForMode(modeId, figma.variables.createVariableAlias(target.v));
-            else warnings.push(unboundAlias(planned.name, mode, value.alias));
-          } else v.setValueForMode(modeId, Number(value) === value ? value : rgbaOf(String(value)));
-        } catch (e) {
-          warnings.push(`${planned.name} keeps its ${mode} value: ${messageOf(e)}`);
+      try {
+        if (assignment.kind === "literal") {
+          v.setValueForMode(
+            modeId,
+            Number(assignment.value) === assignment.value ? assignment.value : rgbaOf(String(assignment.value)),
+          );
+        } else {
+          const target = byName.get(assignment.targetName) ?? assignment.target?.v;
+
+          if (target) v.setValueForMode(modeId, figma.variables.createVariableAlias(target));
         }
+      } catch (e) {
+        warnings.push(`${assignment.variable} keeps its ${assignment.mode} value: ${messageOf(e)}`);
       }
     }
   }
 
-  const updated = upserts.filter((u) => u.match).length;
-
   return {
     collection: collection.name,
-    created: upserts.length - updated,
-    updated,
+    created: reconciled.summary.created,
+    updated: reconciled.summary.updated,
     modes: collection.modes.map((m) => m.name),
     warnings,
   };

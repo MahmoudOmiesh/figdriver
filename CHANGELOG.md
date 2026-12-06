@@ -2,7 +2,14 @@
 
 ## Unreleased
 
+## 0.5.0
+
 - Renamed the package, CLI, and agent skill from `figwright` to `figdriver` (`FIGDRIVER_FILE`, `FIGDRIVER_BROWSER`, `~/.cache/figdriver-profile`, `fd` eval helpers, `figdriver` shared plugin data namespace, `com.figdriver` DTCG token extensions, and `skills/figdriver/`).
+- Committed one Figma undo step (`figma.commitUndo()`) at the end of every write command (`eval`, `tokens import`, and `import run`) so each CLI write undoes cleanly as a single `Cmd+Z` step.
+- Added `inspect --compact` for token-efficient Figma-to-code reads: expands each component's first instance once and deduplicates later repeats (preserving `textOverrides` and `styleDiffs`), deduplicates repeated fills, strokes, effects, and fonts into a deterministic content-hashed `styles` table, and degrades over-budget trees to `layout-only` or a drillable `section-plan`.
+- Enriched `inspect` with CSS-accurate read details: Display P3 `colorProfile`, aspect-ratio-corrected linear gradient `angle`, `IMAGE`/`VIDEO` `scaleMode`, `CROP` CSS `crop` transforms, `filtersApplied` flags, progressive blur / `showBehind` / `blendMode` / `BACKGROUND_BLUR` `drawn: false` effect details, collapsed instance `textOverrides`, and single-component `propertyDefinitions` / `descriptionMarkdown` / `documentationLinks`.
+- Added `export <out-dir> (<node-id> | --node <id>... | --selection | --page <name|id>) --images` to extract original uploaded `IMAGE` fill bytes (sniffed as PNG/JPG/GIF/WEBP/BIN and deduplicated by SHA-1).
+- Made `tokens export` and `tokens import --dry-run` read variable collections directly instead of loading every page and scanning all components, and unified dry-run and live token import mode reconciliation so reordered plan modes map to matching existing modes without colliding.
 
 ## 0.4.0
 

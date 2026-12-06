@@ -1,12 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
-import type { ExportOptions, InspectApi, ScreenShot, TabStatus } from "../src/core/protocol";
+import type { InspectApi, TabStatus } from "../src/core/protocol";
 import { figmaTarget } from "./browser";
 import { bundle, SRC } from "./bundle";
 import { figma, type Session } from "./cdp";
-import { swapIn, write } from "./fs";
-import type { AuditReport, FileRef, PageRef, Screen } from "./result";
-import { Problem, screenFiles } from "./shared";
+import type { FileRef, PageRef } from "./result";
+import { Problem } from "./shared";
 import { fileKeyOf, type Target } from "./target";
 
 export type CommonFlags = {
@@ -14,7 +11,6 @@ export type CommonFlags = {
   wait?: boolean;
 };
 
-/** Seconds a command waits for the tab to load, and with --wait for another write to finish. */
 export const DEFAULT_WAIT_SECONDS = 600;
 
 let inspectBundle: Promise<string> | undefined;
@@ -30,8 +26,12 @@ async function ensureInspect(s: Session) {
   injected.add(s);
 }
 
+function inspectExpr<K extends keyof InspectApi>(name: K, ...args: Parameters<InspectApi[K]>) {
+  return `figdriver.${name}(${args.map((a) => JSON.stringify(a)).join(", ")})`;
+}
+
 export async function inspect<K extends keyof InspectApi>(s: Session, name: K, ...args: Parameters<InspectApi[K]>) {
-  const call = `figdriver.${name}(${args.map((a) => JSON.stringify(a)).join(", ")})`;
+  const call = inspectExpr(name, ...args);
 
   if (!injected.has(s)) {
     await ensureInspect(s);
@@ -78,22 +78,15 @@ export async function withFigma<T>(
   }
 }
 
-export type WriteOptions = {
-  /** Pre-resolved target tab, when a caller checks `--file` before doing local work. */
+type WriteOptions = {
   tab?: Target;
-  /** The page `status` reads, else the file's current one. */
   page?: string;
-  /** Lets `page` name a page the write creates, which `status.missing` then names. */
   creates?: boolean;
-  /** Runs `code` without the write lock or --file, for scripts that only read. */
   readOnly?: boolean;
-  /** Streams the tab's console to stderr while `code` runs. */
   console?: boolean;
-  /** Runs once `status` is read, inside the write lock and before `code`. */
   prepare?: (s: Session, status: TabStatus) => Promise<void> | void;
 };
 
-/** Runs `code` in the matched file under the write lock, then hands its result to `use` while the tab is still attached. */
 export async function withWrite<T, R>(
   flags: CommonFlags,
   command: string,
@@ -131,78 +124,26 @@ export async function withWrite<T, R>(
   }
 }
 
+export function withWriteInspect<K extends keyof InspectApi, R>(
+  flags: CommonFlags,
+  command: string,
+  timeout: number,
+  opts: WriteOptions,
+  name: K,
+  args: Parameters<InspectApi[K]>,
+  use: (s: Session, file: FileRef, page: PageRef, result: Awaited<ReturnType<InspectApi[K]>>) => Promise<R> | R,
+) {
+  return withWrite<Awaited<ReturnType<InspectApi[K]>>, R>(
+    flags,
+    command,
+    timeout,
+    opts,
+    inspectExpr(name, ...args),
+    use,
+  );
+}
+
 export const pageSourceOf = (page: string | undefined) => (page === undefined ? "current" : "flag");
 
 export const pageSourceLabel = (page: string | undefined) =>
   page === undefined ? "the file's current page" : "--page";
-
-/** "Ann is" or "Ann, Bo are": who else the file says is in it. */
-export const usersAre = (users: string[]) => `${users.join(", ")} ${users.length === 1 ? "is" : "are"}`;
-
-/** `page` names the page a page audit read, which reports every layer on it rather than what figdriver built. */
-export function reportAudit(a: AuditReport, say: (line: string) => void, page?: PageRef) {
-  const where = page && `page "${page.name}" (${page.id})`;
-
-  if (!a.found) return say(where ? `audit: ${where} holds no layers` : "audit: found nothing built by figdriver");
-  say(
-    `audit: ${a.frames} frames, ${a.texts} texts, ${a.instances} instances, ${where ? `on ${where}` : `built by ${a.owners.join(", ")}`}`,
-  );
-
-  for (const [name, paths] of Object.entries(a.problems).filter(([, paths]) => paths.length)) {
-    say(`  ✗ ${name} (${paths.length})`);
-
-    for (const p of paths.slice(0, 10)) say(`      ${p}`);
-
-    if (paths.length > 10) say(`      and ${paths.length - 10} more`);
-  }
-
-  if (a.clean)
-    say(
-      where
-        ? "  ✓ no problems found"
-        : "  ✓ every frame has auto layout, every text a text style, every instance its main, and no token color is painted raw",
-    );
-  const { offToken, offTokenColors, translucentTokenColors } = a.rawPaints;
-
-  if (offToken)
-    say(
-      `  · ${offToken} paints use ${offTokenColors.length} colors the theme never named: ${offTokenColors.slice(0, 12).join(" ")}`,
-    );
-
-  if (translucentTokenColors) say(`  · ${translucentTokenColors} translucent token colors stay raw, by design`);
-}
-
-export async function writeShotDir(
-  shots: ScreenShot[],
-  dir: string,
-  replace: boolean,
-  say: (line: string) => void,
-): Promise<Screen[]> {
-  const files = screenFiles(dir, shots, shots[0]?.format);
-  mkdirSync(dirname(resolve(dir)), { recursive: true });
-  const stage = mkdtempSync(join(dirname(resolve(dir)), ".screens-"));
-  const out = join(stage, "out");
-  mkdirSync(out, { recursive: true });
-
-  try {
-    shots.forEach(({ data }, i) => write(join(out, basename(files[i])), Buffer.from(data, "base64")));
-    swapIn(replace ? [[out, dir]] : files.map((f) => [join(out, basename(f)), f]));
-  } finally {
-    rmSync(stage, { recursive: true, force: true });
-  }
-
-  for (const f of files) say(`  ${f}`);
-
-  return shots.map(({ name, id }, i) => ({ name, id, file: files[i] }));
-}
-
-export async function exportScreens(
-  s: Session,
-  dir: string,
-  design: string | null,
-  options: ExportOptions,
-  replace: boolean,
-  say: (line: string) => void,
-): Promise<Screen[]> {
-  return writeShotDir(await inspect(s, "screens", design, options), dir, replace, say);
-}

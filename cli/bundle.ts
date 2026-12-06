@@ -2,9 +2,7 @@ import esbuild, { type Plugin } from "esbuild-wasm/lib/browser.js";
 import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { isFile, write } from "./fs";
-import { Problem } from "./shared";
-import { mapStack, type SourceMap } from "./sourcemap";
+import { isFile, Problem, write } from "./shared";
 
 export const SRC = resolve(import.meta.dirname, "../src");
 
@@ -163,7 +161,6 @@ export function resolveImport(
   const found = base && probe(base);
 
   if (!found) return undefined;
-  // pnpm links each package into node_modules from its own store folder, beside its dependencies, so its imports resolve from there.
   const file = realpathSync(found);
   const root = packageOf(dirname(file));
 
@@ -175,7 +172,6 @@ export function resolveImport(
   return alias === undefined || alias === own ? file : alias && probe(join(root, alias));
 }
 
-// esbuild-wasm runs a POSIX Go binary, so Windows paths must cross its API as `/`-rooted paths.
 export const toEsbuildPath = (path: string) => {
   const posix = path.replaceAll("\\", "/");
 
@@ -184,7 +180,6 @@ export const toEsbuildPath = (path: string) => {
 
 export const fromEsbuildPath = (path: string) => (/^\/[A-Za-z]:(?:\/|$)/.test(path) ? path.slice(1) : path);
 
-// esbuild's browser build has no file system, so this plugin resolves files on disk and maps "figdriver" to the bundled engine.
 function filesPlugin(): Plugin {
   const manifests = new Map<string, Manifest>();
 
@@ -222,7 +217,6 @@ function filesPlugin(): Plugin {
 }
 
 declare global {
-  // @types/node 22 omits the WebAssembly global while esbuild-wasm declares only its Module type.
   namespace WebAssembly {
     function compile(bytes: Uint8Array): Promise<Module>;
   }
@@ -230,7 +224,6 @@ declare global {
 
 let started: Promise<void> | undefined;
 
-// Runs esbuild's WebAssembly in-process with no child process; esbuild's browser build reads `self`, which Node lacks.
 async function start() {
   if (!("self" in globalThis)) Object.assign(globalThis, { self: globalThis });
   const wasmModule = await WebAssembly.compile(readFileSync(require.resolve("esbuild-wasm/esbuild.wasm")));
@@ -283,19 +276,78 @@ export async function bundle(
   return result.outputFiles[0].text;
 }
 
-/** The name stack frames of a bundled `eval` script carry in the Figma tab, which `mapStack` maps back to its .ts files. */
-export const EVAL_URL = "figdriver-eval.js";
-
+const EVAL_URL = "figdriver-eval.js";
 const INLINE_MAP = "//# sourceMappingURL=data:application/json;base64,";
+const SINGLE_LINE_WRAPPER_PREFIX = "(() => { ";
+const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+type SourceMap = { sources: string[]; mappings: string };
+
+function vlq(segment: string) {
+  const values: number[] = [];
+  let value = 0;
+  let shift = 0;
+
+  for (const ch of segment) {
+    const digit = BASE64.indexOf(ch);
+
+    if (digit < 0) throw new Error(`Bad base64 VLQ digit "${ch}" in a source map.`);
+    value += (digit & 31) << shift;
+
+    if (digit & 32) shift += 5;
+    else {
+      values.push(value & 1 ? -(value >>> 1) : value >>> 1);
+      value = shift = 0;
+    }
+  }
+
+  return values;
+}
+
+function decodeMappings(mappings: string): [number, number, number, number][][] {
+  let [source, line, column] = [0, 0, 0];
+
+  return mappings.split(";").map((text) => {
+    let generated = 0;
+
+    return text.split(",").flatMap((segment) => {
+      if (!segment) return [];
+      const v = vlq(segment);
+      generated += v[0];
+
+      if (v.length < 4) return [];
+      source += v[1];
+      line += v[2];
+      column += v[3];
+
+      return [[generated, source, line, column] satisfies [number, number, number, number]];
+    });
+  });
+}
+
+function mapStack(text: string, map: SourceMap, name: string) {
+  const lines = decodeMappings(map.mappings);
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+  return text.replace(new RegExp(`${escaped}:(\\d+):(\\d+)`, "g"), (frame, line: string, column: string) => {
+    const segments = lines[Number(line) - 1];
+
+    if (!segments?.length) return frame;
+    const at = Number(column) - 1;
+    const hit = segments.findLast(([generated]) => generated <= at) ?? segments[0];
+    const source = map.sources[hit[1]];
+
+    return source === undefined ? frame : `${source}:${hit[2] + 1}:${hit[3] + 1}`;
+  });
+}
 
 export async function bundleEval(entry: string) {
   const text = await bundle(entry, {}, "__figdriverEval", true);
   const at = text.lastIndexOf(INLINE_MAP);
   const map: SourceMap = JSON.parse(Buffer.from(text.slice(at + INLINE_MAP.length).trim(), "base64").toString("utf8"));
 
-  // The bundle starts on the wrapper's first line, so its line numbers are the source map's.
   return {
-    code: `(() => { ${text.slice(0, at)}\n const mod = __figdriverEval; const out = mod && "default" in mod ? mod.default : mod; return typeof out === "function" ? out() : out; })()\n//# sourceURL=${EVAL_URL}`,
+    code: `${SINGLE_LINE_WRAPPER_PREFIX}${text.slice(0, at)}\n const mod = __figdriverEval; const out = mod && "default" in mod ? mod.default : mod; return typeof out === "function" ? out() : out; })()\n//# sourceURL=${EVAL_URL}`,
     mapStack: (stack: string) => mapStack(stack, map, EVAL_URL),
   };
 }
@@ -332,7 +384,7 @@ export function writeAssets(root: string, out = `${root}/assets.gen.ts`, assets 
 
   writeFileSync(
     out,
-    `// Generated by \`figdriver import plugin\`. Do not edit.\n` +
+    `// Generated by figdriver. Do not edit.\n` +
       `export const images = ${JSON.stringify(encoded)} as const;\n` +
       `export const videos = ${JSON.stringify(videos)} as const;\n` +
       `export const icons = ${JSON.stringify(icons, null, 1)} as const;\n` +
@@ -340,13 +392,14 @@ export function writeAssets(root: string, out = `${root}/assets.gen.ts`, assets 
   );
 }
 
-// The spec runs only in Figma, so whether it asks for slides is read from its text.
-const manifestOf = (spec: string) => ({
+const detectSlidesInSource = (specSource: string) => /\bslides\s*:\s*true\b/.test(specSource);
+
+const manifestOf = (specSource: string) => ({
   name: "figdriver",
   id: "figdriver-local",
   api: "1.0.0",
   main: "code.js",
-  editorType: /\bslides\s*:\s*true\b/.test(spec) ? ["figma", "slides"] : ["figma"],
+  editorType: detectSlidesInSource(specSource) ? ["figma", "slides"] : ["figma"],
   documentAccess: "dynamic-page",
 });
 

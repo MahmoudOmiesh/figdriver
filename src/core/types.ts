@@ -2,7 +2,6 @@ export type Asset = { url: string; mime: string; size: [number, number] };
 
 export type Box = [x: number, y: number, w: number, h: number];
 
-/** Computed CSS, kept as the browser reports it. */
 export type Style = {
   display: string;
   position: string;
@@ -13,12 +12,9 @@ export type Style = {
   align: string;
   alignSelf: string;
   flexGrow: string;
-  /** [row, column] */
-  gap: [number, number];
-  /** [top, right, bottom, left] */
-  pad: [number, number, number, number];
-  /** [top, right, bottom, left] */
-  margin: [number, number, number, number];
+  gap: [row: number, column: number];
+  pad: [top: number, right: number, bottom: number, left: number];
+  margin: [top: number, right: number, bottom: number, left: number];
   maxWidth: string;
   gridCols: string;
   gridRows: string;
@@ -27,10 +23,8 @@ export type Style = {
   bgImage: string;
   bgSize: string;
   bgPos: string;
-  /** [topLeft, topRight, bottomRight, bottomLeft], percentages resolved to px. */
-  radius: [number, number, number, number];
-  /** [top, right, bottom, left] */
-  border: [number, number, number, number];
+  radius: [topLeft: number, topRight: number, bottomRight: number, bottomLeft: number];
+  border: [top: number, right: number, bottom: number, left: number];
   borderColor: string;
   borderStyle: string;
   shadow: string;
@@ -39,9 +33,7 @@ export type Style = {
   transform: string;
   backdrop: string;
   objectFit: string;
-  /** CSS `filter`, absent when `none`. A `blur()` becomes a layer blur. */
   filter?: string;
-  /** CSS `mix-blend-mode`, absent when `normal`. */
   mixBlendMode?: string;
 };
 

@@ -1,9 +1,8 @@
-// Prepares a versioned release: validates git state, checks CHANGELOG.md, runs checks and pack dry-run, bumps package.json, commits, and tags.
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-export type Semver = {
+type Semver = {
   major: number;
   minor: number;
   patch: number;
@@ -38,7 +37,7 @@ function compareIdentifiers(a: string, b: string): number {
   return a.localeCompare(b);
 }
 
-export function compareSemver(a: Semver, b: Semver): number {
+function compareSemver(a: Semver, b: Semver): number {
   if (a.major !== b.major) return a.major - b.major;
 
   if (a.minor !== b.minor) return a.minor - b.minor;

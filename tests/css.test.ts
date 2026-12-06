@@ -5,7 +5,6 @@ import {
   gradientOf,
   hexOf,
   parseColor,
-  shadowOf,
   shadowsOf,
   svgWithSrgbColors,
 } from "../src/core/css";
@@ -315,22 +314,12 @@ test("approximations name the CSS Figma drops, and keep quiet about what it draw
   expect(notes({ bgImage: "repeating-linear-gradient(rgb(0, 0, 0) 4px, rgb(1, 1, 1) 4px)" })).toHaveLength(1);
 });
 
-describe("shadowOf", () => {
-  test("reads a shadow whose color Chromium reports as oklch()", () => {
-    expect(shadowOf("oklch(0 0 0 / 0.1) 0px 4px 12px 0px")).toMatchObject({ y: 4, radius: 12, color: { a: 0.1 } });
-  });
-
-  test("reads a single outer shadow, and gives nothing for several layers or an inset one", () => {
-    expect(shadowOf("rgba(0, 0, 0, 0.1) 0px 4px 12px 0px")).toEqual({
-      color: { r: 0, g: 0, b: 0, a: 0.1 },
-      y: 4,
-      radius: 12,
-    });
-    expect(shadowOf("none")).toBeUndefined();
-    expect(shadowOf("#1234 0px 4px 12px 0px")).toBeUndefined();
-    expect(shadowOf("#12345 0px 4px 12px 0px")).toBeUndefined();
-    expect(shadowOf("rgba(0, 0, 0, 0.1) 0px 1px 2px 0px, rgba(0, 0, 0, 0.2) 0px 4px 8px 0px")).toBeUndefined();
-    expect(shadowOf("rgba(0, 0, 0, 0.1) 0px 1px 2px 0px inset")).toBeUndefined();
+describe("hex alpha parsing", () => {
+  test("parses CSS Color 4 #rgba and #rrggbbaa hex colors", () => {
+    expect(parseColor("#ff000080")).toMatchObject({ r: 1, g: 0, b: 0 });
+    expect(parseColor("#ff000080")?.a).toBeCloseTo(128 / 255, 5);
+    expect(parseColor("#f008")?.a).toBeCloseTo(0x88 / 255, 5);
+    expect(parseColor("#12345")).toBeUndefined();
   });
 });
 

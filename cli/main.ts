@@ -49,6 +49,8 @@ const OPTIONS = {
   screens: { type: "boolean" },
   include: { type: "string" },
   "expand-instances": { type: "boolean" },
+  compact: { type: "boolean" },
+  images: { type: "boolean" },
   collection: { type: "string" },
   strict: { type: "boolean" },
   format: { type: "string" },
@@ -97,7 +99,7 @@ type Flags = Omit<ParsedFlags, "help" | "version">;
 
 type Context = { flags: Flags; say: (line: string) => void };
 
-export type LeafCommand = {
+type LeafCommand = {
   kind: "leaf";
   args: string;
   most: number;
@@ -109,7 +111,7 @@ export type LeafCommand = {
   run(args: string[], ctx: Context): Promise<Result | void>;
 };
 
-export type GroupCommand = {
+type GroupCommand = {
   kind: "group";
   summary: string;
   details: string;
@@ -217,19 +219,22 @@ export const COMMANDS = {
   },
   inspect: {
     kind: "leaf",
-    args: `[(--node <id>... | --page <name|id> | --selection) [--depth 3] [--include <sections>] [--expand-instances]] ${FILE} [--wait] [--json]`,
+    args: `[(--node <id>... | --page <name|id> | --selection) [--depth 3] [--include <sections>] [--expand-instances | --compact]] ${FILE} [--wait] [--json]`,
     most: 0,
-    flags: ["node", "page", "selection", "depth", "include", "expand-instances", "file", "wait", "json"],
+    flags: ["node", "page", "selection", "depth", "include", "expand-instances", "compact", "file", "wait", "json"],
     summary: "Read file inventory or narrow layer subtree details",
     details:
       "With no target flags: prints the file inventory (pages, prototype flows, variable collections with modes and codeSyntax, styles, and components with property definitions). " +
-      "With --node (repeatable), --page, or --selection: prints layer trees up to --depth levels deep. --expand-instances descends into instances, and --include adds prototype, handoff, variables, text-runs, grids, vectors, or all (comma-separated). " +
-      "Use `find` first to locate specific node ids on large pages; terminal tree dumps above 16 KB print a compact summary unless --json is passed. To export variables as CSS/Tailwind/DTCG, use `figdriver tokens export`.",
+      "With --node (repeatable), --page, or --selection: prints layer trees up to --depth levels deep, including gradient CSS angles, image scaleMode/crop transforms, component docs/propertyDefinitions, Display P3 profile, and visible text overrides on collapsed instances. " +
+      "--compact optimizes for Figma-to-code: it expands each component's first instance once and deduplicates later repeats (preserving textOverrides and styleDiffs), deduplicates repeated fills/strokes/effects/fonts into a content-hashed `styles` table, and degrades over-budget trees to `layout-only` or a drillable `section-plan`. " +
+      "--expand-instances expands every instance, and --include adds prototype, handoff, variables, text-runs, grids, vectors, or all (comma-separated). " +
+      "Use `find` first to locate specific node ids on large pages; terminal tree dumps above 16 KB without --compact print a section summary unless --json is passed. To export variables as CSS/Tailwind/DTCG, use `figdriver tokens export`.",
     examples: [
       "figdriver inspect --json",
+      "figdriver inspect --node 1:23 --compact --json",
       "figdriver inspect --node 1:23 --include prototype,handoff --expand-instances",
     ],
-    run: (_, { flags }) => runInspect(flags),
+    run: (_, { flags, say }) => runInspect(flags, say),
   },
   tokens: {
     kind: "group",
@@ -246,6 +251,7 @@ export const COMMANDS = {
           "Exports variable collections as CSS custom properties (:root / [data-theme]), Tailwind v4 @theme, or W3C DTCG JSON (default for .json files). " +
           "Resolves aliases by variable id and honors WEB codeSyntax. --collection limits to one collection; --strict fails if any variable is skipped or collides.",
         examples: [
+          "figdriver tokens export tokens.css",
           "figdriver tokens export tokens.css --collection Brand --strict",
           "figdriver tokens export tokens.json --format dtcg --collection Brand",
         ],
@@ -296,21 +302,23 @@ export const COMMANDS = {
       `figdriver eval -e 'await fd.setProps("1:40", { "Price#1:3": "$49", "Popular Badge#1:4": true })'`,
       "figdriver eval ./script.ts --page Pricing",
     ],
-    run: ([path], { flags }) => runEval(path, flags),
+    run: ([path], { flags, say }) => runEval(path, flags, say),
   },
   export: {
     kind: "leaf",
-    args: `<out-file> <node-id> | <out-dir> (--node <id>... | --selection | --page <name|id> | --screens) [--format png|svg|pdf|jpg] [--bounds render|layout] [--scale 1] ${FILE} [--wait] [--json]`,
+    args: `<out-file> <node-id> | <out-dir> (--node <id>... | --selection | --page <name|id> | --screens) [--format png|svg|pdf|jpg] [--bounds render|layout] [--scale 1] [--images] ${FILE} [--wait] [--json]`,
     most: 2,
-    flags: ["node", "selection", "page", "screens", "format", "bounds", "scale", "file", "wait", "json"],
-    summary: "Export node(s), selection, a page's frames, or built screens as PNG/SVG/PDF/JPG",
+    flags: ["node", "selection", "page", "screens", "format", "bounds", "scale", "images", "file", "wait", "json"],
+    summary: "Export rendered nodes/screens (PNG/SVG/PDF/JPG) or original image fills",
     details:
       "Exports one node to <out-file>, or exports multiple --node ids, the current --selection, every top-level/section frame of --page (or slides of a Slides file), or figdriver-built --screens into <out-dir>. " +
-      "--format (or <out-file>'s extension) selects png, svg, pdf, or jpg. --bounds layout clips to the node's layout box, excluding shadows that paint past it; default is render. --scale applies to png and jpg only.",
+      "--format (or <out-file>'s extension) selects png, svg, pdf, or jpg. --bounds layout clips to the node's layout box, excluding shadows that paint past it; default is render. --scale applies to png and jpg only. " +
+      "Pass --images with <out-dir> and a node id, --node, --selection, or --page to extract the original uploaded bytes behind every IMAGE fill in those subtrees (sniffed as png/jpg/gif/webp/bin and deduplicated by SHA-1).",
     examples: [
       "figdriver export out/card.svg 1:23 --bounds layout",
       'figdriver export out/screens --page "Cover" --format png --scale 2',
       "figdriver export out/selected --selection",
+      "figdriver export out/assets 1:23 --images --json",
     ],
     run: ([out, id], { flags, say }) => runExport(out, id, flags, say),
   },
@@ -368,7 +376,7 @@ export const COMMANDS = {
         details:
           "Prints the captured snapshot in <dir>/snapshot.json as a compact tree of tags, classes, tokens, and distinct icon SVG fragments to write spec match rules against.",
         examples: ["figdriver import outline ./landing --depth 4"],
-        run: async ([dir], { flags }) => runImportOutline(dir, flags),
+        run: async ([dir], { flags, say }) => runImportOutline(dir, flags, say),
       },
       run: {
         kind: "leaf",
@@ -427,13 +435,12 @@ const HIDDEN = {
     flags: ["file", "wait"],
     summary: "Print figdriver-built output as stable JSON for engine diffing",
     details: "Internal engine-pinning helper used by scripts/pin.ts.",
-    run: (_, { flags }) => runTree(flags),
+    run: (_, { flags, say }) => runTree(flags, say),
   },
 } satisfies Record<string, LeafCommand>;
 
 const ENTRIES = new Map<string, CommandEntry>([...Object.entries(COMMANDS), ...Object.entries(HIDDEN)]);
 
-/** The command `positionals` name: its full name, its group if it is one, and the leaf when one is named. */
 function resolveCommand([top = "", sub = ""]: readonly string[]) {
   const entry = ENTRIES.get(top);
 
@@ -533,12 +540,7 @@ async function main() {
   const { values, positionals } = parse();
   const [name, ...rest] = positionals;
 
-  if (values.json) {
-    // Redirect non-result stdout writes to stderr so stdout carries only the single JSON object.
-    console.log = console.info = console.debug = console.error;
-    process.stdout.write = process.stderr.write.bind(process.stderr);
-    process.on("uncaughtException", (e) => fail(name ?? "", e.message));
-  }
+  if (values.json) process.on("uncaughtException", (e) => fail(name ?? "", e.message));
 
   if (values.help && values.json) fail(name ?? "", "--help prints text for people. Run it without --json.");
 
@@ -599,7 +601,7 @@ async function main() {
   try {
     const result = await leaf.run(args, { flags: values, say });
 
-    if (result && values.json) emit(`${JSON.stringify(result, null, 2)}\n`);
+    if (result && values.json) emit(`${JSON.stringify(result, null, values.compact ? undefined : 2)}\n`);
 
     if (result && !result.ok) process.exitCode = 1;
   } catch (e) {

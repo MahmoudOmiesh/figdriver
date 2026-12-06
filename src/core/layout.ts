@@ -2,13 +2,13 @@ import { BLOCK_LEVEL, round, type Box, type El, type FrameEl, type Pseudo, type 
 
 export type Sizing = "FIXED" | "HUG" | "FILL";
 
-export type Align = "MIN" | "CENTER" | "MAX";
+type Align = "MIN" | "CENTER" | "MAX";
 
 type Axis = "x" | "y";
 
 type Pad = [top: number, right: number, bottom: number, left: number];
 
-export type Track = { type: "FLEX" | "FIXED"; px: number };
+type Track = { type: "FLEX" | "FIXED"; px: number };
 
 export type Container =
   | {
@@ -17,13 +17,12 @@ export type Container =
       main: Align | "SPACE_BETWEEN";
       cross: Align | "BASELINE";
       wrap: boolean;
-      /** The gap between wrapped lines. */
       rowGap?: number;
       pad: Pad;
     }
   | { mode: "GRID"; cols: Track[]; rows: Track[]; gap: [row: number, col: number]; pad: Pad };
 
-export type Cell = { row: number; col: number; rowSpan: number; colSpan: number; h: Align; v: Align };
+type Cell = { row: number; col: number; rowSpan: number; colSpan: number; h: Align; v: Align };
 
 type Constraint = "MIN" | "MAX" | "STRETCH";
 
@@ -44,8 +43,7 @@ export type Parent = { el: FrameEl; container: Container; w: Sizing; h: Sizing }
 
 const TOL = 1.5;
 
-/** Gaps within this of the tightest gap are one gap. Wider gaps split the stack. Sub-pixel layout makes an exact 3px read as 3.01. */
-const GAP_SPREAD = 3.5;
+const UNIFORM_GAP_TOLERANCE_PX = 3.5;
 const near = (a: number, b: number, tol = TOL) => Math.abs(a - b) <= tol;
 const px = (v: string) => (v.endsWith("px") ? parseFloat(v) : undefined);
 
@@ -85,7 +83,6 @@ const gapsOf = (els: El[], a: Axis) => els.slice(1).map((c, i) => start(c.box, a
 
 const overlaps = (p: Box, n: Box, a: Axis) => start(n, a) < end(p, a) && end(n, a) > start(p, a);
 
-/** Gaps between neighbors on one line of a wrapped row or column, never across a line break. */
 const lineGapsOf = (els: El[], a: Axis) => {
   const cross: Axis = a === "x" ? "y" : "x";
 
@@ -289,10 +286,6 @@ function cellOf(c: El, grid: FrameEl) {
   return info.cells.get(c) ?? measureCell(c, info.cols, info.rows);
 }
 
-/**
- * Flow children of a CSS Grid whose cell span overlaps an earlier child.
- * Figma's Grid auto layout refuses two children in the same cell, so colliding items fall back to absolute positioning.
- */
 export function gridCellCollisions(grid: FrameEl): Set<El> {
   return directionOf(grid) === "GRID" ? gridInfoOf(grid).collisions : new Set();
 }
@@ -384,7 +377,6 @@ function containerOf(el: FrameEl): Container {
   const [startSide, endSide] = dir === "HORIZONTAL" ? [3, 1] : [0, 2];
 
   if (main === "MIN" && flow.length) {
-    // Margins on the first and last child read as padding, which is what the browser laid out.
     const lead = start(flow[0].box, a) - start(el.box, a) - s.border[startSide];
 
     if (lead > pad[startSide]) pad[startSide] = round(lead);
@@ -475,7 +467,6 @@ export function layoutOf(el: El, parent?: Parent): Layout {
   };
 }
 
-/** CSS paint order: positioned boxes (and flex/grid items with explicit z-index) above static ones, DOM order breaking ties. */
 export function paintOrder(el: El, flexOrGrid = false) {
   const z = parseInt(el.style.zIndex);
   const positioned = el.style.position !== "static" || (flexOrGrid && !Number.isNaN(z));
@@ -483,10 +474,6 @@ export function paintOrder(el: El, flexOrGrid = false) {
   return !positioned ? -0.5 : Number.isNaN(z) ? 0 : z;
 }
 
-/**
- * The layer order of a frame's children, bottom first, as indexes into `children`. Only `movable` children change places: in a
- * stack, moving a flow child would reflow its siblings, so only absolute ones move, while a grid pins every child to its cell.
- */
 export function layerOrder(children: El[], movable: (i: number) => boolean, flexOrGrid: boolean) {
   const order = children.flatMap((_, i) => (movable(i) ? [] : [i]));
   const rank = (i: number) => paintOrder(children[i], flexOrGrid);
@@ -537,7 +524,6 @@ const SYNTHETIC: Style = {
 
 export const SYNTHETIC_TAGS = { stack: "Stack", offset: "Offset", align: "Wrapper" } as const;
 
-/** A wrapper paints where the element it wraps did, so a z-index survives the wrapping. */
 const paintedAs = (c: El): Partial<Style> => ({ position: c.style.position, zIndex: c.style.zIndex });
 
 const synthetic = (
@@ -568,7 +554,6 @@ const pseudoEl = (p: Pseudo): FrameEl => ({
   vars: p.vars,
 });
 
-/** A flow child moved by translateY: wrap it in a box whose padding reproduces the offset under the parent's alignment. */
 function offsetWrapper(c: El, parent: FrameEl): El {
   const m = matrixOf(c.style.transform);
 
@@ -590,10 +575,6 @@ function offsetWrapper(c: El, parent: FrameEl): El {
   );
 }
 
-/**
- * Measured gaps already hold the margins of a start-aligned stack. Grid cells and centered or spread rows have no such gap,
- * so there a child's margins become the padding of a wrapper that takes its place.
- */
 function marginWrapper(c: El, parent: FrameEl): El {
   const [t, r, b, l] = c.style.margin;
   const dir = directionOf(parent);
@@ -634,7 +615,7 @@ function groupByGaps(el: FrameEl): El[] {
     return el.children;
   const a: Axis = dir === "HORIZONTAL" ? "x" : "y";
   const gaps = gapsOf(flow, a);
-  const tight = Math.min(...gaps) + GAP_SPREAD;
+  const tight = Math.min(...gaps) + UNIFORM_GAP_TOLERANCE_PX;
 
   if (Math.max(...gaps) <= tight) return el.children;
   const segments: El[][] = [[flow[0]]];

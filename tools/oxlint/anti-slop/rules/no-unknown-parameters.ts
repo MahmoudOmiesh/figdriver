@@ -24,13 +24,24 @@ function isTypePredicateSubject(owner: ParameterOwner, parameterName: string): b
   );
 }
 
+function isPromiseRejectionCallback(owner: ParameterOwner): boolean {
+  const parent = owner.parent;
+
+  if (!parent || parent.type !== "CallExpression" || parent.callee.type !== "MemberExpression") return false;
+  const prop = parent.callee.property;
+
+  if (prop.type !== "Identifier") return false;
+
+  return (prop.name === "catch" && parent.arguments[0] === owner) || (prop.name === "then" && parent.arguments[1] === owner);
+}
+
 /** Disallow unknown inputs except explicitly named error-cause enrichment. */
 export const noUnknownParametersRule = defineRule({
   meta: {
     type: "problem",
     docs: {
       description:
-        "Disallow explicitly unknown function parameters except `cause` and type-predicate subjects; decode unknown input at its I/O boundary instead.",
+        "Disallow explicitly unknown function parameters except `cause`, promise rejection callbacks, and type-predicate subjects; decode unknown input at its I/O boundary instead.",
     },
     messages: {
       unknownParameter:
@@ -39,6 +50,7 @@ export const noUnknownParametersRule = defineRule({
   },
   createOnce(context) {
     const checkParameters = (node: ParameterOwner) => {
+      if (isPromiseRejectionCallback(node)) return;
       for (const parameter of node.params) {
         const annotation = functionParameterTypeAnnotation(parameter);
         if (annotation === null || annotation === undefined) continue;

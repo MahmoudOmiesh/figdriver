@@ -57,7 +57,7 @@ importDesign({
 - `name` owns the build across reruns. Give every section and component a unique name.
 - `sections` become `Section/<name>` components. Without `screens: true`, `Landing Page` holds them as `INSTANCE` nodes (edit the components or search with `find --type INSTANCE`). `screens: true` emits side-by-side frames.
 - `components` group by variant value. Occurrences in one variant may differ in text, icon, colors, borders, corners, and shadows, and must share child structure and fixed sizes. Mismatches fall back to plain frames and name the difference.
-- `booleans` maps a property name to a `Match` for an optional child, such as `(el) => el.kind === "svg"` for an optional icon. The first occurrence of each variant must contain the optional child.
+- `booleans` maps a property name to a `Match` for an optional child, such as `(el) => el.kind === "svg"` for an optional icon. Each variant chooses the occurrence with the most matching optional children as its main.
 - `text` sets default `TEXT` property values (BEM names like `card__title` derive `Title` automatically).
 - `icons` maps an `outline` markup fragment to a name for monochrome SVGs up to 64px.
 - Optional fields: `videos` (from `assets.gen.ts`), `font` (default `Inter`), `spacing`, `radii`, `grid` (`{ count, gutter, margin }`), `links` (requires `screens: true`), `replace` (hides Make embed, default `true`), `renames`, `annotations`, `slides`.

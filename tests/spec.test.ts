@@ -76,6 +76,17 @@ describe("assignRules", () => {
       '"Menu" holds "Menu" (ul.menu contains ul.menu.sub)',
     );
   });
+
+  test("booleans chooses the occurrence with the most optional children as the variant main", () => {
+    const starter = block("article.card", [words("h3", "Starter")]);
+    const pro = block("article.card", [words("span.badge", "Popular"), words("h3", "Pro")]);
+    const enterprise = block("article.card", [words("h3", "Enterprise")]);
+    const grid = block("div.page", [starter, pro, enterprise]);
+    const rule: ComponentRule = { name: "Card", match: byClass("card"), booleans: { Badge: byClass("badge") } };
+
+    const { mains } = assign(grid, [rule]);
+    expect(mains.get(rule)?.get("")).toBe(pro);
+  });
 });
 
 describe("droppedContent", () => {
