@@ -355,7 +355,7 @@ export async function ephemeralTab() {
   try {
     const portFile = join(profile, "DevToolsActivePort");
 
-    for (let i = 0; i < 300 && !failed && !port; i++) {
+    for (let i = 0; i < 600 && !failed && !port; i++) {
       if (existsSync(portFile)) port = readFileSync(portFile, "utf8").split("\n")[0]?.trim();
 
       if (!port) await sleep(100);

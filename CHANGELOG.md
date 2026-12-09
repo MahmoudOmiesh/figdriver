@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `import capture` waits up to 60 seconds for headless Chromium cold startup (up from 30), which a fresh Windows machine can exceed.
+
 ## 0.6.0
 
 - `import run` verifies every inferred auto layout against the browser: it solves where Figma would put each child and keeps auto layout only when that matches where the browser drew it. Otherwise the container's children are placed absolutely at their drawn positions, so layouts Figma cannot express (uneven gaps, negative margins, `space-around`, translated carousel tracks) come out right instead of shifted or failing with negative sizes/padding. `bun run geometry <design-dir>` lists the containers that fall back.
