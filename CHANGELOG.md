@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.6.1
+
 - `import capture` waits for every held animation to finish pausing before reading the page, so on a slow machine an infinite animation (such as a marquee) no longer drifts between `snapshot.json` and `ref/page.png`.
 - `import capture` waits up to 60 seconds for headless Chromium cold startup (up from 30), which a fresh Windows machine can exceed.
 
