@@ -1,4 +1,16 @@
-import { blendModeOf, blurOf, gradientOf, hexOf, parseColor, rgb, splitTop, svgWithSrgbColors } from "../core/css";
+import {
+  blendModeOf,
+  blurOf,
+  gradientOf,
+  hexAlphaOf,
+  hexOf,
+  maskOf,
+  parseColor,
+  rgb,
+  splitTop,
+  svgWithSrgbColors,
+  type MaskLayer,
+} from "../core/css";
 import {
   filled,
   iconKey,
@@ -12,9 +24,19 @@ import {
   type PaintUse,
 } from "../core/foundations";
 import { isAbsolute, type Container } from "../core/layout";
-import { messageOf, selectorOf, type El, type FrameEl, type Run, type SvgEl, type TextEl } from "../core/snapshot";
+import {
+  messageOf,
+  ownSize,
+  selectorOf,
+  type Box,
+  type El,
+  type FrameEl,
+  type Run,
+  type SvgEl,
+  type TextEl,
+} from "../core/snapshot";
 import type { ImportSpec } from "../core/spec";
-import { own } from "./owned";
+import { own, write } from "./owned";
 
 type Theme = Foundations["theme"];
 
@@ -164,6 +186,12 @@ function createIconLibrary(
 
   for (const [name, def] of Object.entries(theme.icons)) {
     const svg = figma.createNodeFromSvg(theme.svgs[def.svg]);
+
+    if (!svg.children.length) {
+      svg.remove();
+      continue;
+    }
+
     const vector = figma.flatten(svg.children, svg);
     vector.name = "Vector";
     vector.constraints = { horizontal: "SCALE", vertical: "SCALE" };
@@ -178,7 +206,7 @@ function createIconLibrary(
 
   return {
     iconSet,
-    iconComps: new Map([...iconNames].map(([key, name]) => [key, iconSet[name]])),
+    iconComps: new Map([...iconNames].flatMap(([key, name]) => (iconSet[name] ? [[key, iconSet[name]] as const] : []))),
   };
 }
 
@@ -325,7 +353,7 @@ export function createKit(
 
   function fillsOf(el: El): Paint[] {
     const s = el.style;
-    const [, , w, h] = el.box;
+    const [w, h] = ownSize(el);
 
     if (el.kind === "image") {
       const bg = solidOf(s.bg, el);
@@ -373,7 +401,9 @@ export function createKit(
 
   function applyStrokes(n: FrameNode | ComponentNode | RectangleNode | InstanceNode, el: El) {
     const [t, r, b, l] = el.style.border;
-    const paint = (t || r || b || l) && solidOf(el.style.borderColor, el, "stroke");
+    const [w, h] = ownSize(el);
+    const image = el.style.borderImage && gradientOf(el.style.borderImage, w, h);
+    const paint = (t || r || b || l) && (image ?? solidOf(el.style.borderColor, el, "stroke"));
 
     if (!paint) {
       n.strokes = [];
@@ -393,8 +423,17 @@ export function createKit(
     }
   }
 
+  const isSolidRing = (e: Effect): e is DropShadowEffect =>
+    e.type === "DROP_SHADOW" &&
+    e.visible !== false &&
+    e.offset.x === 0 &&
+    e.offset.y === 0 &&
+    e.radius === 0 &&
+    (e.spread ?? 0) > 0;
+
   async function applyBox(n: FrameNode | ComponentNode | RectangleNode | InstanceNode, el: El) {
-    n.fills = fillsOf(el);
+    const fills = fillsOf(el);
+    n.fills = fills;
     applyStrokes(n, el);
     [n.topLeftRadius, n.topRightRadius, n.bottomRightRadius, n.bottomLeftRadius] = el.style.radius;
     bindRadius(n);
@@ -411,23 +450,242 @@ export function createKit(
     );
 
     const style = elevation[el.style.shadow];
+    const effects = [...(style?.effects ?? []), ...blurs];
+    const bare = !fills.length && !n.strokes.length;
+    const ring = bare ? effects.find(isSolidRing) : undefined;
+    const ringPaint = ring && solidOf(hexAlphaOf(ring.color), el, "stroke");
 
-    if (style && !blurs.length) await n.setEffectStyleIdAsync(style.id);
-    else n.effects = [...(style?.effects ?? []), ...blurs];
+    const fit = (list: Effect[]) =>
+      !fills.length && n.type !== "RECTANGLE"
+        ? list.map((e) => (e.type === "INNER_SHADOW" && e.spread ? { ...e, spread: 0 } : e))
+        : list;
+
+    if (ring && ringPaint) {
+      n.strokes = [ringPaint];
+      n.strokeAlign = "OUTSIDE";
+      n.strokeWeight = ring.spread ?? 0;
+      await n.setEffectStyleIdAsync("");
+      n.effects = fit(effects.filter((e) => e !== ring));
+
+      return;
+    }
+
+    const fitted = fit(effects);
+    const changed = fitted.some((e, i) => e !== effects[i]);
+
+    if (style && !blurs.length && !changed) await n.setEffectStyleIdAsync(style.id);
+    else {
+      await n.setEffectStyleIdAsync("");
+      n.effects = fitted;
+    }
+  }
+
+  const pin = (n: FrameNode | RectangleNode, into: FrameNode | ComponentNode, at: number) => {
+    into.insertChild(at, n);
+
+    if (into.layoutMode !== "NONE") n.layoutPositioning = "ABSOLUTE";
+    [n.x, n.y] = [0, 0];
+    n.constraints = { horizontal: "STRETCH", vertical: "STRETCH" };
+  };
+
+  function maskFrame(into: FrameNode | ComponentNode, name: string) {
+    const m = figma.createFrame();
+    m.name = name;
+    m.fills = [];
+    m.clipsContent = false;
+    m.resize(Math.max(into.width, 0.01), Math.max(into.height, 0.01));
+    pin(m, into, 0);
+
+    if (into.clipsContent)
+      [m.topLeftRadius, m.topRightRadius, m.bottomRightRadius, m.bottomLeftRadius] = [
+        into.topLeftRadius,
+        into.topRightRadius,
+        into.bottomRightRadius,
+        into.bottomLeftRadius,
+      ];
+
+    return m;
+  }
+
+  function unclipChildren(n: FrameNode | ComponentNode, el: El) {
+    for (const c of n.children) {
+      if (!("clipsContent" in c) || !c.clipsContent || ("isMask" in c && c.isMask)) continue;
+
+      if (c.type === "INSTANCE") {
+        warnings.add(
+          `${selectorOf(el)}: its mask does not reach the clipped instance ${c.name}, since Figma masks no clipping layer.`,
+        );
+        continue;
+      }
+
+      if (c.type !== "FRAME" && c.type !== "COMPONENT") continue;
+      const own = c.children[0];
+
+      if (!own || !("isMask" in own) || !own.isMask) {
+        const clip = maskFrame(c, "Clip");
+        clip.fills = [{ type: "SOLID", color: { r: 0, g: 0, b: 0 } }];
+        clip.isMask = true;
+        unclipChildren(c, el);
+      }
+
+      c.clipsContent = false;
+    }
+  }
+
+  function drawMaskLayers(m: FrameNode, layers: MaskLayer[]) {
+    const leaf = ({ box: [x, y, w, h], radius, paint }: MaskLayer) => {
+      const r = figma.createRectangle();
+      m.appendChild(r);
+      r.resize(Math.max(w, 0.01), Math.max(h, 0.01));
+      [r.x, r.y] = [x, y];
+      [r.topLeftRadius, r.topRightRadius, r.bottomRightRadius, r.bottomLeftRadius] = radius;
+      r.fills = ["gradient" in paint ? paint.gradient : imageFill(paint.image, paint.size, paint.pos, w, h)];
+
+      return r;
+    };
+
+    const unit = (nodes: SceneNode[]) => {
+      const f = figma.createFrame();
+      m.appendChild(f);
+      f.fills = [];
+      f.clipsContent = false;
+      f.resize(m.width, m.height);
+
+      for (const n of nodes) f.appendChild(n);
+
+      return f;
+    };
+
+    let acc: SceneNode = leaf(layers[0]);
+    let opaque = layers[0].opaque;
+
+    for (const layer of layers.slice(1)) {
+      const top = leaf(layer);
+      const booleans = opaque && layer.opaque;
+
+      if (layer.composite === "subtract") acc = figma.subtract([top, acc], m);
+      else if (layer.composite === "exclude") acc = figma.exclude([acc, top], m);
+      else if (layer.composite === "add") acc = booleans ? figma.union([acc, top], m) : unit([acc, top]);
+      else if (booleans) acc = figma.intersect([acc, top], m);
+      else {
+        top.isMask = true;
+        acc = unit([top, acc]);
+      }
+
+      opaque = booleans;
+    }
+  }
+
+  async function applyMask(n: FrameNode | ComponentNode, el: El) {
+    const [w, h] = ownSize(el);
+    const mask = maskOf(el.style, w, h);
+
+    if (!mask) return;
+
+    if ("problem" in mask) {
+      warnings.add(`${selectorOf(el)}: its mask was left out, since ${mask.problem}.`);
+
+      return;
+    }
+
+    unclipChildren(n, el);
+
+    if ((n.fills !== figma.mixed && n.fills.length) || n.strokes.length || n.effects.length) {
+      const bg = figma.createRectangle();
+      bg.name = "Background";
+      bg.resize(Math.max(n.width, 0.01), Math.max(n.height, 0.01));
+      await applyBox(bg, el);
+      bg.opacity = 1;
+      bg.blendMode = "NORMAL";
+      pin(bg, n, 0);
+      n.fills = [];
+      n.strokes = [];
+      await n.setEffectStyleIdAsync("");
+      n.effects = [];
+    }
+
+    const m = maskFrame(n, "Mask");
+    m.clipsContent = true;
+    drawMaskLayers(m, mask.layers);
+    m.isMask = true;
+    m.maskType = mask.luminance ? "LUMINANCE" : "ALPHA";
+  }
+
+  async function castShadows(f: FrameNode | ComponentNode, el: FrameEl) {
+    const drops = f.effects.flatMap((e) =>
+      e.type === "DROP_SHADOW" && e.visible ? [{ ...e, spread: e.spread ?? 0 }] : [],
+    );
+
+    if (!drops.length || f.clipsContent || (f.fills !== figma.mixed && f.fills.length)) return;
+    const [w, h] = ownSize(el);
+    const radii = el.style.radius;
+
+    const rect = (name: string, [x, y, rw, rh]: Box, grow = 0) => {
+      const r = figma.createRectangle();
+      r.name = name;
+      r.resize(Math.max(rw, 0.01), Math.max(rh, 0.01));
+      [r.x, r.y] = [x, y];
+      [r.topLeftRadius, r.topRightRadius, r.bottomRightRadius, r.bottomLeftRadius] = radii.map((v) =>
+        v ? Math.max(0, v + grow) : 0,
+      );
+
+      return r;
+    };
+
+    const reach = Math.max(...drops.map((d) => Math.abs(d.offset.x) + Math.abs(d.offset.y) + d.spread + 2 * d.radius));
+
+    const outside = figma.subtract(
+      [rect("Area", [-reach, -reach, w + 2 * reach, h + 2 * reach]), rect("Box", [0, 0, w, h])],
+      figma.currentPage,
+    );
+
+    outside.name = "Outside";
+    outside.isMask = true;
+
+    const shades = drops.map((d) => {
+      const shade = rect(
+        "Shade",
+        [d.offset.x - d.spread, d.offset.y - d.spread, w + 2 * d.spread, h + 2 * d.spread],
+        d.spread,
+      );
+
+      const paint = solidOf(hexAlphaOf(d.color), el);
+      shade.fills = paint ? [paint] : [];
+      shade.effects = d.radius ? [{ type: "LAYER_BLUR", blurType: "NORMAL", radius: d.radius, visible: true }] : [];
+
+      return shade;
+    });
+
+    const group = figma.group([outside, ...shades], figma.currentPage);
+    group.name = "Shadow";
+    const [x, y] = [group.x, group.y];
+    f.insertChild(0, group);
+
+    if (f.layoutMode !== "NONE") group.layoutPositioning = "ABSOLUTE";
+    [group.x, group.y] = [x, y];
+
+    const rest = f.effects.filter((e) => e.type !== "DROP_SHADOW");
+    await f.setEffectStyleIdAsync("");
+    f.effects = rest;
   }
 
   async function styleRuns(t: TextNode, el: TextEl) {
     let from = 0;
+    const fills = new Map<string, Paint[]>();
 
     for (const r of mergeRuns(el.runs)) {
       const to = from + r.text.length;
       await t.setRangeTextStyleIdAsync(from, to, textStyleIds.get(typeKey(r))!);
       const fill = solidOf(r.color, el, "text");
-      t.setRangeFills(from, to, fill ? [fill] : []);
+      const paints = fill ? [fill] : [];
+      fills.set(JSON.stringify(paints), paints);
+      t.setRangeFills(from, to, paints);
       t.setRangeTextDecoration(from, to, r.underline ? "UNDERLINE" : r.strike ? "STRIKETHROUGH" : "NONE");
       t.setRangeHyperlink(from, to, r.href && /^https?:/.test(r.href) ? { type: "URL", value: r.href } : null);
       from = to;
     }
+
+    if (fills.size === 1) t.fills = [...fills.values()][0];
   }
 
   function tintIcon(inst: InstanceNode, el: SvgEl) {
@@ -502,16 +760,25 @@ export function createKit(
 
   function buildComplexSvg(el: SvgEl) {
     const f = figma.createNodeFromSvg(svgWithSrgbColors(el.svg));
+    write(f, "artwork", "svg");
     f.resize(Math.max(el.box[2], 0.01), Math.max(el.box[3], 0.01));
     f.fills = [];
 
-    const bind = (paints: readonly Paint[], use: PaintUse) =>
-      paints.map((p) => (p.type === "SOLID" && (p.opacity ?? 1) === 1 ? (solidOf(hexOf(p.color), el, use) ?? p) : p));
+    const bind = (paints: readonly Paint[], use: PaintUse) => {
+      const bound = paints.map((p) =>
+        p.type === "SOLID" && (p.opacity ?? 1) === 1 ? (solidOf(hexOf(p.color), el, use) ?? p) : p,
+      );
+
+      return bound.some((p, i) => p !== paints[i]) ? bound : undefined;
+    };
 
     for (const n of f.findAll()) {
-      if ("fills" in n && n.fills !== figma.mixed) n.fills = bind(n.fills, "fill");
+      const fills = "fills" in n && n.fills !== figma.mixed ? bind(n.fills, "fill") : undefined;
 
-      if ("strokes" in n) n.strokes = bind(n.strokes, "stroke");
+      if (fills && "fills" in n) n.fills = fills;
+      const strokes = "strokes" in n ? bind(n.strokes, "stroke") : undefined;
+
+      if (strokes && "strokes" in n) n.strokes = strokes;
     }
 
     return f;
@@ -533,6 +800,8 @@ export function createKit(
     iconComps,
     iconComponent: (el: SvgEl) => (isSimpleIcon(el) ? iconComps.get(iconKey(el)) : undefined),
     buildComplexSvg,
+    applyMask,
+    castShadows,
     solidOf,
     uploadVideos,
     applyBox,

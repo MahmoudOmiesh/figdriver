@@ -109,7 +109,7 @@ export function lint(snapshot: Snapshot) {
   walk(snapshot.root, (el) => {
     if (el.style.margin.some((m) => m < 0))
       note(
-        "Negative margin. Auto layout rejects negative padding, so the run can fail. Use padding or absolute positioning in the page",
+        "Negative margin. Auto layout has no negative spacing, so the children of its parent are placed absolutely where the browser drew them. Use gap or padding in the page to keep auto layout",
         el,
       );
 
@@ -214,10 +214,17 @@ ${top.map((el, i) => `    { name: ${JSON.stringify(unique[i])}, match: ${rule(el
 `;
 }
 
-const KEEP_WEBGL_PIXELS = `{
+const PAGE_HOOKS = `{
   const getContext = HTMLCanvasElement.prototype.getContext;
   HTMLCanvasElement.prototype.getContext = function (type, options) {
     return getContext.call(this, type, /webgl/.test(type) ? { ...options, preserveDrawingBuffer: true } : options);
+  };
+  const Observer = ResizeObserver;
+  const frozen = Symbol.for("figdriver.frozen");
+  window.ResizeObserver = class extends Observer {
+    constructor(callback) {
+      super((entries, observer) => Reflect.get(window, frozen) || callback(entries, observer));
+    }
   };
 }`;
 
@@ -380,43 +387,100 @@ type Captured = {
   files: string[];
 };
 
+const SETTLE_RATE = 1e6;
+
 async function screenshotOf(page: Session) {
   const [w, h] = await page.evaluate<[number, number]>(
     "[document.documentElement.scrollWidth, document.documentElement.scrollHeight]",
   );
 
-  return captureScreenshot(
-    async (x, y, width, height) => {
-      const { data } = await page.send<{ data: string }>(
-        "Page.captureScreenshot",
-        { format: "png", captureBeyondViewport: true, clip: { x, y, width, height, scale: 1 } },
-        60,
-      );
-
-      return Buffer.from(data, "base64");
-    },
-    w,
-    h,
-  );
-}
-
-async function captureInto(
-  dir: string,
-  page: Session,
-  screenshot: boolean,
-  stable: (text: string) => string,
-  embed: string | undefined,
-  say: (line: string) => void,
-): Promise<Captured> {
-  mkdirSync(dir, { recursive: true });
-  const stage = mkdtempSync(join(dir, ".capture-"));
+  await page.send("Animation.enable");
+  await page.send("Animation.setPlaybackRate", { playbackRate: SETTLE_RATE });
 
   try {
-    await page.evaluate(await bundle(`${SRC}/page/capture.ts`));
-    const { snapshot, bytes, skipped, notes, hasClips } = await page.evaluate<Capture>("designCapture", 180);
+    return await captureScreenshot(
+      async (x, y, width, height) => {
+        const { data } = await page.send<{ data: string }>(
+          "Page.captureScreenshot",
+          { format: "png", captureBeyondViewport: true, clip: { x, y, width, height, scale: 1 } },
+          60,
+        );
+
+        return Buffer.from(data, "base64");
+      },
+      w,
+      h,
+    );
+  } finally {
+    await page.send("Animation.setPlaybackRate", { playbackRate: 1 });
+    await page.send("Animation.disable");
+  }
+}
+
+const firstFamily = (stack: string | undefined) =>
+  stack
+    ?.split(",")[0]
+    .trim()
+    .replace(/^["']|["']$/g, "") || undefined;
+
+async function renderedFamilies(page: Session, fonts: string[]) {
+  const families = new Map<string, string>();
+
+  if (!fonts.length) return families;
+  await page.send("DOM.enable");
+  await page.send("CSS.enable");
+  await page.send("DOM.getDocument", { depth: 0 });
+  const squash = (name: string) => name.replace(/[\s_-]/g, "").toLowerCase();
+
+  try {
+    for (const [i, stack] of fonts.entries()) {
+      const { result } = await page.send<{ result: { objectId?: string } }>("Runtime.evaluate", {
+        expression: `designFontProbes[${i}]`,
+      });
+
+      if (!result.objectId) continue;
+      const { nodeId } = await page.send<{ nodeId: number }>("DOM.requestNode", { objectId: result.objectId });
+
+      if (!nodeId) continue;
+
+      const { fonts: drawn } = await page.send<{ fonts: { familyName: string; glyphCount: number }[] }>(
+        "CSS.getPlatformFontsForNode",
+        { nodeId },
+      );
+
+      const primary = firstFamily(stack) ?? "";
+      const named = drawn.find((f) => squash(f.familyName) === squash(primary));
+      const most = named ?? drawn.toSorted((a, b) => b.glyphCount - a.glyphCount)[0];
+
+      if (most) families.set(stack, most.familyName);
+    }
+  } finally {
+    await page.send("CSS.disable");
+    await page.send("DOM.disable");
+  }
+
+  return families;
+}
+
+async function readPage(page: Session, screenshot: boolean) {
+  try {
+    await page.evaluate("Promise.race([designRead, designCapture])", 180);
     let shot = screenshot ? await screenshotOf(page) : undefined;
+    await page.evaluate("designShot()");
+    const { snapshot, bytes, skipped, notes, hasClips, fonts } = await page.evaluate<Capture>("designCapture", 180);
+    const families = await renderedFamilies(page, fonts ?? []);
+
+    const resolveFont = (stack: string | undefined) =>
+      stack ? (families.get(stack) ?? firstFamily(stack)) : undefined;
+
+    walk(snapshot.root, (el) => {
+      if (el.kind === "text") for (const run of el.runs) run.fontFamily = resolveFont(run.fontFamily);
+      else if (el.kind === "frame")
+        for (const p of el.pseudos) if (p.text) p.text.fontFamily = resolveFont(p.text.fontFamily);
+    });
 
     if (hasClips) {
+      await page.evaluate("designResume()");
       await page.send("Emulation.setEmulatedMedia", {
         features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
       });
@@ -433,15 +497,39 @@ async function captureInto(
       skipped.push(...clips.skipped);
     }
 
+    return { snapshot, bytes, skipped, notes, shot };
+  } finally {
+    await page.evaluate("globalThis.designResume?.()").catch(() => undefined);
+  }
+}
+
+async function captureInto(
+  dir: string,
+  page: Session,
+  screenshot: boolean,
+  stable: (text: string) => string,
+  embed: string | undefined,
+  say: (line: string) => void,
+): Promise<Captured> {
+  mkdirSync(dir, { recursive: true });
+  const stage = mkdtempSync(join(dir, ".capture-"));
+
+  try {
+    await page.evaluate(await bundle(`${SRC}/page/capture.ts`));
+    const { snapshot, bytes, skipped, notes, shot } = await readPage(page, screenshot);
     snapshot.root = withoutImages(snapshot.root, (name) => !snapshot.assets[name]);
 
     const used = new Set<string>();
     walk(snapshot.root, (el) => {
+      for (const name of el.style.mask?.images ?? []) used.add(name);
+
       if (el.kind === "image") {
         used.add(el.image);
 
         if (el.video) used.add(el.video);
-      } else if (el.kind === "frame") for (const name of el.bgImages) used.add(name);
+      } else if (el.kind === "frame")
+        for (const p of [el, ...el.pseudos])
+          for (const name of [...(p.bgImages ?? []), ...(p.style.mask?.images ?? [])]) used.add(name);
     });
 
     for (const name of Object.keys(snapshot.assets)) if (!used.has(name)) delete snapshot.assets[name];
@@ -556,10 +644,11 @@ export async function runCapture(
       page = tab.page;
       await page.front();
       await page.send("Page.enable");
-      await page.send("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_WEBGL_PIXELS });
+      await page.send("Page.addScriptToEvaluateOnNewDocument", { source: PAGE_HOOKS });
 
       for (const [i, [width, height]] of viewports.entries()) {
         await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+        await page.send("Emulation.setScrollbarsHidden", { hidden: true });
         await page.send("Emulation.setEmulatedMedia", {
           features: [{ name: "prefers-reduced-motion", value: "reduce" }],
         });

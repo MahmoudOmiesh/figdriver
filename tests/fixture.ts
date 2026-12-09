@@ -49,6 +49,26 @@ export const block = (selector: string, children: El[] = [], style: Partial<Styl
   return { ...frame(tag, [0, 0, 100, 100], style, children), cls };
 };
 
+/** A flex container as the browser draws it: children in order from its padding edge with no gap, and its box hugging them. */
+export const flex = (selector: string, children: El[], style: Partial<Style> = {}): FrameEl => {
+  const el = block(selector, [], { display: "flex", ...style });
+  const [t, r, b, l] = el.style.pad;
+  const column = el.style.flexDirection.startsWith("column");
+  let at = column ? t : l;
+
+  const laid = children.map((c): El => {
+    const [, , w, h] = c.box;
+    const box: Box = column ? [l, at, w, h] : [at, t, w, h];
+    at += column ? h : w;
+
+    return c.kind === "text" ? { ...c, box, content: box } : { ...c, box };
+  });
+
+  const across = Math.max(0, ...children.map((c) => c.box[column ? 2 : 3]));
+
+  return { ...el, box: column ? [0, 0, across + l + r, at + b] : [0, 0, at + r, across + t + b], children: laid };
+};
+
 export const run = (text: string, over: Partial<Run> = {}): Run => ({
   text,
   weight: 400,

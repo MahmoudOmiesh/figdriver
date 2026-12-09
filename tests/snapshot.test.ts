@@ -1,8 +1,43 @@
 import { describe, expect, test } from "bun:test";
 import { truncateList, withoutImages, type FrameEl, type ImageEl } from "../src/core/snapshot";
+import { normalize } from "../src/core/layout";
+import type { Pseudo } from "../src/core/types";
 import { frame } from "./fixture";
 
 describe("withoutImages", () => {
+  test("a pseudo-element keeps the image of its background, and loses only the layers whose image is missing", () => {
+    const host = frame("span", [0, 0, 100, 20]);
+
+    const badge: Pseudo = {
+      which: "after",
+      box: [80, 0, 20, 20],
+      flow: false,
+      style: { ...host.style, bgImage: 'url("badge.svg"), url("gone.png")', bgSize: "auto", bgPos: "0% 0%" },
+      bgImages: ["badge", "gone"],
+    };
+
+    const captured = withoutImages({ ...host, pseudos: [badge] }, (name) => name === "gone");
+    expect(captured.pseudos[0]).toMatchObject({ bgImages: ["badge"], style: { bgImage: 'url("badge.svg")' } });
+
+    const built = normalize(captured);
+    expect(built.kind === "frame" && built.children[0]).toMatchObject({ tag: "::after", bgImages: ["badge"] });
+  });
+
+  test("a mask that points into the page's SVG survives, so the import can warn about it, while a mask with a missing image goes", () => {
+    const mask = { size: "auto", pos: "0% 0%", repeat: "no-repeat", clip: "border-box", origin: "border-box" };
+
+    const svgMask = frame("div", [0, 0, 100, 100], {
+      mask: { ...mask, image: 'url("#cutout")', composite: "add", mode: "match-source", images: [""] },
+    });
+
+    const lost = frame("div", [0, 100, 100, 100], {
+      mask: { ...mask, image: 'url("gone.png")', composite: "add", mode: "match-source", images: ["gone"] },
+    });
+
+    const kept = withoutImages(frame("main", [0, 0, 100, 200], {}, [svgMask, lost]), (name) => name !== "logo");
+    expect(kept.children.map((c) => c.style.mask?.image)).toEqual(['url("#cutout")', undefined]);
+  });
+
   test("converts missing image elements into empty frames while keeping fetched ones", () => {
     const kept: ImageEl = { ...frame("img", [0, 0, 100, 100]), kind: "image", image: "hero" };
     const dropped: ImageEl = { ...frame("img", [0, 0, 50, 50]), kind: "image", image: "broken" };

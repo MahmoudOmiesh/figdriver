@@ -3,6 +3,7 @@ import {
   colorModesOf,
   colorTokens,
   filled,
+  fontMatcher,
   fontStyle,
   foundationsOf,
   isSimpleIcon,
@@ -16,14 +17,14 @@ const derive = (
   root: El,
   spec: Partial<ImportSpec> = {},
   tokens: Record<string, string> = {},
-  available = (_family: string) => true,
+  familyIn = (family: string): string | undefined => family,
 ) =>
   foundationsOf(
     { name: "Test", snapshot: page(root, tokens), images: {}, sections: [], components: [], ...spec },
     root,
     "Inter",
     fontStyle,
-    available,
+    familyIn,
   );
 
 const svg = (markup: string, px = 24): SvgEl => ({ ...icon("M0 0"), box: [0, 0, px, px], svg: markup });
@@ -196,6 +197,14 @@ describe("isSimpleIcon", () => {
     expect(isSimpleIcon(svg(`<svg><text fill="rgb(0, 0, 0)">A</text></svg>`))).toBe(false);
   });
 
+  test("is not a drawing that mixes outlines and fills, or one that paints nothing, since an icon is one Vector filled or stroked", () => {
+    const mixed = `<svg fill="none"><rect fill="none" stroke="rgb(0, 0, 0)"></rect><rect fill="rgb(0, 0, 0)" stroke="none"></rect></svg>`;
+    expect(isSimpleIcon(svg(mixed))).toBe(false);
+    expect(isSimpleIcon(svg(`<svg fill="none"><use href="#sprite" fill="none" stroke="none"></use></svg>`))).toBe(
+      false,
+    );
+  });
+
   test("a logo in several colors stays out of the icon library, so it is not flattened into one color", () => {
     const logo = svg(`<svg><path fill="rgb(255, 0, 0)"></path><path fill="rgb(0, 0, 255)"></path></svg>`);
     const { theme, iconNames } = derive(block("nav", [logo, icon("M5 12h14")]));
@@ -240,9 +249,50 @@ describe("font families", () => {
       words("p", "Body copy that is longer than the title", { fontFamily: "Geist" }),
     ]);
 
-    const { theme, missingFamilies } = derive(root, {}, {}, (family) => family !== "Nope Sans");
+    const { theme, missingFamilies } = derive(root, {}, {}, (family) => (family === "Nope Sans" ? undefined : family));
     expect(Object.keys(theme.textStyles)).toContain("Heading/32 Bold");
     expect(missingFamilies).toEqual(["Nope Sans"]);
+  });
+});
+
+describe("fontMatcher", () => {
+  const fonts = fontMatcher(
+    new Map([
+      ["Archivo", ["Regular", "SemiBold", "Bold"]],
+      ["Archivo Black", ["Regular"]],
+      ["Geist Mono", ["Regular", "Medium"]],
+      ["Martian Mono", ["Thin", "Regular", "Bold"]],
+      ["Inter", ["Light", "Regular", "Medium", "Bold", "Italic", "Bold Italic"]],
+      ["Acme", ["Regular"]],
+      ["Narrow", ["Condensed Regular", "Condensed Bold"]],
+      ["Editorial", ["Roman", "Demi"]],
+    ]),
+  );
+
+  const run = (weight: number, italic = false) => ({ ...words("p", "x").runs[0], weight, italic });
+
+  test("finds the family of a font file named with its style or written without spaces", () => {
+    expect(fonts.family("Archivo SemiBold")).toBe("Archivo");
+    expect(fonts.family("Archivo Black")).toBe("Archivo Black");
+    expect(fonts.family("GeistMono")).toBe("Geist Mono");
+    expect(fonts.family("Martian Mono SemiExpanded")).toBe("Martian Mono");
+    expect(fonts.family("Inter Variable")).toBe("Inter");
+    expect(fonts.family("Archivo SemiBold Italic")).toBe("Archivo");
+    expect(fonts.family("Anthropic Sans Web Text")).toBeUndefined();
+    expect(fonts.family("Acme Sans")).toBeUndefined();
+  });
+
+  test("picks the face CSS would draw when the family lacks the asked one", () => {
+    expect(fonts.style(run(400, true), "Martian Mono")).toBe("Regular");
+    expect(fonts.style(run(500), "Archivo")).toBe("Regular");
+    expect(fonts.style(run(450), "Inter")).toBe("Medium");
+    expect(fonts.style(run(600), "Inter")).toBe("Bold");
+    expect(fonts.style(run(300), "Geist Mono")).toBe("Regular");
+    expect(fonts.style(run(700, true), "Inter")).toBe("Bold Italic");
+    expect(fonts.style(run(500, true), "Inter")).toBe("Italic");
+    expect(fonts.style(run(700), "Narrow")).toBe("Condensed Bold");
+    expect(fonts.style(run(400), "Editorial")).toBe("Roman");
+    expect(fonts.style(run(600), "Editorial")).toBe("Demi");
   });
 });
 

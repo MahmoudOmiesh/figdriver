@@ -35,11 +35,35 @@ function borderPaint(cs: CSSStyleDeclaration) {
   return { borderColor: cs[`border${side}Color`], borderStyle: cs[`border${side}Style`] };
 }
 
-function styleOf(cs: CSSStyleDeclaration, w: number, h: number): Style {
+const scales = new WeakMap<Element, number>();
+
+function scaleOf(e: Element): number {
+  const known = scales.get(e);
+
+  if (known !== undefined) return known;
+
+  const [a = 1, b = 0, c = 0, d = 1] =
+    /^matrix\(([^)]+)\)/.exec(getComputedStyle(e).transform)?.[1].split(",").map(Number) ?? [];
+
+  const scale = (Math.sqrt(Math.abs(a * d - b * c)) || 1) * (e.parentElement ? scaleOf(e.parentElement) : 1);
+
+  scales.set(e, scale);
+
+  return scale;
+}
+
+const zoomOf = (e: Element) => (e.currentCSSZoom ?? 1) * scaleOf(e);
+
+const zoomed = (css: string, zoom: number) =>
+  zoom === 1 ? css : css.replace(/(-?\d*\.?\d+)px/g, (_, n: string) => `${round(parseFloat(n) * zoom)}px`);
+
+function styleOf(cs: CSSStyleDeclaration, w: number, h: number, assetName: (url: string) => string, zoom = 1): Style {
+  const len = (v: string) => px(v) * zoom;
+
   const corner = (v: string) => {
     const [x, y = x] = v.split(" ");
 
-    return x.endsWith("%") ? Math.min(w * px(x), h * px(y)) / 100 : px(x);
+    return x.endsWith("%") ? Math.min(w * px(x), h * px(y)) / 100 : len(x);
   };
 
   return {
@@ -52,34 +76,68 @@ function styleOf(cs: CSSStyleDeclaration, w: number, h: number): Style {
     align: cs.alignItems,
     alignSelf: cs.alignSelf,
     flexGrow: cs.flexGrow,
-    gap: [px(cs.rowGap), px(cs.columnGap)],
-    pad: [px(cs.paddingTop), px(cs.paddingRight), px(cs.paddingBottom), px(cs.paddingLeft)],
-    margin: [px(cs.marginTop), px(cs.marginRight), px(cs.marginBottom), px(cs.marginLeft)],
-    maxWidth: cs.maxWidth,
-    gridCols: cs.gridTemplateColumns,
-    gridRows: cs.gridTemplateRows,
+    gap: [len(cs.rowGap), len(cs.columnGap)],
+    pad: [len(cs.paddingTop), len(cs.paddingRight), len(cs.paddingBottom), len(cs.paddingLeft)],
+    margin: [len(cs.marginTop), len(cs.marginRight), len(cs.marginBottom), len(cs.marginLeft)],
+    maxWidth: zoomed(cs.maxWidth, zoom),
+    gridCols: zoomed(cs.gridTemplateColumns, zoom),
+    gridRows: zoomed(cs.gridTemplateRows, zoom),
     textAlign: cs.textAlign,
     bg: cs.backgroundColor,
     bgImage: cs.backgroundImage,
-    bgSize: cs.backgroundSize,
-    bgPos: cs.backgroundPosition,
+    bgSize: zoomed(cs.backgroundSize, zoom),
+    bgPos: zoomed(cs.backgroundPosition, zoom),
     radius: [
       corner(cs.borderTopLeftRadius),
       corner(cs.borderTopRightRadius),
       corner(cs.borderBottomRightRadius),
       corner(cs.borderBottomLeftRadius),
     ],
-    border: [px(cs.borderTopWidth), px(cs.borderRightWidth), px(cs.borderBottomWidth), px(cs.borderLeftWidth)],
+    border: [len(cs.borderTopWidth), len(cs.borderRightWidth), len(cs.borderBottomWidth), len(cs.borderLeftWidth)],
     ...borderPaint(cs),
-    shadow: cs.boxShadow,
+    borderImage: cs.borderImageSource === "none" ? undefined : cs.borderImageSource,
+    shadow: zoomed(cs.boxShadow, zoom),
     opacity: px(cs.opacity),
     overflow: cs.overflow,
     transform: cs.transform,
-    backdrop: cs.backdropFilter,
+    backdrop: zoomed(cs.backdropFilter, zoom),
     objectFit: cs.objectFit,
-    filter: cs.filter === "none" ? undefined : cs.filter,
+    filter: cs.filter === "none" ? undefined : zoomed(cs.filter, zoom),
     mixBlendMode: cs.mixBlendMode === "normal" ? undefined : cs.mixBlendMode,
+    mask:
+      cs.maskImage === "none"
+        ? undefined
+        : {
+            image: cs.maskImage,
+            size: zoomed(cs.maskSize, zoom),
+            pos: zoomed(cs.maskPosition, zoom),
+            repeat: cs.maskRepeat,
+            clip: cs.maskClip,
+            origin: cs.maskOrigin,
+            composite: cs.maskComposite,
+            mode: cs.maskMode,
+            images: [...cs.maskImage.matchAll(BG_URL)].map(([, url]) => (inPage(url) ? "" : assetName(url))),
+          },
+    textWrap: /balance|pretty/.exec(cs.getPropertyValue("text-wrap-style"))?.[0],
   };
+}
+
+function sizeBeforeTransform(cs: CSSStyleDeclaration, zoom: number): [number, number] {
+  const frame =
+    cs.boxSizing === "border-box"
+      ? [0, 0]
+      : [
+          px(cs.paddingLeft) + px(cs.paddingRight) + px(cs.borderLeftWidth) + px(cs.borderRightWidth),
+          px(cs.paddingTop) + px(cs.paddingBottom) + px(cs.borderTopWidth) + px(cs.borderBottomWidth),
+        ];
+
+  return [round((px(cs.width) + frame[0]) * zoom), round((px(cs.height) + frame[1]) * zoom)];
+}
+
+function inPage(url: string) {
+  const u = new URL(url, location.href);
+
+  return !!u.hash && u.origin + u.pathname + u.search === location.origin + location.pathname + location.search;
 }
 
 const paints = (s: Style) =>
@@ -87,7 +145,8 @@ const paints = (s: Style) =>
   s.bgImage !== "none" ||
   s.border.some((b) => b > 0) ||
   s.shadow !== "none" ||
-  s.backdrop !== "none";
+  s.backdrop !== "none" ||
+  !!s.mask;
 
 const inlineStyle = (parent: Style): Style => ({
   ...parent,
@@ -100,71 +159,120 @@ const inlineStyle = (parent: Style): Style => ({
   bg: "rgba(0, 0, 0, 0)",
   bgImage: "none",
   border: [0, 0, 0, 0],
+  borderImage: undefined,
   shadow: "none",
   backdrop: "none",
   transform: "none",
   opacity: 1,
   filter: undefined,
   mixBlendMode: undefined,
+  mask: undefined,
+  textWrap: undefined,
 });
 
-function runOf(text: string, cs: CSSStyleDeclaration, at?: Element | null): Run {
-  const size = px(cs.fontSize);
+const normalLineHeights = new Map<string, number>();
+
+function normalLineHeight(cs: CSSStyleDeclaration) {
+  const font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  const known = normalLineHeights.get(font);
+
+  if (known !== undefined) return known;
+  const probe = document.body.appendChild(document.createElement("span"));
+  Object.assign(probe.style, { font, lineHeight: "normal", display: "inline-block", position: "absolute" });
+  probe.textContent = "x";
+  const height = probe.getBoundingClientRect().height / zoomOf(document.body);
+  probe.remove();
+  normalLineHeights.set(font, height);
+
+  return height;
+}
+
+type FontProbes = Map<string, { el: Element; length: number }>;
+
+function runOf(text: string, cs: CSSStyleDeclaration, at: Element | null | undefined, fontProbes: FontProbes): Run {
+  const zoom = at ? zoomOf(at) : 1;
+  const size = round(px(cs.fontSize) * zoom);
   const link = at?.closest("a[href]");
+  const fontFamily = cs.fontFamily.trim() || undefined;
+
+  if (fontFamily && at && text.trim().length > (fontProbes.get(fontFamily)?.length ?? 0))
+    fontProbes.set(fontFamily, { el: at, length: text.trim().length });
 
   return {
     text,
     size,
     weight: px(cs.fontWeight),
-    lineHeight: px(cs.lineHeight) || round(size * 1.2),
-    letterSpacing: px(cs.letterSpacing),
+    lineHeight:
+      round((cs.lineHeight === "normal" ? normalLineHeight(cs) : px(cs.lineHeight)) * zoom) || round(size * 1.2),
+    letterSpacing: round(px(cs.letterSpacing) * zoom),
     color: cs.color,
     upper: cs.textTransform === "uppercase",
     underline: cs.textDecorationLine.includes("underline"),
     italic: cs.fontStyle === "italic",
-    fontFamily:
-      cs.fontFamily
-        .split(",")[0]
-        .trim()
-        .replace(/^["']|["']$/g, "") || undefined,
+    fontFamily,
     strike: cs.textDecorationLine.includes("line-through") || undefined,
     href: link instanceof HTMLAnchorElement && link.href ? link.href : undefined,
   };
 }
 
-function hasPseudoText(cs: CSSStyleDeclaration) {
-  if (cs.display === "none") return false;
+function pseudoText(cs: CSSStyleDeclaration) {
+  if (cs.display === "none") return;
   const raw = cs.content.trim();
 
-  if (raw.length < 2) return false;
+  if (raw.length < 2) return;
   const quote = raw[0];
 
-  if ((quote !== '"' && quote !== "'") || raw[raw.length - 1] !== quote) return false;
+  if ((quote !== '"' && quote !== "'") || raw[raw.length - 1] !== quote) return;
+  const text = raw.slice(1, -1).replace(/\\(.)/g, "$1");
 
-  return raw.slice(1, -1).replace(/\\(.)/g, "$1").trim().length > 0;
+  return text.trim() ? text : undefined;
 }
 
-function pseudoOf(cs: CSSStyleDeclaration, which: Pseudo["which"], box: Box, host: Style): Pseudo | undefined {
+function inlinePseudoRun(e: Element, which: Pseudo["which"], fontProbes: FontProbes) {
+  const cs = getComputedStyle(e, `::${which}`);
+  const text = cs.display === "inline" && cs.visibility !== "hidden" && px(cs.opacity) > 0 && pseudoText(cs);
+
+  return text ? runOf(text, cs, e, fontProbes) : undefined;
+}
+
+function pseudoOf(
+  cs: CSSStyleDeclaration,
+  which: Pseudo["which"],
+  box: Box,
+  host: Style,
+  hostEl: Element,
+  assetName: (url: string) => string,
+  fontProbes: FontProbes,
+): Pseudo | undefined {
   if (cs.content === "none" || cs.content === "normal" || cs.display === "none") return;
   const m = cs.transform.match(/^matrix\(([^,]+), [^,]+, [^,]+, ([^,]+),/);
 
   if (m && (px(m[1]) === 0 || px(m[2]) === 0)) return;
-  const [w, h] = [px(cs.width), px(cs.height)];
-  const style = styleOf(cs, w, h);
-
-  if (!paints(style) || !w || !h) return;
+  const zoom = zoomOf(hostEl);
+  const [w, h] = [px(cs.width) * zoom, px(cs.height) * zoom];
+  const style = styleOf(cs, w, h, assetName, zoom);
   const flow = cs.position === "static" || cs.position === "relative";
+  const text = flow ? undefined : pseudoText(cs);
+
+  if ((!paints(style) && !text) || !w || !h) return;
   const [x, y, bw, bh] = box;
   const [pt, pr, pb, pl] = host.pad.map((p, i) => p + host.border[i]);
   const row = !host.display.includes("flex") || !host.flexDirection.startsWith("column");
   const centered = host.align === "center";
   let at: [number, number];
 
-  if (!flow) at = [x + host.border[3] + px(cs.left), y + host.border[0] + px(cs.top)];
+  if (!flow) at = [x + host.border[3] + px(cs.left) * zoom, y + host.border[0] + px(cs.top) * zoom];
   else if (which === "before") at = [x + pl, centered && row ? y + pt + (bh - pt - pb - h) / 2 : y + pt];
   else at = row ? [x + bw - pr - w, centered ? y + pt + (bh - pt - pb - h) / 2 : y + pt] : [x + pl, y + bh - pb - h];
 
-  return { which, flow, style, box: [round(at[0]), round(at[1]), w, h] };
+  return {
+    which,
+    flow,
+    style,
+    box: [round(at[0]), round(at[1]), round(w), round(h)],
+    bgImages: collectBgImages(style.bgImage, assetName),
+    text: text ? runOf(text, cs, hostEl, fontProbes) : undefined,
+  };
 }
 
 const isPicture = (e: Element) =>
@@ -180,7 +288,7 @@ function isTextLeaf(e: Element): boolean {
   const layout = /flex|grid/.test(getComputedStyle(e).display);
 
   return [...e.childNodes].every((c) => {
-    if (c.nodeType === Node.TEXT_NODE) return true;
+    if (c.nodeType !== Node.ELEMENT_NODE) return true;
 
     if (!(c instanceof HTMLElement) || isPicture(c)) return false;
 
@@ -191,11 +299,11 @@ function isTextLeaf(e: Element): boolean {
 
     if (layout || !(cs.display === "inline" || cs.display === "contents" || PHRASING.test(c.tagName))) return false;
 
-    return !paints(styleOf(cs, 0, 0)) && cs.paddingLeft === "0px" && cs.paddingTop === "0px" && isTextLeaf(c);
+    return !paints(styleOf(cs, 0, 0, String)) && cs.paddingLeft === "0px" && cs.paddingTop === "0px" && isTextLeaf(c);
   });
 }
 
-function runsOf(e: Element): Run[] {
+function runsOf(e: Element, fontProbes: FontProbes): Run[] {
   const out: Run[] = [];
 
   const push = (r: Run) => {
@@ -209,11 +317,20 @@ function runsOf(e: Element): Run[] {
     if (text) out.push({ ...r, text });
   };
 
+  const inside = (n: Element) => {
+    const [before, after] = [inlinePseudoRun(n, "before", fontProbes), inlinePseudoRun(n, "after", fontProbes)];
+
+    if (before) push(before);
+    n.childNodes.forEach(walk);
+
+    if (after) push(after);
+  };
+
   const walk = (n: Node) => {
     if (n.nodeType === Node.TEXT_NODE) {
       const text = (n.textContent ?? "").replace(/\s+/g, " ");
 
-      if (text) push(runOf(text, getComputedStyle(n.parentElement!), n.parentElement));
+      if (text) push(runOf(text, getComputedStyle(n.parentElement!), n.parentElement, fontProbes));
     } else if (n instanceof HTMLElement) {
       const cs = getComputedStyle(n);
 
@@ -222,11 +339,11 @@ function runsOf(e: Element): Run[] {
 
       if (block && out.length) push({ ...out[out.length - 1], text: "\n" });
 
-      if (n.tagName !== "BR") n.childNodes.forEach(walk);
+      if (n.tagName !== "BR") inside(n);
     }
   };
 
-  e.childNodes.forEach(walk);
+  inside(e);
 
   if (!out.length) return [];
   const last = out[out.length - 1];
@@ -235,7 +352,52 @@ function runsOf(e: Element): Run[] {
   return out.filter((r) => r.text);
 }
 
-function textChild(t: Text, parent: Style, cs: CSSStyleDeclaration): El {
+function linesOf(e: Element): Box {
+  const lines: DOMRect[] = [];
+  const texts = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+
+  for (let t = texts.nextNode(); t; t = texts.nextNode()) {
+    const parent = t.parentElement;
+
+    if (!parent || !isVisible(parent, getComputedStyle(parent))) continue;
+    const range = document.createRange();
+    range.selectNodeContents(t);
+    lines.push(...[...range.getClientRects()].filter((r) => r.width && r.height));
+  }
+
+  if (!lines.length) {
+    const range = document.createRange();
+    range.selectNodeContents(e);
+    const rect = range.getBoundingClientRect();
+
+    return boxOf(rect.width ? rect : e.getBoundingClientRect());
+  }
+
+  const [left, top] = [Math.min(...lines.map((r) => r.left)), Math.min(...lines.map((r) => r.top))];
+  const [right, bottom] = [Math.max(...lines.map((r) => r.right)), Math.max(...lines.map((r) => r.bottom))];
+
+  return boxOf(new DOMRect(left, top, right - left, bottom - top));
+}
+
+function renderedText(t: Text) {
+  const raw = t.textContent ?? "";
+  const lead = /^\s*/.exec(raw)?.[0].length ?? 0;
+  const trail = /\s*$/.exec(raw)?.[0].length ?? 0;
+
+  const shown = (from: number, to: number) => {
+    const range = document.createRange();
+    range.setStart(t, from);
+    range.setEnd(t, to);
+
+    return from < to && range.getBoundingClientRect().width > 0;
+  };
+
+  const text = raw.trim().replace(/\s+/g, " ");
+
+  return `${shown(0, lead) ? " " : ""}${text}${shown(raw.length - trail, raw.length) ? " " : ""}`;
+}
+
+function textChild(t: Text, parent: Style, cs: CSSStyleDeclaration, fontProbes: FontProbes): El {
   const range = document.createRange();
   range.selectNodeContents(t);
   const box = boxOf(range.getBoundingClientRect());
@@ -247,7 +409,7 @@ function textChild(t: Text, parent: Style, cs: CSSStyleDeclaration): El {
     box,
     content: box,
     style: inlineStyle(parent),
-    runs: [runOf((t.textContent ?? "").trim().replace(/\s+/g, " "), cs, t.parentElement)],
+    runs: [runOf(renderedText(t), cs, t.parentElement, fontProbes)],
   };
 }
 
@@ -256,14 +418,16 @@ function measureFieldText(
   box: Box,
   style: Style,
   cs: CSSStyleDeclaration,
+  fontProbes: FontProbes,
 ): El[] {
   const shown = e.value ? (e.type === "password" ? "•".repeat(e.value.length) : e.value) : e.placeholder;
 
   if (!shown) return [];
   const runCs = e.value ? cs : getComputedStyle(e, "::placeholder");
-  const run = runOf(shown, runCs, e);
-  const left = px(cs.paddingLeft) + px(cs.borderLeftWidth);
-  const right = px(cs.paddingRight) + px(cs.borderRightWidth);
+  const run = runOf(shown, runCs, e, fontProbes);
+  const zoom = zoomOf(e);
+  const left = (px(cs.paddingLeft) + px(cs.borderLeftWidth)) * zoom;
+  const right = (px(cs.paddingRight) + px(cs.borderRightWidth)) * zoom;
   const width = box[2] - left - right;
 
   let content: Box = [
@@ -279,18 +443,18 @@ function measureFieldText(
       position: "absolute",
       visibility: "hidden",
       whiteSpace: "pre-wrap",
-      width: `${width}px`,
+      width: `${width / zoom}px`,
       font: runCs.font,
       lineHeight: runCs.lineHeight,
       letterSpacing: runCs.letterSpacing,
     });
     mirror.textContent = shown;
     document.body.append(mirror);
-    const height = mirror.getBoundingClientRect().height;
+    const height = mirror.getBoundingClientRect().height * zoom;
     mirror.remove();
     content = [
       round(box[0] + left),
-      round(box[1] + px(cs.paddingTop) + px(cs.borderTopWidth)),
+      round(box[1] + (px(cs.paddingTop) + px(cs.borderTopWidth)) * zoom),
       round(width),
       round(height),
     ];
@@ -306,14 +470,78 @@ function serializeSvg(e: SVGSVGElement, box: Box, cs: CSSStyleDeclaration) {
   clone.setAttribute("height", String(box[3]));
   const sources = e.querySelectorAll("*");
   clone.querySelectorAll("*").forEach((c, i) => {
-    const ccs = getComputedStyle(sources[i]);
+    const source = sources[i];
+    const ccs = getComputedStyle(source);
 
     for (const a of ["stroke", "fill"] as const) {
-      if (c.getAttribute(a) === "currentColor" || c.getAttribute(a) == null) c.setAttribute(a, ccs[a]);
+      if (!ccs[a].startsWith("url(") || c.getAttribute(a) == null) c.setAttribute(a, ccs[a]);
+    }
+
+    if (ccs.opacity !== "1") c.setAttribute("opacity", ccs.opacity);
+
+    if (ccs.visibility === "hidden") c.setAttribute("visibility", "hidden");
+
+    if (ccs.transform !== "none" && source instanceof SVGGraphicsElement) {
+      const bbox = ccs.transformBox === "fill-box" ? source.getBBox() : { x: 0, y: 0 };
+      const [ox, oy] = ccs.transformOrigin.split(" ").map(px);
+      const [x, y] = [bbox.x + ox, bbox.y + oy];
+      c.setAttribute("transform", `translate(${x} ${y}) ${ccs.transform} translate(${-x} ${-y})`);
     }
   });
+  clone.querySelectorAll("foreignObject").forEach((f) => f.remove());
+  const uses = [...e.querySelectorAll("use")];
+  clone.querySelectorAll("use").forEach((c, i) => inlineUse(c, uses[i]));
 
   return clone.outerHTML.replace(/currentColor/g, cs.color);
+}
+
+const USE_GEOMETRY = new Set(["href", "xlink:href", "x", "y", "width", "height"]);
+const VIEWPORT_ATTRS = new Set(["id", "viewBox", "preserveAspectRatio", "x", "y", "width", "height"]);
+
+function inlineUse(target: SVGUseElement, source: SVGUseElement, depth = 0) {
+  const id = (source.getAttribute("href") ?? source.getAttribute("xlink:href"))?.match(/^#(.+)/)?.[1];
+  // SAFETY: an element's root node is its document or the shadow root holding it.
+  const ref = id && (source.getRootNode() as Document | ShadowRoot).getElementById(id);
+
+  if (!(ref instanceof SVGElement) || depth > 8) return;
+  const ns = "http://www.w3.org/2000/svg";
+  const viewport = ref instanceof SVGSymbolElement || ref instanceof SVGSVGElement;
+  const wrapper = document.createElementNS(ns, viewport ? "svg" : "g");
+
+  for (const { name, value } of target.attributes) if (!USE_GEOMETRY.has(name)) wrapper.setAttribute(name, value);
+  const [x, y] = ["x", "y"].map((a) => source.getAttribute(a) ?? "0");
+
+  if (viewport) {
+    for (const a of ["viewBox", "preserveAspectRatio"]) {
+      const v = ref.getAttribute(a);
+
+      if (v) wrapper.setAttribute(a, v);
+    }
+
+    wrapper.setAttribute("x", x);
+    wrapper.setAttribute("y", y);
+
+    for (const a of ["width", "height"])
+      wrapper.setAttribute(a, source.getAttribute(a) ?? ref.getAttribute(a) ?? "100%");
+  } else if (x !== "0" || y !== "0") wrapper.setAttribute("transform", `translate(${x} ${y})`);
+
+  const color = getComputedStyle(source).color;
+  const content = (viewport ? [...ref.childNodes] : [ref]).map((n) => n.cloneNode(true));
+
+  if (viewport) {
+    const paint = document.createElementNS(ns, "g");
+
+    for (const { name, value } of ref.attributes) if (!VIEWPORT_ATTRS.has(name)) paint.setAttribute(name, value);
+    paint.append(...content);
+    wrapper.append(paint);
+  } else wrapper.append(...content);
+
+  for (const c of wrapper.querySelectorAll("*"))
+    for (const a of ["fill", "stroke"]) if (c.getAttribute(a) === "currentColor") c.setAttribute(a, color);
+
+  const sources = [ref, ...ref.querySelectorAll("use")].filter((n) => n instanceof SVGUseElement);
+  wrapper.querySelectorAll("use").forEach((c, i) => inlineUse(c, sources[i], depth + 1));
+  target.replaceWith(wrapper);
 }
 
 const settled = (e: HTMLElement, ready: string) =>
@@ -456,8 +684,53 @@ async function fetchAssets(sources: Map<string, Source>, deferBlank = false) {
   return { assets, bytes, skipped };
 }
 
+const raf = requestAnimationFrame.bind(window);
+const heldFrames: FrameRequestCallback[] = [];
+const paused: Animation[] = [];
+const FROZEN = Symbol.for("figdriver.frozen");
+const holdResize = (e: Event) => e.stopImmediatePropagation();
+let frozen = false;
+let markRead = () => {};
+const read = new Promise<void>((done) => (markRead = done));
+let fetchAfterShot = () => {};
+const shot = new Promise<void>((done) => (fetchAfterShot = done));
+
+async function holdAnimations() {
+  const running = () => document.getAnimations().filter((a) => a.playState === "running");
+  const ending = running().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity);
+  await Promise.race([
+    Promise.allSettled(ending.map((a) => a.finished)),
+    new Promise((done) => setTimeout(done, 5000)),
+  ]);
+  paused.push(...running());
+
+  for (const a of paused) a.pause();
+}
+
+function freezeMotion() {
+  if (frozen) return;
+  frozen = true;
+  window.requestAnimationFrame = (frame) => heldFrames.push(frame);
+  Reflect.set(window, FROZEN, true);
+  addEventListener("resize", holdResize, true);
+}
+
+function thawMotion() {
+  if (frozen) {
+    frozen = false;
+    removeEventListener("resize", holdResize, true);
+    Reflect.set(window, FROZEN, false);
+    window.requestAnimationFrame = raf;
+    heldFrames.splice(0).forEach(raf);
+  }
+
+  for (const a of paused.splice(0)) a.play();
+}
+
 async function capture(): Promise<Capture> {
   await waitForPageMedia();
+  await holdAnimations();
+  freezeMotion();
   const tokens = collectRootTokens();
   const themes = collectThemes();
   const sources = new Map<string, Source>();
@@ -465,6 +738,7 @@ async function capture(): Promise<Capture> {
   const namedVideos = new Map<string | Element, string>();
   const clipForStill = new Map<string, string>();
   const takenAssetNames = new Set<string>();
+  const fontProbes: FontProbes = new Map();
 
   const nameOf = (key: string | Element, slug: string, source: Source, into = sources, registry = named) => {
     const known = registry.get(key);
@@ -526,8 +800,9 @@ async function capture(): Promise<Capture> {
     const cs = getComputedStyle(e);
 
     if (!isVisible(e, cs)) return;
+    const zoom = zoomOf(e);
     const box = boxOf(e.getBoundingClientRect());
-    const style = styleOf(cs, box[2], box[3]);
+    const style = styleOf(cs, box[2], box[3], assetName, zoom);
 
     const base = {
       tag: e.tagName.toLowerCase(),
@@ -535,41 +810,70 @@ async function capture(): Promise<Capture> {
       box,
       style,
       label: e.getAttribute("aria-label") ?? e.getAttribute("alt") ?? undefined,
+      size: /^matrix\([^,]+, (?!0,)/.test(cs.transform) ? sizeBeforeTransform(cs, zoom) : undefined,
     };
 
     if (isPicture(e)) return { ...base, kind: "image", ...pictureOf(e, selectorOf(base)) };
 
-    if (e instanceof SVGSVGElement) return { ...base, kind: "svg", svg: serializeSvg(e, box, cs) };
+    if (e instanceof SVGSVGElement) {
+      const svg = serializeSvg(e, box, cs);
+      const embedded = [...e.querySelectorAll("foreignObject")];
+
+      if (!embedded.length) return { ...base, kind: "svg", svg };
+      const absolute = (c: El): El => ({ ...c, style: { ...c.style, position: "absolute" } });
+      const html = embedded.flatMap((fo) => [...fo.children].flatMap((c) => captureElement(c) ?? []));
+      const drawn = [...e.children].some((c) => !/^(foreignObject|defs|title|desc|style)$/.test(c.tagName));
+      const drawing: El = { ...base, kind: "svg", style: inlineStyle(style), svg };
+
+      return {
+        ...base,
+        kind: "frame",
+        children: [...(drawn ? [drawing] : []), ...html].map(absolute),
+        pseudos: [],
+        bgImages: [],
+      };
+    }
 
     if (e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement) {
-      return { ...base, kind: "frame", children: measureFieldText(e, box, style, cs), pseudos: [], bgImages: [] };
+      return {
+        ...base,
+        kind: "frame",
+        children: measureFieldText(e, box, style, cs, fontProbes),
+        pseudos: [],
+        bgImages: [],
+      };
     }
 
     const pseudoStyles = (["before", "after"] as const).map((w) => [w, getComputedStyle(e, `::${w}`)] as const);
+    const ownText = pseudoStyles.some(([, pcs]) => pcs.display === "inline" && pseudoText(pcs));
+    const textual = (e.textContent?.trim() || ownText) && isTextLeaf(e);
 
     if (recordNotes) {
       for (const [w, pcs] of pseudoStyles) {
-        if (hasPseudoText(pcs)) pseudoTextHosts.add(`${selectorOf(base)}::${w}`);
+        if (pseudoText(pcs) && /static|relative/.test(pcs.position) && !(textual && pcs.display === "inline"))
+          pseudoTextHosts.add(`${selectorOf(base)}::${w}`);
       }
     }
 
-    const pseudos = pseudoStyles.flatMap(([w, pcs]) => pseudoOf(pcs, w, box, style) ?? []);
+    const pseudos = pseudoStyles.flatMap(([w, pcs]) => pseudoOf(pcs, w, box, style, e, assetName, fontProbes) ?? []);
 
-    if (e.textContent?.trim() && isTextLeaf(e)) {
-      const bare = !paints(style) && !pseudos.length && style.pad.every((p) => p === 0);
+    if (textual) {
+      const bare =
+        !/flex|grid/.test(style.display) && !paints(style) && !pseudos.length && style.pad.every((p) => p === 0);
 
-      const hasMixedInlineText = [...e.childNodes].some(
-        (c) =>
-          (c.nodeType === Node.TEXT_NODE && c.textContent?.trim()) || (c instanceof HTMLElement && c.tagName === "BR"),
-      );
+      const hasMixedInlineText =
+        ownText ||
+        [...e.childNodes].some(
+          (c) =>
+            (c.nodeType === Node.TEXT_NODE && c.textContent?.trim()) ||
+            (c instanceof HTMLElement && c.tagName === "BR"),
+        );
 
       if (bare || hasMixedInlineText) {
-        const runs = runsOf(e);
+        const runs = runsOf(e, fontProbes);
 
         if (runs.length) {
-          const range = document.createRange();
-          range.selectNodeContents(e);
-          const content = boxOf(range.getBoundingClientRect());
+          const content = linesOf(e);
 
           if (bare) return { ...base, kind: "text", runs, content };
 
@@ -609,7 +913,8 @@ async function capture(): Promise<Capture> {
           const k = captureElement(c);
 
           if (k) children.push(k);
-        } else if (c instanceof Text && c.textContent?.trim()) children.push(textChild(c, parentStyle, parentCs));
+        } else if (c instanceof Text && c.textContent?.trim())
+          children.push(textChild(c, parentStyle, parentCs, fontProbes));
       }
     };
 
@@ -621,6 +926,8 @@ async function capture(): Promise<Capture> {
   const root = captureElement(document.body)!;
   recordNotes = false;
   recordVars(root, Object.keys(tokens), () => captureElement(document.body)!);
+  markRead();
+  await shot;
   const { assets, bytes, skipped } = await fetchAssets(sources, true);
 
   for (const [video, still] of clipForStill) if (!assets[still] && !clips.has(still)) clips.delete(video);
@@ -636,11 +943,14 @@ async function capture(): Promise<Capture> {
 
   const notes = pseudoTextHosts.size
     ? [
-        `Pseudo-element text content is dropped (put the text in a real element instead): ${truncateList([...pseudoTextHosts], 8)}`,
+        `Pseudo-element text outside a line of text is dropped (make it inline, position it absolutely, or put the text in a real element instead): ${truncateList([...pseudoTextHosts], 8)}`,
       ]
     : [];
 
-  return { snapshot, bytes, skipped, notes, hasClips: clips.size > 0 };
+  const fonts = [...fontProbes.keys()];
+  Object.assign(globalThis, { designFontProbes: fonts.map((f) => fontProbes.get(f)!.el) });
+
+  return { snapshot, bytes, skipped, notes, hasClips: clips.size > 0, fonts };
 }
 
 function recordVars(root: El, names: string[], walk: () => El) {
@@ -763,7 +1073,7 @@ async function frameOf(e: HTMLCanvasElement | HTMLVideoElement) {
 
   await new Promise<void>((done) => {
     const timer = setTimeout(draw, 1000);
-    const frame = requestAnimationFrame(draw);
+    const frame = raf(draw);
 
     function draw() {
       clearTimeout(timer);
@@ -876,7 +1186,7 @@ async function clipOf(c: HTMLCanvasElement): Promise<Raster | undefined> {
     context.fillStyle = backdrop;
     context.fillRect(0, 0, c.width, c.height);
     context.drawImage(c, 0, 0);
-    requestAnimationFrame(draw);
+    raf(draw);
   };
 
   draw();
@@ -947,4 +1257,18 @@ async function imageOf(url: string) {
   }
 }
 
-Object.assign(globalThis, { designCapture: capture(), designClips: () => fetchAssets(clips) });
+Object.assign(globalThis, {
+  designCapture: capture(),
+  designRead: read,
+  designShot: () => fetchAfterShot(),
+  designClips: () => {
+    thawMotion();
+
+    return fetchAssets(clips);
+  },
+  designResume: () => {
+    fetchAfterShot();
+    thawMotion();
+    Reflect.deleteProperty(globalThis, "designFontProbes");
+  },
+});

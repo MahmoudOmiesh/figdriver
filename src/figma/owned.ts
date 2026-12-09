@@ -8,6 +8,7 @@ export const KEYS = {
   fingerprint: "fingerprint",
   layers: "layerFingerprints",
   flow: "flow",
+  artwork: "artwork",
 } as const;
 
 type Holder = Pick<BaseNode, "getSharedPluginData" | "setSharedPluginData">;

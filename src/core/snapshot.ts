@@ -1,5 +1,5 @@
 import { splitTop } from "./css";
-import type { El, FrameEl, TextEl } from "./types";
+import type { El, FrameEl, Style, TextEl } from "./types";
 
 export type {
   Asset,
@@ -21,6 +21,7 @@ export type {
 export const round = (v: number) => Math.round(v * 100) / 100;
 export const BLOCK_LEVEL = /^(block|flex|grid|table|list-item|flow-root)$/;
 export const selectorOf = (el: Pick<El, "tag" | "cls">) => el.tag + el.cls.map((c) => `.${c}`).join("");
+export const ownSize = (el: El): [number, number] => el.size ?? [el.box[2], el.box[3]];
 export const textOf = (el: TextEl) => el.runs.map((r) => r.text).join("");
 
 export const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
@@ -45,6 +46,10 @@ export function walk(
 export function withoutImages(e: FrameEl, missing: (name: string) => boolean): FrameEl;
 export function withoutImages(e: El, missing: (name: string) => boolean): El;
 export function withoutImages(e: El, missing: (name: string) => boolean): El {
+  return withoutMissingMask(withoutMissing(e, missing), missing);
+}
+
+function withoutMissing(e: El, missing: (name: string) => boolean): El {
   if (e.kind === "image") {
     if (!missing(e.image)) return e.video && missing(e.video) ? { ...e, video: undefined } : e;
 
@@ -52,6 +57,7 @@ export function withoutImages(e: El, missing: (name: string) => boolean): El {
       tag: e.tag,
       cls: e.cls,
       box: e.box,
+      size: e.size,
       style: e.style,
       label: e.label,
       vars: e.vars,
@@ -63,11 +69,24 @@ export function withoutImages(e: El, missing: (name: string) => boolean): El {
   }
 
   if (e.kind !== "frame") return e;
-  const children = e.children.map((c) => withoutImages(c, missing));
 
-  if (!e.bgImages.some(missing)) return { ...e, children };
+  return {
+    ...withoutBgImages(e, missing),
+    children: e.children.map((c) => withoutImages(c, missing)),
+    pseudos: e.pseudos.map((p) => withoutBgImages(withoutMissingMask(p, missing), missing)),
+  };
+}
+
+const withoutMissingMask = <T extends { style: Style }>(e: T, missing: (name: string) => boolean): T =>
+  e.style.mask?.images.some((name) => name !== "" && missing(name))
+    ? { ...e, style: { ...e.style, mask: undefined } }
+    : e;
+
+function withoutBgImages<T extends { style: Style; bgImages?: string[] }>(e: T, missing: (name: string) => boolean): T {
+  if (!e.bgImages?.some(missing)) return e;
+  const { bgImages } = e;
   let url = 0;
-  const keep = splitTop(e.style.bgImage).map((layer) => !layer.startsWith("url(") || !missing(e.bgImages[url++]));
+  const keep = splitTop(e.style.bgImage).map((layer) => !layer.startsWith("url(") || !missing(bgImages[url++]));
 
   const pick = (list: string, fallback: string) => {
     const items = splitTop(list);
@@ -82,7 +101,7 @@ export function withoutImages(e: El, missing: (name: string) => boolean): El {
     bgPos: pick(e.style.bgPos, "0% 0%"),
   };
 
-  return { ...e, children, style, bgImages: e.bgImages.filter((n) => !missing(n)) };
+  return { ...e, style, bgImages: bgImages.filter((n) => !missing(n)) };
 }
 
 export type TextTarget = { replace?: string | RegExp; range?: [number, number] };

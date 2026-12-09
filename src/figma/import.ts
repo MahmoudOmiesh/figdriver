@@ -1,18 +1,27 @@
-import { approximations, hexOf } from "../core/css";
-import { fontStyle, foundationsOf, runKey, strokeWidth, svgColor, typeKey } from "../core/foundations";
-import { layerOrder, layoutOf, normalize, type Layout, type Parent, type Place } from "../core/layout";
+import { approximations, blendModeOf, hexOf, maskOf } from "../core/css";
+import { fontMatcher, foundationsOf, runKey, strokeWidth, svgColor, typeKey } from "../core/foundations";
+import {
+  isAbsolute,
+  layerOrder,
+  layoutOf,
+  linesCut,
+  normalize,
+  type Layout,
+  type Parent,
+  type Place,
+} from "../core/layout";
 import { nameOf, textName } from "../core/naming";
 import type { Imported, ImportSummary } from "../core/protocol";
 import { counterpart, optionalIn, reuseGap } from "../core/reuse";
 import {
   messageOf,
+  ownSize,
   selectorOf,
   textOf,
   walk,
   type El,
   type FrameEl,
   type ImageEl,
-  type Run,
   type SvgEl,
   type TextEl,
 } from "../core/snapshot";
@@ -56,21 +65,24 @@ const boxKey = ({ style: s, ...el }: El) =>
     s.border,
     s.borderColor,
     s.borderStyle,
+    s.borderImage,
     s.radius,
     s.opacity,
     s.shadow,
     s.backdrop,
     s.filter,
+    s.mask,
     s.mixBlendMode,
     el.vars,
   ]);
 
 function size(node: FrameNode | ComponentNode | InstanceNode | RectangleNode, el: El, w: Place["w"], h: Place["h"]) {
+  const [width, height] = ownSize(el);
   node.layoutSizingHorizontal = w;
   node.layoutSizingVertical = h;
 
   if (w === "FIXED" || h === "FIXED")
-    node.resize(w === "FIXED" ? el.box[2] : node.width, h === "FIXED" ? el.box[3] : node.height);
+    node.resize(w === "FIXED" ? width : node.width, h === "FIXED" ? height : node.height);
 }
 
 function place(node: Built, el: El, layout: Layout) {
@@ -88,6 +100,13 @@ function place(node: Built, el: El, layout: Layout) {
       node.textAutoResize = "HEIGHT";
 
       if (p.w === "FILL") node.layoutSizingHorizontal = "FILL";
+    }
+
+    const lines = el.kind === "text" && linesCut(el);
+
+    if (lines) {
+      node.textTruncation = "ENDING";
+      node.maxLines = lines;
     }
   } else size(node, el, p.w, p.h);
 
@@ -453,22 +472,16 @@ function buildImportSummary(
 }
 
 async function loadFontMatcher() {
-  const styles = new Map<string, string[]>();
+  const fonts = new Map<string, string[]>();
 
   for (const { fontName } of await figma.listAvailableFontsAsync()) {
-    const list = styles.get(fontName.family);
+    const list = fonts.get(fontName.family);
 
     if (list) list.push(fontName.style);
-    else styles.set(fontName.family, [fontName.style]);
+    else fonts.set(fontName.family, [fontName.style]);
   }
 
-  const squash = (s: string) => s.replace(/\s/g, "").toLowerCase();
-
-  return {
-    styleOf: (r: Run, family: string) =>
-      styles.get(family)?.find((s) => squash(s) === squash(fontStyle(r))) ?? fontStyle(r),
-    available: (family: string) => styles.has(family),
-  };
+  return fontMatcher(fonts);
 }
 
 async function importInto(
@@ -483,7 +496,7 @@ async function importInto(
   const warnings = new Set(rules.warnings);
   const font = spec.font ?? "Inter";
   const fonts = await loadFontMatcher();
-  const foundations = foundationsOf(spec, root, font, fonts.styleOf, fonts.available);
+  const foundations = foundationsOf(spec, root, font, fonts.style, fonts.family);
 
   const fontNames = Object.values(foundations.theme.textStyles).map((t) => ({
     family: t.family ?? font,
@@ -560,10 +573,16 @@ async function importInto(
   }
 
   async function imageNode(el: ImageEl) {
-    const r = figma.createRectangle();
+    const [w, h] = ownSize(el);
+    const mask = maskOf(el.style, w, h);
+    const r = mask && "layers" in mask ? figma.createFrame() : figma.createRectangle();
     r.name = nameOf(el);
-    r.resize(el.box[2], el.box[3]);
+    r.resize(Math.max(w, 0.01), Math.max(h, 0.01));
     await kit.applyBox(r, el);
+
+    if (r.type === "FRAME") await kit.applyMask(r, el);
+    else if (mask && "problem" in mask)
+      warnings.add(`${selectorOf(el)}: its mask was left out, since ${mask.problem}.`);
 
     return r;
   }
@@ -572,13 +591,14 @@ async function importInto(
     const asComponent = el === scope.root && scope.component;
     const f = asComponent ? figma.createComponent() : figma.createFrame();
     f.name = nameOf(el);
-    f.resize(Math.max(el.box[2], 0.01), Math.max(el.box[3], 0.01));
+    const [w, h] = ownSize(el);
+    f.resize(Math.max(w, 0.01), Math.max(h, 0.01));
     await kit.applyBox(f, el);
-    f.clipsContent = /hidden|clip/.test(el.style.overflow);
+    f.clipsContent = /hidden|clip|auto|scroll/.test(el.style.overflow);
     const container = layout.container!;
     kit.applyContainer(f, container);
     size(f, el, "FIXED", "FIXED");
-    const self: Parent = { el, container, w: layout.place.w, h: layout.place.h };
+    const self: Parent = { el, container, flow: layout.flow, w: layout.place.w, h: layout.place.h };
     const nodes: SceneNode[] = [];
 
     for (const [i, c] of el.children.entries()) {
@@ -595,6 +615,8 @@ async function importInto(
     }
 
     reorderChildren(f, el.children, nodes);
+    await kit.applyMask(f, el);
+    await kit.castShadows(f, el);
 
     return f;
   }
@@ -618,6 +640,11 @@ async function importInto(
           : el.kind === "image"
             ? await imageNode(el)
             : await frameNode(el, layout, path, scope);
+
+    if (!assigned && el.style.mask && (node.type === "INSTANCE" || node.type === "TEXT"))
+      warnings.add(
+        `${selectorOf(el)}: its mask was left out, since it imports as ${node.type === "INSTANCE" ? "an icon instance" : "a text layer"}, and figdriver masks only frames.`,
+      );
 
     scope.paths.set(node.id, path);
 
@@ -689,10 +716,28 @@ async function importInto(
   }
 
   async function restyle(n: FrameNode | RectangleNode | InstanceNode, s: El, w: El) {
-    if (boxKey(s) !== boxKey(w)) await kit.applyBox(n, w);
+    if (boxKey(s) !== boxKey(w)) {
+      const bg =
+        s.style.mask && n.type !== "RECTANGLE"
+          ? n.children.find((c): c is RectangleNode => c.type === "RECTANGLE" && c.name === "Background")
+          : undefined;
+
+      if (bg) {
+        await kit.applyBox(bg, w);
+        bg.opacity = 1;
+        bg.blendMode = "NORMAL";
+        n.opacity = w.style.opacity;
+        n.blendMode = blendModeOf(w.style.mixBlendMode) ?? "PASS_THROUGH";
+      } else await kit.applyBox(n, w);
+    }
+
+    if (JSON.stringify(s.style.mask) !== JSON.stringify(w.style.mask))
+      warnings.add(
+        `${selectorOf(w)}: its mask differs from its component's, so the instance shows the component's mask.`,
+      );
 
     if (n.type !== "RECTANGLE" && s.style.overflow !== w.style.overflow)
-      n.clipsContent = /hidden|clip/.test(w.style.overflow);
+      n.clipsContent = /hidden|clip|auto|scroll/.test(w.style.overflow);
   }
 
   async function diff(owner: InstanceNode, n: SceneNode, s: El, w: El) {
@@ -828,7 +873,9 @@ async function importInto(
     page.fills = background;
     page.resize(width, spec.snapshot.viewport[1]);
 
-    for (const { el } of els) {
+    const ordered = [...els.filter(({ el }) => !isAbsolute(el)), ...els.filter(({ el }) => isAbsolute(el))];
+
+    for (const { el } of ordered) {
       const node = await instanceNode(el, assignments.get(el)!, undefined, [], {
         root: el,
         component: false,
@@ -841,7 +888,13 @@ async function importInto(
 
       if (under) write(node, "bg", hexOf(under.color));
       page.appendChild(node);
-      node.layoutSizingHorizontal = "FILL";
+
+      if (isAbsolute(el) && els.length > 1) {
+        node.layoutPositioning = "ABSOLUTE";
+        node.x = el.box[0] - root.box[0];
+        node.y = el.box[1] - root.box[1];
+        node.constraints = { horizontal: "STRETCH", vertical: "MIN" };
+      } else node.layoutSizingHorizontal = "FILL";
     }
 
     page.layoutSizingHorizontal = "FIXED";

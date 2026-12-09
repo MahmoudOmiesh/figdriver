@@ -3,7 +3,7 @@ import { normalize } from "../src/core/layout";
 import { childPairs, counterpart, reuseGap } from "../src/core/reuse";
 import type { El, FrameEl } from "../src/core/snapshot";
 import { assignRules, type ComponentRule } from "../src/core/spec";
-import { block, icon, page, words } from "./fixture";
+import { block, flex, icon, page, words } from "./fixture";
 
 const byClass = (cls: string) => (el: El) => el.cls.includes(cls);
 
@@ -36,11 +36,11 @@ function gaps(children: El[], components: ComponentRule[], rule = components[0])
 const sized = (el: FrameEl, w: number, h: number): FrameEl => ({ ...el, box: [0, 0, w, h] });
 
 const btn = (cls: string, label: string, pad = 8) =>
-  block(`a.${cls}`, [words("span", label)], { pad: [pad, pad, pad, pad] });
+  flex(`a.${cls}`, [words("span", label)], { pad: [pad, pad, pad, pad] });
 
 describe("reuseGap", () => {
   test("text, paints, corners and shadows differ freely, since the instance overrides them", () => {
-    const other = block("a.button", [words("span", "Learn more", { color: "rgb(255, 0, 0)" })], {
+    const other = flex("a.button", [words("span", "Learn more", { color: "rgb(255, 0, 0)" })], {
       pad: [8, 8, 8, 8],
       bg: "rgb(0, 0, 255)",
       radius: [12, 12, 12, 12],
@@ -63,8 +63,7 @@ describe("reuseGap", () => {
 
   test("another auto layout names each property that differs, and only those", () => {
     const row = (pad: number, justify = "flex-start", flexDirection = "row") =>
-      block("div.card", [words("span", "A"), words("span", "B")], {
-        display: "flex",
+      flex("div.card", [words("span", "A"), words("span", "B")], {
         flexDirection,
         pad: [pad, pad, pad, pad],
         justify,
@@ -100,7 +99,7 @@ describe("reuseGap", () => {
 
   test("an optional child a rule's booleans name may be left out, and nothing else may", () => {
     const badged = (...extra: El[]) =>
-      block("div.card", [words("h3.card__title", "Title"), ...extra], { display: "flex", flexDirection: "column" });
+      flex("div.card", [words("h3.card__title", "Title"), ...extra], { flexDirection: "column" });
 
     const optional: ComponentRule = { ...card, booleans: { Badge: (el) => el.cls.includes("card__badge") } };
     const badge = () => words("span.card__badge", "New");

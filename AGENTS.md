@@ -24,6 +24,7 @@ Run the CLI locally with `bun cli/main.ts <command>`. Update `README.md`, `skill
 - Run `bun run format` to auto-fix spacing and formatting, then `bun run check` before committing; fix remaining lint findings in code rather than disabling rules.
 - Unit tests cover pure `src/core/` invariants, CLI contracts, security boundaries, and protocol types. Keep Figma Plugin API nodes unmocked. Prove Figma behavior with `pin` and `e2e`.
 - Run `bun run gradients` after changing `src/core/color.ts` or `src/core/css.ts`.
+- Run `bun run geometry <design-dir>...` before and after changing `src/core/layout.ts`. It reports the containers whose inferred auto layout would misplace children; `-v` shows where.
 - Run `bun run smoke` after packaging, bundling, `index.d.ts`, or CLI export changes.
 - Before an engine refactor under `src/`, run `FIGDRIVER_FILE=<scratch> bun run pin out/before <design-dir>...`. Re-run into `out/after` and confirm `diff -r out/before out/after` shows only intended changes.
 - Run `FIGDRIVER_FILE=<scratch> bun run e2e` after changing `src/core/rerun.ts`, `src/figma/rerun.ts`, `src/figma/migrate.ts`, `src/figma/owned.ts`, `fingerprintOf` in `src/figma/review.ts`, or the write lock in `cli/cdp.ts`.

@@ -90,13 +90,18 @@ export async function auditOf(roots: SceneNode[], rules: AuditRules = "run"): Pr
     !n.findOne((d) => !ARTWORK.has(d.type) && !(d.type === "FRAME" && d.layoutMode === "NONE"));
 
   const inArtwork = (n: BaseNode) =>
-    hasAncestor(n, (p) => (p.type === "FRAME" || p.type === "COMPONENT") && isArtwork(p));
+    hasAncestor(
+      n,
+      (p) =>
+        ("isMask" in p && p.isMask) ||
+        ((p.type === "FRAME" || p.type === "COMPONENT") && (isArtwork(p) || !!read(p, "artwork"))),
+    );
 
   const frames = nodes.filter(
     (n): n is FrameNode | ComponentNode => (n.type === "FRAME" || n.type === "COMPONENT") && !inArtwork(n),
   );
 
-  const texts = nodes.filter((n): n is TextNode => n.type === "TEXT");
+  const texts = nodes.filter((n): n is TextNode => n.type === "TEXT" && !inArtwork(n));
   const instances = nodes.filter((n): n is InstanceNode => n.type === "INSTANCE");
   const mains = await Promise.all(instances.map((i) => i.getMainComponentAsync()));
 
@@ -123,6 +128,7 @@ export async function auditOf(roots: SceneNode[], rules: AuditRules = "run"): Pr
   const raw: { node: SceneNode; hex: string; opacity: number }[] = [];
 
   for (const n of nodes) {
+    if (hasAncestor(n, (p) => "isMask" in p && p.isMask)) continue;
     const fills = "fills" in n && !("fillStyleId" in n && n.fillStyleId) ? n.fills : [];
 
     for (const paints of [fills, "strokes" in n ? n.strokes : []] as const) {

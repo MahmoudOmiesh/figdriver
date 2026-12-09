@@ -60,6 +60,81 @@ const WEIGHTS = new Map([
 export const fontStyle = (r: Run) =>
   r.italic ? `${r.weight === 400 ? "" : `${WEIGHTS.get(r.weight)} `}Italic` : (WEIGHTS.get(r.weight) ?? "Regular");
 
+const squash = (s: string) => s.replace(/[\s_-]/g, "").toLowerCase();
+
+const WEIGHT_OF = new Map([
+  ...[...WEIGHTS].map(([w, name]) => [squash(name), w] as const),
+  ["", 400],
+  ["hairline", 100],
+  ["ultralight", 200],
+  ["normal", 400],
+  ["book", 400],
+  ["roman", 400],
+  ["demi", 600],
+  ["demibold", 600],
+  ["ultrabold", 800],
+  ["heavy", 900],
+]);
+
+const AXIS_NAME = /italic|oblique|variable|vf|(?:ultra|extra|semi)?(?:condensed|expanded)/g;
+
+const isStyleName = (name: string) => WEIGHT_OF.has(squash(name).replace(AXIS_NAME, ""));
+
+function faceOf(style: string, loose = false) {
+  const base = squash(style.replace(/italic|oblique/gi, ""));
+  const weight = WEIGHT_OF.get(loose ? base.replace(AXIS_NAME, "") : base);
+
+  return weight === undefined ? undefined : { weight, italic: /italic|oblique/i.test(style) };
+}
+
+function weightRank(want: number, have: number) {
+  if (want > 500) return have >= want ? have - want : 1000 + want - have;
+
+  if (want < 400) return have <= want ? want - have : 1000 + have - want;
+
+  if (have >= want && have <= 500) return have - want;
+
+  return have < want ? 1000 + want - have : 2000 + have;
+}
+
+export function fontMatcher(fonts: Map<string, string[]>) {
+  const bySquash = new Map([...fonts.keys()].map((f) => [squash(f), f]));
+  const find = (name: string) => (fonts.has(name) ? name : bySquash.get(squash(name)));
+
+  return {
+    family(name: string) {
+      const words = name.trim().split(/\s+/);
+
+      for (let n = words.length; n > 0; n--) {
+        if (n < words.length && !isStyleName(words.slice(n).join(""))) return;
+        const found = find(words.slice(0, n).join(" "));
+
+        if (found) return found;
+      }
+    },
+    style(r: Run, family: string) {
+      const styles = fonts.get(family) ?? [];
+
+      const pick = (loose: boolean) => {
+        const rank = (face: { weight: number; italic: boolean }) =>
+          (face.italic === r.italic ? 0 : 10_000) + weightRank(r.weight, face.weight);
+
+        let nearest: { style: string; rank: number } | undefined;
+
+        for (const style of styles) {
+          const face = faceOf(style, loose);
+
+          if (face && (!nearest || rank(face) < nearest.rank)) nearest = { style, rank: rank(face) };
+        }
+
+        return nearest?.style;
+      };
+
+      return pick(false) ?? pick(true) ?? styles[0] ?? fontStyle(r);
+    },
+  };
+}
+
 export const typeKey = (r: Run) =>
   [r.weight, r.size, r.lineHeight, r.letterSpacing, r.upper, r.italic, r.fontFamily ?? ""].join("|");
 
@@ -82,23 +157,27 @@ export const svgColor = (el: SvgEl) => svgPaint(el.svg, "stroke") ?? svgPaint(el
 
 export const viewBox = (el: SvgEl) => el.svg.match(/viewBox="([^"]+)"/)?.[1] ?? `0 0 ${el.box[2]} ${el.box[3]}`;
 
-const PAINT = / (?:fill|stroke)="([^"]*)"/g;
+const PAINT = / (fill|stroke)="([^"]*)"/g;
 
 export function isSimpleIcon(el: SvgEl) {
   if (el.box[2] > 64 || el.box[3] > 64 || /<(defs|linearGradient|radialGradient|text|image|filter)\b/.test(el.svg))
     return false;
   const paints = new Set<string>();
+  const painted = new Set<string>();
 
-  for (const [, value] of el.svg.matchAll(PAINT)) {
+  for (const [, attr, value] of el.svg.matchAll(PAINT)) {
     if (value === "none" || value === "transparent") continue;
     const c = parseColor(value);
 
     if (!c) return false;
 
-    if (c.a > 0) paints.add(`${hexOf(c)} ${c.a}`);
+    if (c.a > 0) {
+      paints.add(`${hexOf(c)} ${c.a}`);
+      painted.add(attr);
+    }
   }
 
-  return paints.size <= 1;
+  return paints.size === 1 && painted.size === 1;
 }
 
 export const filled = (el: SvgEl) => !svgPaint(el.svg, "stroke");
@@ -225,7 +304,7 @@ export function foundationsOf(
   root: El,
   font: string,
   styleOf: (r: Run, family: string) => string,
-  available: (family: string) => boolean = () => true,
+  familyIn: (family: string) => string | undefined = (family) => family,
 ) {
   const tokens = colorTokens(spec.snapshot.tokens);
   const { colors, colorAliases, cssNames, tokenFor, guessedAmong } = tokens;
@@ -235,7 +314,9 @@ export function foundationsOf(
   const familyOf = (r: Run) => {
     if (!r.fontFamily || r.fontFamily === main || r.fontFamily === font) return font;
 
-    if (available(r.fontFamily)) return r.fontFamily;
+    const found = familyIn(r.fontFamily);
+
+    if (found) return found;
     missingFamilies.add(r.fontFamily);
 
     return font;

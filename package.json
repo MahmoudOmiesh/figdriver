@@ -54,6 +54,7 @@
     "check": "bun run typecheck && oxlint && oxfmt --check && bun test",
     "gradients": "bun scripts/gradients.ts",
     "pin": "bun scripts/pin.ts",
+    "geometry": "bun scripts/geometry.ts",
     "e2e": "bun scripts/e2e.ts",
     "prepack": "esbuild cli/main.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=dist/cli.js",
     "smoke": "bun scripts/smoke.ts",

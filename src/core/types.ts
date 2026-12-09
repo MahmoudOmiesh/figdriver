@@ -27,6 +27,8 @@ export type Style = {
   border: [top: number, right: number, bottom: number, left: number];
   borderColor: string;
   borderStyle: string;
+  /** `border-image-source`, a gradient that paints the border in place of `borderColor`. */
+  borderImage?: string;
   shadow: string;
   opacity: number;
   overflow: string;
@@ -35,6 +37,20 @@ export type Style = {
   objectFit: string;
   filter?: string;
   mixBlendMode?: string;
+  /** `text-wrap-style` when it breaks lines other than greedily: `balance` or `pretty`. */
+  textWrap?: string;
+  /** `mask-image` and the `mask-*` properties that place and combine its layers, with the asset of each `url()` layer in order. Absent when the element is not masked. */
+  mask?: {
+    image: string;
+    size: string;
+    pos: string;
+    repeat: string;
+    clip: string;
+    origin: string;
+    composite: string;
+    mode: string;
+    images: string[];
+  };
 };
 
 export type Run = {
@@ -47,7 +63,7 @@ export type Run = {
   upper: boolean;
   underline: boolean;
   italic: boolean;
-  /** The first family of `font-family`, unquoted. */
+  /** The family the browser drew the run in, or the first family of `font-family` when it could not say. */
   fontFamily?: string;
   strike?: boolean;
   /** The `href` of the link the run sits in. */
@@ -58,9 +74,29 @@ export type Run = {
 export type Vars = Record<string, string>;
 
 /** A ::before or ::after box that paints something, resolved to a box in page space. */
-export type Pseudo = { which: "before" | "after"; box: Box; style: Style; flow: boolean; vars?: Vars };
+export type Pseudo = {
+  which: "before" | "after";
+  box: Box;
+  style: Style;
+  flow: boolean;
+  vars?: Vars;
+  /** Assets of the `url()` layers of its `background-image`, in order. */
+  bgImages?: string[];
+  /** The quoted `content` of an absolutely positioned pseudo-element, set in its font. */
+  text?: Run;
+};
 
-type Common = { tag: string; cls: string[]; box: Box; style: Style; label?: string; vars?: Vars };
+type Common = {
+  tag: string;
+  cls: string[];
+  /** The page-space bounds the browser drew, around any rotation. */
+  box: Box;
+  style: Style;
+  label?: string;
+  vars?: Vars;
+  /** Width and height before a rotating `transform`, when one turns the element. */
+  size?: [width: number, height: number];
+};
 
 /** One element of the captured page. Coordinates are CSS px in page space. */
 export type El =
@@ -106,6 +142,8 @@ export type Capture = {
   notes?: string[];
   /** Whether the page has `<video>` or `<canvas>` elements waiting for `designClips()`. */
   hasClips?: boolean;
+  /** Each run's `fontFamily`, in the order of the elements in `designFontProbes` that draw text in it. */
+  fonts?: string[];
 };
 
 /** What `designClips()` records once motion is back on: assets and bytes by name, as a capture holds them. */

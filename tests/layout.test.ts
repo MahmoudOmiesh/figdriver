@@ -4,21 +4,22 @@ import {
   isAbsolute,
   layerOrder,
   layoutOf,
+  linesCut,
   normalize,
   paintOrder,
   type Parent,
 } from "../src/core/layout";
-import type { Box, El, FrameEl, Pseudo } from "../src/core/snapshot";
+import type { Box, El, FrameEl, Pseudo, Style } from "../src/core/snapshot";
 import { frame, STYLE, words } from "./fixture";
 
 const text = (box: Box): El => ({ ...words("p", "Lorem ipsum", { lineHeight: 20 }), box, content: box });
 
 function inside(el: FrameEl): Parent {
-  const { container } = layoutOf(el);
+  const { container, flow } = layoutOf(el);
 
   if (!container) throw new Error("a frame always has a container");
 
-  return { el, container, w: "FIXED", h: "FIXED" };
+  return { el, container, flow, w: "FIXED", h: "FIXED" };
 }
 
 const tags = (el: El) => (el.kind === "frame" ? el.children.map((c) => c.tag) : []);
@@ -250,7 +251,7 @@ describe("grid cells", () => {
     const first = frame("a", [0, 0, 100, 50]);
     const second = frame("b", [10, 10, 80, 30]);
 
-    const host = frame("grid", [0, 0, 210, 110], { display: "grid", gridCols: "100px 100px", gridRows: "50px 50px" }, [
+    const host = frame("grid", [0, 0, 200, 100], { display: "grid", gridCols: "100px 100px", gridRows: "50px 50px" }, [
       first,
       second,
     ]);
@@ -391,4 +392,218 @@ test("rotation comes from a matrix transform, counterclockwise positive", () => 
   const rotated = (transform: string) => layoutOf(frame("r", [0, 0, 10, 10], { transform })).rotation;
   expect(rotated("matrix(0.866025, 0.5, -0.5, 0.866025, 0, 0)")).toBe(-30);
   expect(rotated("matrix(1, 0, 0, 1, 5, 5)")).toBe(0);
+});
+
+describe("auto layout is kept only where it puts children where the browser drew them", () => {
+  const row = (boxes: Box[], style: Partial<Style> = {}) =>
+    frame(
+      "row",
+      [0, 0, 300, 50],
+      { display: "flex", ...style },
+      boxes.map((b, i) => frame(`c${i}`, b)),
+    );
+
+  const places = (el: FrameEl) => el.children.map((c) => layoutOf(c, inside(el)).place);
+
+  test("an evenly spaced row stays auto layout", () => {
+    const even = row([
+      [0, 0, 80, 50],
+      [100, 0, 80, 50],
+      [200, 0, 80, 50],
+    ]);
+
+    expect(layoutOf(even).flow).toBe(true);
+    expect(places(even).map((p) => p.positioning)).toEqual(["AUTO", "AUTO", "AUTO"]);
+  });
+
+  test("a row whose gaps differ places its children absolutely where the browser drew them", () => {
+    const uneven = row([
+      [0, 0, 80, 50],
+      [90, 0, 80, 50],
+      [210, 0, 80, 50],
+    ]);
+
+    expect(layoutOf(uneven).flow).toBe(false);
+    expect(places(uneven)).toMatchObject([
+      { positioning: "ABSOLUTE", x: 0, y: 0 },
+      { positioning: "ABSOLUTE", x: 90, y: 0 },
+      { positioning: "ABSOLUTE", x: 210, y: 0 },
+    ]);
+  });
+
+  test("a carousel that translates a slide out of document order is placed as drawn, with no negative sizes", () => {
+    const track = row([
+      [200, 0, 100, 50],
+      [0, 0, 100, 50],
+      [100, 0, 100, 50],
+    ]);
+
+    const sizes: number[] = [];
+
+    const visit = (el: El) => {
+      sizes.push(el.box[2], el.box[3]);
+
+      if (el.kind === "frame") el.children.forEach(visit);
+    };
+
+    visit(normalize(frame("page", [0, 0, 300, 50], {}, [track])));
+
+    expect(Math.min(...sizes)).toBeGreaterThanOrEqual(0);
+    expect(layoutOf(track).flow).toBe(false);
+    expect(places(track).map((p) => p.positioning === "ABSOLUTE" && p.x)).toEqual([200, 0, 100]);
+  });
+
+  test("a row whose children overlap through a negative gap is not auto layout, since Figma has no negative spacing in the audit", () => {
+    const overlapping = row([
+      [0, 0, 100, 50],
+      [90, 0, 100, 50],
+    ]);
+
+    expect(layoutOf(overlapping).flow).toBe(false);
+    expect(layoutOf(overlapping).container).toMatchObject({ gap: 0 });
+  });
+
+  test("a negative margin never becomes negative padding, which Figma rejects", () => {
+    const pulled = frame("pulled", [100, -10, 100, 60], { margin: [-10, 0, 0, 0] });
+    const centered = frame("row", [0, 0, 300, 50], { display: "flex", justify: "center" }, [pulled]);
+    const pads: number[] = [];
+
+    const visit = (el: El) => {
+      if (el.kind !== "frame") return;
+      pads.push(...el.style.pad, ...(layoutOf(el).container?.pad ?? []));
+      el.children.forEach(visit);
+    };
+
+    visit(normalize(centered));
+
+    expect(Math.min(...pads)).toBeGreaterThanOrEqual(0);
+  });
+
+  test("a frame that is not auto layout never hugs, so it keeps the size the browser drew", () => {
+    const uneven = row(
+      [
+        [0, 0, 80, 50],
+        [90, 0, 80, 50],
+        [210, 0, 90, 50],
+      ],
+      {},
+    );
+
+    expect(layoutOf(uneven).place).toMatchObject({ w: "FIXED", h: "FIXED" });
+  });
+});
+
+describe("CSS fidelity in layout", () => {
+  const txt = (tag: string, str: string, box: Box, style: Partial<Style> = {}) => ({
+    ...words(tag, str, { lineHeight: 20 }),
+    box,
+    content: box,
+    style: { ...STYLE, ...style },
+  });
+
+  test("a rotated absolute box places its unrotated origin so the rotated bounds match the browser", () => {
+    const rotated = {
+      ...frame("rot", [100, 100, 20, 100], {
+        position: "absolute",
+        transform: "matrix(0, 1, -1, 0, 0, 0)",
+      }),
+      size: [100, 20] satisfies [number, number],
+    };
+
+    const host = frame("host", [0, 0, 300, 300], {}, [rotated]);
+    const layout = layoutOf(rotated, inside(host));
+
+    expect(layout.rotation).toBe(-90);
+    expect(layout.place).toMatchObject({ positioning: "ABSOLUTE", x: 120, y: 100 });
+  });
+
+  test("stacking contexts and escaping positioned descendants raise paint order", () => {
+    const plain = frame("plain", [0, 0, 10, 10]);
+    const scaled = frame("scaled", [0, 0, 10, 10], { transform: "matrix(1, 0, 0, 1, 0, 0)" });
+
+    const wrapper = frame("wrap", [0, 0, 10, 10], {}, [
+      frame("inner", [0, 0, 10, 10], { position: "relative", zIndex: "2" }),
+    ]);
+
+    expect(paintOrder(scaled)).toBe(0);
+    expect(paintOrder(scaled)).toBeGreaterThan(paintOrder(plain));
+    expect(paintOrder(wrapper)).toBe(2);
+  });
+
+  test("grid columns that do not fill their container stay fixed tracks and keep GRID auto layout", () => {
+    const reel = frame("reel", [0, 0, 200, 100], { display: "grid", gridCols: "200px 200px", gridRows: "100px" }, [
+      frame("s1", [0, 0, 200, 100]),
+      frame("s2", [200, 0, 200, 100]),
+    ]);
+
+    const layout = layoutOf(reel);
+    expect(layout.flow).toBe(true);
+    expect(layout.container).toMatchObject({
+      mode: "GRID",
+      cols: [
+        { type: "FIXED", px: 200 },
+        { type: "FIXED", px: 200 },
+      ],
+    });
+  });
+
+  test("flex-grow with max-content does not fill, and form fields keep their drawn width", () => {
+    const title = frame("span", [0, 0, 80, 20], { flexGrow: "1", maxWidth: "max-content" });
+    const flexRow = frame("div", [0, 0, 200, 20], { display: "flex" }, [title]);
+    expect(layoutOf(flexRow).flow).toBe(true);
+    expect(layoutOf(title, inside(flexRow)).place.w).toBe("FIXED");
+
+    const input = frame("input", [0, 0, 280, 40], { pad: [8, 12, 8, 12] }, [txt("#text", "Email", [12, 10, 40, 20])]);
+    expect(layoutOf(input).place).toMatchObject({ w: "FIXED", h: "FIXED" });
+  });
+
+  test("inline text and inline-block pills on one line group into a horizontal line wrapper", () => {
+    const host = frame("p", [0, 0, 300, 60], {}, [
+      txt("#text", "Check ", [0, 4, 50, 16], { display: "inline" }),
+      frame("span.pill", [50, 0, 60, 24], { display: "inline-flex" }),
+      txt("#text", "next line", [0, 34, 70, 16], { display: "inline" }),
+    ]);
+
+    const norm = normalize(host);
+    expect(tags(norm)).toEqual(["line", "#text"]);
+    const firstLine = childAt(norm, 0);
+    expect(
+      firstLine.kind === "frame" && firstLine.children[0].kind === "text" && firstLine.children[0].runs[0].text,
+    ).toBe("Check\u00a0");
+  });
+
+  test("flex column wraps positive cross-axis margins so centered children keep auto layout", () => {
+    const centered = frame("div", [50, 0, 100, 30], { margin: [0, 50, 0, 50] });
+
+    const col = frame("div", [0, 0, 200, 80], { display: "flex", flexDirection: "column" }, [
+      centered,
+      frame("div", [0, 30, 200, 50]),
+    ]);
+
+    const norm = normalize(col);
+    expect(norm.kind === "frame" && layoutOf(norm).flow).toBe(true);
+    expect(tags(norm)).toEqual(["offset", "div"]);
+  });
+
+  test("overflow-clipped text reports truncated line count and keeps fixed width", () => {
+    const clipped = {
+      ...txt("p", "Very long text that overflows", [0, 0, 100, 20], { overflow: "hidden" }),
+      content: [0, 0, 260, 20] satisfies Box,
+    };
+
+    expect(linesCut(clipped)).toBe(1);
+    expect(layoutOf(clipped).place.w).toBe("FIXED");
+  });
+
+  test("text-wrap balance shrinks text box to measured line width, and safe/flow alignment keywords map", () => {
+    const heading = {
+      ...txt("h1", "Balanced heading", [0, 0, 400, 40], { textWrap: "balance" }),
+      content: [50, 0, 300, 40] satisfies Box,
+    };
+
+    expect(normalize(heading).box).toEqual([50, 0, 300, 40]);
+
+    const flex = frame("div", [0, 0, 200, 40], { display: "flex", justify: "safe center", align: "flow-end" });
+    expect(layoutOf(flex).container).toMatchObject({ main: "CENTER", cross: "MAX" });
+  });
 });

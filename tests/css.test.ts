@@ -4,10 +4,12 @@ import {
   blendModeOf,
   gradientOf,
   hexOf,
+  maskOf,
   parseColor,
   shadowsOf,
   svgWithSrgbColors,
 } from "../src/core/css";
+import type { Style } from "../src/core/types";
 import { STYLE } from "./fixture";
 
 describe("parseColor", () => {
@@ -65,6 +67,22 @@ describe("parseColor", () => {
 });
 
 describe("gradientOf", () => {
+  test("places stops at calc() positions that mix percentages and pixels", () => {
+    const fade = gradientOf(
+      "linear-gradient(rgb(0, 0, 0) calc(100% - 72px), rgba(0, 0, 0, 0.25) calc(100% - 36px), rgba(0, 0, 0, 0))",
+      100,
+      360,
+    );
+
+    expect(
+      fade?.gradientStops.map((s) => [Math.round(s.position * 100) / 100, Math.round(s.color.a * 100) / 100]),
+    ).toEqual([
+      [0.8, 1],
+      [0.9, 0.25],
+      [1, 0],
+    ]);
+  });
+
   const stops = (css: string) => gradientOf(css, 200, 100)!.gradientStops;
 
   test("runs left to right at 90deg or to right, and top to bottom by default", () => {
@@ -212,7 +230,7 @@ describe("gradientOf", () => {
 
   test("a stop it cannot read, or a gradient Figma cannot draw, leaves the layer out instead of drawing a wrong one", () => {
     expect(
-      gradientOf("linear-gradient(90deg, rgb(255, 0, 0) calc(10% + 5px), rgb(0, 0, 255))", 200, 100),
+      gradientOf("linear-gradient(90deg, rgb(255, 0, 0) calc(10% * 2), rgb(0, 0, 255))", 200, 100),
     ).toBeUndefined();
     expect(gradientOf("linear-gradient(90deg, currentcolor, rgb(0, 0, 255))", 200, 100)).toBeUndefined();
     expect(gradientOf("linear-gradient(in hsv, rgb(255, 0, 0), rgb(0, 0, 255))", 200, 100)).toBeUndefined();
@@ -332,4 +350,105 @@ test("svgWithSrgbColors converts CSS Color 4 SVG attributes to sRGB while leavin
   expect(out).toContain('stroke="#444ed4"');
   expect(out).toContain('stop-color="rgba(43, 127, 255, 0.5)"');
   expect(out).toContain('fill="url(#g)" stroke="none"');
+});
+
+describe("maskOf", () => {
+  const SOLID = "linear-gradient(rgb(0, 0, 0), rgb(0, 0, 0))";
+  const FADE = "linear-gradient(rgb(0, 0, 0), rgba(0, 0, 0, 0))";
+
+  const FADE_MASK: NonNullable<Style["mask"]> = {
+    image: FADE,
+    size: "auto",
+    pos: "0% 0%",
+    repeat: "repeat",
+    clip: "border-box",
+    origin: "border-box",
+    composite: "add",
+    mode: "match-source",
+    images: [],
+  };
+
+  const masked = (mask: Partial<NonNullable<Style["mask"]>>, style: Partial<Style> = {}) =>
+    maskOf(
+      {
+        ...STYLE,
+        ...style,
+        mask: { ...FADE_MASK, ...mask },
+      },
+      200,
+      100,
+    );
+
+  const layersOf = (mask: ReturnType<typeof maskOf>) => (mask && "layers" in mask ? mask.layers : []);
+
+  test("a fade is one translucent layer over the border box", () => {
+    const [fade] = layersOf(masked({}));
+    expect(fade).toMatchObject({ box: [0, 0, 200, 100], opaque: false, composite: "add" });
+    expect("gradient" in fade.paint && fade.paint.gradient.gradientStops.map((s) => s.color.a)).toEqual([1, 0]);
+  });
+
+  test("a gradient that tiles is left out, and one sized tile without repeat is drawn", () => {
+    expect(masked({ size: "8px 8px" })).toEqual({ problem: expect.stringMatching(/repeats in 8px 8px tiles/) });
+    expect(layersOf(masked({ size: "8px 8px", repeat: "no-repeat" }))).toHaveLength(1);
+  });
+
+  test("the gradient-border trick is an opaque border box with its content box excluded, insetting rounded corners", () => {
+    const ring = masked(
+      {
+        image: `${SOLID}, ${SOLID}`,
+        clip: "content-box, border-box",
+        origin: "content-box, border-box",
+        composite: "exclude, exclude",
+      },
+      { pad: [1, 2, 1, 2], radius: [18, 18, 18, 18] },
+    );
+
+    expect(layersOf(ring).map((l) => [l.box, l.radius, l.opaque, l.composite])).toEqual([
+      [[0, 0, 200, 100], [18, 18, 18, 18], true, "exclude"],
+      [[2, 1, 196, 98], [16.5, 16.5, 16.5, 16.5], true, "exclude"],
+    ]);
+  });
+
+  test("layers list bottom first and keep the composite that joins each to the ones below", () => {
+    const both = masked({
+      image: `${FADE}, linear-gradient(90deg, rgb(0, 0, 0), rgba(0, 0, 0, 0))`,
+      composite: "intersect, add",
+    });
+
+    expect(layersOf(both).map((l) => l.composite)).toEqual(["add", "intersect"]);
+    expect(masked({ image: "none" })).toBeUndefined();
+  });
+
+  test("an image layer takes its asset, placed by mask-size and mask-position", () => {
+    const logo = masked({ image: 'url("https://x.test/logo.svg")', size: "contain", pos: "50% 50%", images: ["logo"] });
+    expect(layersOf(logo)[0].paint).toEqual({ image: "logo", size: "contain", pos: "50% 50%" });
+  });
+
+  test("says why when Figma cannot draw a mask or border-image", () => {
+    expect(masked({ image: 'url("#cutout")', images: [""] })).toMatchObject({
+      problem: expect.stringContaining("SVG <mask>"),
+    });
+    expect(masked({ image: `${FADE}, ${FADE}`, composite: "exclude, add" })).toMatchObject({
+      problem: expect.stringContaining("translucent"),
+    });
+    expect(maskOf(STYLE, 10, 10)).toBeUndefined();
+    expect(
+      approximations({
+        box: [0, 0, 10, 10],
+        style: { ...STYLE, mask: { ...FADE_MASK, image: 'url("#cutout")', images: [""] } },
+      }),
+    ).toEqual([expect.stringMatching(/^mask: url\("#cutout"\) \(dropped, since .*SVG <mask>/)]);
+    expect(
+      approximations({
+        box: [0, 0, 10, 10],
+        style: { ...STYLE, borderImage: "linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255))" },
+      }),
+    ).toEqual([]);
+    expect(
+      approximations({
+        box: [0, 0, 10, 10],
+        style: { ...STYLE, borderImage: 'url("frame.png")' },
+      }),
+    ).toEqual(['border-image: url("frame.png") (border color kept)']);
+  });
 });

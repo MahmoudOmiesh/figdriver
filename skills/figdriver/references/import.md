@@ -59,7 +59,7 @@ importDesign({
 - `components` group by variant value. Occurrences in one variant may differ in text, icon, colors, borders, corners, and shadows, and must share child structure and fixed sizes. Mismatches fall back to plain frames and name the difference.
 - `booleans` maps a property name to a `Match` for an optional child, such as `(el) => el.kind === "svg"` for an optional icon. Each variant chooses the occurrence with the most matching optional children as its main.
 - `text` sets default `TEXT` property values (BEM names like `card__title` derive `Title` automatically).
-- `icons` maps an `outline` markup fragment to a name for monochrome SVGs up to 64px.
+- `icons` maps an `outline` markup fragment to a name for monochrome SVGs up to 64px that are all filled or all stroked. A monochrome SVG that mixes outlines and fills imports as a vector in its own colors.
 - Optional fields: `videos` (from `assets.gen.ts`), `font` (default `Inter`), `spacing`, `radii`, `grid` (`{ count, gutter, margin }`), `links` (requires `screens: true`), `replace` (hides Make embed, default `true`), `renames`, `annotations`, `slides`.
 
 ## Authoring rules
@@ -80,7 +80,11 @@ importDesign({
 ## Limits
 
 - Figma Starter allows 3 pages (staging needs 1 spare page) and 1 variable mode per collection (`import run` warns and keeps light values).
-- Transforms support `translateY` and rotation only. Files stay sRGB, so wide-gamut colors clip to sRGB as Chromium draws them.
+- A container keeps auto layout only where Figma's auto layout would put each child where the browser drew it. Elsewhere (uneven gaps, negative margins, `space-around`, a translated carousel track) its children are placed absolutely at their drawn positions. Use flex or grid gaps in the page to keep auto layout.
+- A CSS mask becomes a Figma mask layer inside the element, with the element's own fill, border, and shadow on a Background layer under it. Figma masks no clipping layer, so a masked element's direct children that clip get a Clip mask instead. `mask-composite: subtract` or `exclude` works only between opaque layers. Masks that point into SVG markup (`url(#id)`) or tile a gradient are left out with a warning, and an image layer draws one tile.
+- Text takes the family Chromium drew it in on the capturing machine. Figma has no synthesized faces, so text whose face Figma lacks takes the face CSS would pick, such as upright Regular for italic text in a family with no italic.
+- CSS and rAF-driven animations import as one frozen frame. Capture waits up to 5 seconds for entrance animations to end, then holds looping animations, `requestAnimationFrame`, and resize callbacks still while reading the page, taking `ref/page.png`, and reading static canvas frames.
+- Transforms support `translateY`, rotation, and ancestor uniform `scale()` / CSS `zoom`; skew is dropped. Files stay sRGB, so wide-gamut colors clip to sRGB as Chromium draws them.
 - SVG, WebP, AVIF, and GIF images rasterize to PNG.
 - A `<video>` or a moving `<canvas>` becomes a video fill, a 5-second WebM clip for a canvas or live stream. Figma adds video only to files in a paid team. Elsewhere `import run` warns and shows a still of the frame. A video with no frame loaded yet (or a cross-origin video that cannot be read back) uses its poster. In a Figma Make embed, which figdriver does not load itself, a WebGL canvas that draws once without `preserveDrawingBuffer` reads back blank and is left out with a warning.
 - Translucent color tokens stay raw paints, since Figma draws bound solid paints at 100% opacity in instances.

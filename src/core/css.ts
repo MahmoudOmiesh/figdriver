@@ -1,5 +1,5 @@
 import { blend, colorOf, methodOf, srgbOf, type Color, type Method, type RGBA } from "./color";
-import type { El } from "./types";
+import type { Box, El, Style } from "./types";
 
 export type RGB = { r: number; g: number; b: number };
 
@@ -61,7 +61,7 @@ export const svgWithSrgbColors = (svg: string) =>
     return c ? `${open}${cssSrgb(c)}${close}` : match;
   });
 
-export function splitTop(s: string) {
+export function splitTop(s: string, sep: "," | " " = ",") {
   const out: string[] = [];
 
   let depth = 0,
@@ -70,7 +70,7 @@ export function splitTop(s: string) {
   for (let i = 0; i < s.length; i++) {
     if (s[i] === "(") depth++;
     else if (s[i] === ")") depth--;
-    else if (s[i] === "," && depth === 0) {
+    else if (depth === 0 && (sep === "," ? s[i] === "," : /\s/.test(s[i]))) {
       out.push(s.slice(from, i).trim());
       from = i + 1;
     }
@@ -78,7 +78,7 @@ export function splitTop(s: string) {
 
   out.push(s.slice(from).trim());
 
-  return out;
+  return sep === "," ? out : out.filter(Boolean);
 }
 
 const SIDES = new Map(Object.entries({ top: 0, right: 90, bottom: 180, left: 270 }));
@@ -116,7 +116,7 @@ function lineOf(args: string[], positionOf: (v: string) => number | undefined): 
 
   for (const arg of args) {
     const [, css = "", rest = ""] = arg.match(/^([\w-]+\([^)]*\)|\S+)\s*(.*)$/) ?? [];
-    const at = rest.split(/\s+/).filter(Boolean);
+    const at = splitTop(rest, " ");
     const color = colorOf(css);
     const positions = at.map(positionOf);
 
@@ -287,16 +287,31 @@ function figmaStops(line: Line, method: Method, repeating: boolean, extent = 1):
   return out;
 }
 
-const lengthIn = (v: string, length: number) => {
+const lengthIn = (v: string, length: number): number | undefined => {
+  const calc = v.match(/^calc\((.*)\)$/)?.[1];
+
+  if (calc) {
+    const [first, ...rest] = calc.trim().split(/\s+([+-])\s+/);
+    let sum = lengthIn(first, length);
+
+    for (let i = 0; i < rest.length && sum !== undefined; i += 2) {
+      const term = lengthIn(rest[i + 1], length);
+      sum = term === undefined ? undefined : sum + (rest[i] === "-" ? -term : term);
+    }
+
+    return sum;
+  }
+
   const m = v.match(LENGTH_RE);
 
   if (m) return m[2] === "%" ? parseFloat(m[1]) / 100 : parseFloat(m[1]) / length;
 };
 
 const pxIn = (v: string, size: number) => {
-  const f = lengthIn(v, 1);
+  if (!size) return v.endsWith("%") ? 0 : lengthIn(v, 1);
+  const f = lengthIn(v, size);
 
-  return f !== undefined && v.endsWith("%") ? f * size : f;
+  return f === undefined ? undefined : f * size;
 };
 
 type StopsOf = (args: string[], positionOf: (v: string) => number | undefined, extent?: number) => Stop[] | undefined;
@@ -605,6 +620,12 @@ const FILTER_FN = /[\w-]+\([^)]*\)/g;
 export function approximations(el: Pick<El, "style" | "box">) {
   const s = el.style;
   const notes: string[] = [];
+  const mask = maskOf(s, el.box[2], el.box[3]);
+
+  if (mask && "problem" in mask) notes.push(`mask: ${s.mask?.image} (dropped, since ${mask.problem})`);
+
+  if (s.borderImage && !gradientOf(s.borderImage, el.box[2], el.box[3]))
+    notes.push(`border-image: ${s.borderImage} (border color kept)`);
 
   if (s.shadow !== "none" && !shadowsOf(s.shadow).length) notes.push(`box-shadow: ${s.shadow} (dropped)`);
 
@@ -684,4 +705,112 @@ export function cssCropTransform(
   const m = [i11, i21 / ratio, i12 * ratio, i22].map(round4).join(", ");
 
   return `${translate} matrix(${m}, 0, 0)`;
+}
+
+type MaskComposite = "add" | "subtract" | "intersect" | "exclude";
+
+export type MaskLayer = {
+  box: Box;
+  radius: Style["radius"];
+  paint: { gradient: GradientPaintSpec } | { image: string; size: string; pos: string };
+  opaque: boolean;
+  composite: MaskComposite;
+};
+
+export type Mask = { layers: MaskLayer[]; luminance: boolean } | { problem: string };
+
+const COMPOSITES = new Set<string>(["add", "subtract", "intersect", "exclude"]);
+
+const isComposite = (c: string): c is MaskComposite => COMPOSITES.has(c);
+
+const insetRadius = (
+  [tl, tr, br, bl]: Style["radius"],
+  [t, r, b, l]: [number, number, number, number],
+): Style["radius"] => [
+  tl ? Math.max(0, tl - (t + l) / 2) : 0,
+  tr ? Math.max(0, tr - (t + r) / 2) : 0,
+  br ? Math.max(0, br - (b + r) / 2) : 0,
+  bl ? Math.max(0, bl - (b + l) / 2) : 0,
+];
+
+export function maskOf(s: Style, w: number, h: number): Mask | undefined {
+  if (!s.mask) return;
+  const m = s.mask;
+  const [bt, br, bb, bl] = s.border;
+  const [pt, pr, pb, pl] = s.pad;
+
+  const area = (name: string): { box: Box; radius: Style["radius"] } =>
+    name === "padding-box"
+      ? { box: [bl, bt, w - bl - br, h - bt - bb], radius: insetRadius(s.radius, [bt, br, bb, bl]) }
+      : name === "content-box"
+        ? {
+            box: [bl + pl, bt + pt, w - bl - br - pl - pr, h - bt - bb - pt - pb],
+            radius: insetRadius(s.radius, [bt + pt, br + pr, bb + pb, bl + pl]),
+          }
+        : { box: [0, 0, w, h], radius: [...s.radius] };
+
+  const at = (list: string, i: number) => {
+    const items = splitTop(list);
+
+    return items[i % items.length];
+  };
+
+  const modes = new Set(splitTop(m.mode).map((mode) => (mode === "luminance" ? "luminance" : "alpha")));
+
+  if (modes.size > 1) return { problem: "it mixes alpha and luminance layers" };
+  let url = 0;
+  const layers: MaskLayer[] = [];
+
+  for (const [i, layer] of splitTop(m.image).entries()) {
+    if (layer === "none") continue;
+    const size = at(m.size, i);
+    const pos = at(m.pos, i);
+    const { box, radius } = area(at(m.clip, i));
+    const origin = area(at(m.origin, i)).box;
+    const composite = at(m.composite, i);
+
+    if (!isComposite(composite)) return { problem: `mask-composite ${composite} has no Figma equivalent` };
+
+    if (layer.startsWith("url(")) {
+      const image = m.images[url++];
+
+      if (!image) return { problem: `${layer} refers to an SVG <mask>, which only SVG markup can hold` };
+
+      if (origin.join() !== box.join())
+        return { problem: "an image layer is clipped to another box than it is placed in" };
+      layers.push({ box, radius, paint: { image, size, pos }, opaque: false, composite });
+      continue;
+    }
+
+    const gradient = gradientOf(layer, box[2], box[3], size, pos);
+
+    if (!gradient) return { problem: `${layer} cannot be drawn in Figma` };
+    const alphas = new Set(gradient.gradientStops.map((stop) => stop.color.a));
+    const covers = /^(auto|100%)( (auto|100%))?$/.test(size);
+
+    if (!covers && at(m.repeat, i) !== "no-repeat")
+      return { problem: `${layer} repeats in ${size} tiles, and a Figma gradient draws one` };
+
+    if (origin.join() !== box.join() && !(alphas.size === 1 && covers))
+      return { problem: "a gradient layer is clipped to another box than it is placed in" };
+    layers.push({
+      box,
+      radius,
+      paint: { gradient },
+      opaque: covers && alphas.size === 1 && alphas.has(1),
+      composite,
+    });
+  }
+
+  if (!layers.length) return;
+  layers.reverse();
+  let opaque = layers[0].opaque;
+
+  for (const layer of layers.slice(1)) {
+    if ((layer.composite === "subtract" || layer.composite === "exclude") && !(opaque && layer.opaque))
+      return { problem: `mask-composite ${layer.composite} of translucent layers has no Figma equivalent` };
+    opaque = opaque && layer.opaque;
+  }
+
+  return { layers, luminance: modes.has("luminance") };
 }

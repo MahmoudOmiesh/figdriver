@@ -1,4 +1,14 @@
-import { BLOCK_LEVEL, round, type Box, type El, type FrameEl, type Pseudo, type Style } from "./snapshot";
+import {
+  BLOCK_LEVEL,
+  ownSize,
+  round,
+  type Box,
+  type El,
+  type FrameEl,
+  type Pseudo,
+  type Style,
+  type TextEl,
+} from "./snapshot";
 
 export type Sizing = "FIXED" | "HUG" | "FILL";
 
@@ -37,9 +47,16 @@ export type Place =
       constraints: { horizontal: Constraint; vertical: Constraint };
     };
 
-export type Layout = { container?: Container; place: Place; maxWidth?: number; minHeight?: number; rotation: number };
+export type Layout = {
+  container?: Container;
+  flow: boolean;
+  place: Place;
+  maxWidth?: number;
+  minHeight?: number;
+  rotation: number;
+};
 
-export type Parent = { el: FrameEl; container: Container; w: Sizing; h: Sizing };
+export type Parent = { el: FrameEl; container: Container; flow: boolean; w: Sizing; h: Sizing };
 
 const TOL = 1.5;
 
@@ -54,9 +71,9 @@ const size = (b: Box, a: Axis) => (a === "x" ? b[2] : b[3]);
 const end = (b: Box, a: Axis) => start(b, a) + size(b, a);
 const mean = (xs: number[]) => xs.reduce((s, x) => s + x, 0) / xs.length;
 
-function contentBox(el: El): Box {
+function contentBox(el: El, pad = el.style.pad): Box {
   const [x, y, w, h] = el.box;
-  const { pad, border } = el.style;
+  const { border } = el.style;
 
   return [
     x + border[3] + pad[3],
@@ -121,14 +138,18 @@ function directionOf(el: FrameEl): Direction {
   return oneLine ? "HORIZONTAL" : "VERTICAL";
 }
 
+const unsafe = (keyword: string) => keyword.replace(/^(un)?safe /, "");
+
 const JUSTIFY = new Map(
   Object.entries({
     "flex-start": "MIN",
+    "flow-start": "MIN",
     start: "MIN",
     left: "MIN",
     normal: "MIN",
     center: "CENTER",
     "flex-end": "MAX",
+    "flow-end": "MAX",
     end: "MAX",
     right: "MAX",
     "space-between": "SPACE_BETWEEN",
@@ -142,13 +163,16 @@ const ALIGN = new Map(
     normal: "MIN",
     stretch: "MIN",
     "flex-start": "MIN",
+    "flow-start": "MIN",
     start: "MIN",
     "self-start": "MIN",
     center: "CENTER",
     "flex-end": "MAX",
+    "flow-end": "MAX",
     end: "MAX",
     "self-end": "MAX",
     baseline: "BASELINE",
+    "last baseline": "BASELINE",
   } as const),
 );
 
@@ -164,7 +188,7 @@ const TEXT_ALIGN = new Map(
 );
 
 function mainAlignOf(el: FrameEl, dir: Direction) {
-  if (el.style.display.endsWith("flex")) return JUSTIFY.get(el.style.justify) ?? "MIN";
+  if (el.style.display.endsWith("flex")) return JUSTIFY.get(unsafe(el.style.justify)) ?? "MIN";
 
   return dir === "HORIZONTAL" ? (TEXT_ALIGN.get(el.style.textAlign) ?? "MIN") : "MIN";
 }
@@ -183,7 +207,7 @@ function looseAlign(el: FrameEl, dir: Direction): Align {
 }
 
 function crossAlignOf(el: FrameEl, dir: Direction) {
-  return el.style.display.endsWith("flex") ? (ALIGN.get(el.style.align) ?? "MIN") : looseAlign(el, dir);
+  return el.style.display.endsWith("flex") ? (ALIGN.get(unsafe(el.style.align)) ?? "MIN") : looseAlign(el, dir);
 }
 
 function trackSpans(sizes: number[], gap: number, from: number) {
@@ -303,7 +327,7 @@ function wantsFill(c: El, parent: FrameEl, a: Axis): boolean {
   const primary = (dir === "HORIZONTAL") === (a === "x");
   const flex = parent.style.display.endsWith("flex");
 
-  if (primary) return flex && parseFloat(c.style.flexGrow) > 0;
+  if (primary) return flex && parseFloat(c.style.flexGrow) > 0 && !c.style.maxWidth.endsWith("content");
 
   if (c.kind === "text" && (a === "y" || (singleLine(c) && near(c.content[2], c.box[2], 2)))) return false;
   const avail = size(contentBox(parent), a);
@@ -344,16 +368,27 @@ function hugs(el: FrameEl, container: Container, a: Axis): boolean {
   return near(content + edges, size(el.box, a));
 }
 
+export function linesCut(el: TextEl) {
+  if (!/hidden|clip/.test(el.style.overflow)) return;
+  const [, , w, h] = el.box;
+  const [, , cw, ch] = el.content;
+
+  if (cw <= w + TOL && ch <= h + TOL) return;
+
+  return Math.max(1, Math.round(h / Math.max(...el.runs.map((r) => r.lineHeight))));
+}
+
 const singleLine = (el: Extract<El, { kind: "text" }>) =>
   !el.runs.some((r) => r.text.includes("\n")) && el.box[3] <= Math.max(...el.runs.map((r) => r.lineHeight)) * 1.5;
 
-function containerOf(el: FrameEl): Container {
+export function containerOf(el: FrameEl): Container {
   const s = el.style;
   const dir = directionOf(el);
 
   if (dir === "GRID") {
     const cols = tracksOf(s.gridCols);
-    const equal = cols.every((c) => near(c, cols[0], 0.5));
+    const filled = near(sum(cols) + s.gap[1] * (cols.length - 1), contentBox(el)[2]);
+    const equal = filled && cols.every((c) => near(c, cols[0], 0.5));
 
     return {
       mode: "GRID",
@@ -367,7 +402,7 @@ function containerOf(el: FrameEl): Container {
   const a: Axis = dir === "HORIZONTAL" ? "x" : "y";
   const flow = flowOf(el);
   const main = mainAlignOf(el, dir);
-  const wrap = s.flexWrap.startsWith("wrap");
+  const wrap = dir === "HORIZONTAL" && s.flexWrap.startsWith("wrap");
   const gaps = wrap ? lineGapsOf(flow, a) : gapsOf(flow, a);
 
   const gap =
@@ -405,43 +440,194 @@ function rotationOf(t: string) {
   return m && m[1] !== 0 ? Math.round((-Math.atan2(m[1], m[0]) * 180) / Math.PI) : 0;
 }
 
+const FIT_TOL = 2;
+
+const sum = (xs: number[]) => xs.reduce((s, x) => s + x, 0);
+
+const capOf = (k: El, a: Axis) => (a === "x" ? (px(k.style.maxWidth) ?? Infinity) : Infinity);
+
+const FIELD = /^(input|textarea|select)$/;
+
+function solveLinear(
+  c: Extract<Container, { mode: "HORIZONTAL" | "VERTICAL" }>,
+  cb: Box,
+  kids: El[],
+  fills: (k: El, a: Axis) => boolean,
+) {
+  const out = new Map<El, Box>();
+
+  if (!kids.length) return out;
+  const a: Axis = c.mode === "HORIZONTAL" ? "x" : "y";
+  const x: Axis = a === "x" ? "y" : "x";
+  const cross = c.mode === "VERTICAL" && c.cross === "BASELINE" ? "MIN" : c.cross;
+  const lines: El[][] = [[]];
+
+  for (const k of kids) {
+    const line = lines[lines.length - 1];
+    const used = sum(line.map((l) => size(l.box, a))) + c.gap * line.length + size(k.box, a);
+
+    if (c.wrap && line.length && used > size(cb, a) + TOL) lines.push([k]);
+    else line.push(k);
+  }
+
+  let lineAt = start(cb, x);
+
+  for (const line of lines) {
+    const fixed = sum(line.flatMap((k) => (fills(k, a) ? [] : [size(k.box, a)])));
+    const growers = line.filter((k) => fills(k, a)).length;
+    const share = growers ? Math.max(0, (size(cb, a) - fixed - c.gap * (line.length - 1)) / growers) : 0;
+    const sizes = line.map((k) => (fills(k, a) ? Math.min(share, capOf(k, a)) : size(k.box, a)));
+    const free = size(cb, a) - sum(sizes) - c.gap * (line.length - 1);
+    const between = c.main === "SPACE_BETWEEN" && line.length > 1;
+    const gap = between ? Math.max(0, (size(cb, a) - sum(sizes)) / (line.length - 1)) : c.gap;
+    let at = start(cb, a) + (c.main === "CENTER" ? free / 2 : c.main === "MAX" ? free : 0);
+    const lineSize = c.wrap ? Math.max(...line.map((k) => size(k.box, x))) : size(cb, x);
+
+    line.forEach((k, i) => {
+      const cs = fills(k, x) ? Math.min(lineSize, capOf(k, x)) : size(k.box, x);
+
+      const crossAt =
+        cross === "BASELINE"
+          ? start(k.box, x)
+          : lineAt + (cross === "CENTER" ? (lineSize - cs) / 2 : cross === "MAX" ? lineSize - cs : 0);
+
+      out.set(k, a === "x" ? [at, crossAt, sizes[i], cs] : [crossAt, at, cs, sizes[i]]);
+      at += sizes[i] + gap;
+    });
+    lineAt += lineSize + (c.rowGap ?? 0);
+  }
+
+  return out;
+}
+
+function solveGrid(
+  c: Extract<Container, { mode: "GRID" }>,
+  cb: Box,
+  el: FrameEl,
+  kids: El[],
+  fills: (k: El, a: Axis) => boolean,
+) {
+  const tracks = (ts: Track[], gap: number, from: number, room: number) => {
+    const flex = ts.filter((t) => t.type === "FLEX").length;
+
+    const share = flex
+      ? (room - sum(ts.flatMap((t) => (t.type === "FIXED" ? [t.px] : []))) - gap * (ts.length - 1)) / flex
+      : 0;
+
+    return trackSpans(
+      ts.map((t) => (t.type === "FLEX" ? share : t.px)),
+      gap,
+      from,
+    );
+  };
+
+  const cols = tracks(c.cols, c.gap[1], cb[0], cb[2]);
+  const rows = tracks(c.rows, c.gap[0], cb[1], cb[3]);
+  const out = new Map<El, Box>();
+
+  for (const k of kids) {
+    const { row, col, rowSpan, colSpan, h, v } = cellOf(k, el).cell;
+    const [x0, x1] = [cols[col]?.[0], cols[Math.min(col + colSpan, cols.length) - 1]?.[1]];
+    const [y0, y1] = [rows[row]?.[0], rows[Math.min(row + rowSpan, rows.length) - 1]?.[1]];
+
+    if ([x0, x1, y0, y1].some((n) => n === undefined)) continue;
+
+    const place = (from: number, room: number, own: number, fill: boolean, align: Align) =>
+      fill ? [from, room] : [from + (align === "CENTER" ? (room - own) / 2 : align === "MAX" ? room - own : 0), own];
+
+    const [x, w] = place(x0, x1 - x0, k.box[2], fills(k, "x"), h);
+    const [y, hh] = place(y0, y1 - y0, k.box[3], fills(k, "y"), v);
+    out.set(k, [x, y, w, hh]);
+  }
+
+  return out;
+}
+
+export function misfits(self: Parent): { el: El; solved?: Box }[] {
+  const { el, container } = self;
+
+  const kids = el.children.filter(
+    (c) => !isAbsolute(c) && !(container.mode === "GRID" && gridCellCollisions(el).has(c)),
+  );
+
+  const fills = (k: El, a: Axis) => self[a === "x" ? "w" : "h"] !== "HUG" && wantsFill(k, el, a);
+  const cb = contentBox(el, container.pad);
+
+  const solved =
+    container.mode === "GRID" ? solveGrid(container, cb, el, kids, fills) : solveLinear(container, cb, kids, fills);
+
+  return kids.flatMap((k) => {
+    const p = solved.get(k);
+
+    return !p || p.some((v, i) => Math.abs(v - k.box[i]) > FIT_TOL) ? [{ el: k, solved: p }] : [];
+  });
+}
+
 export function layoutOf(el: El, parent?: Parent): Layout {
-  const container = el.kind === "frame" ? containerOf(el) : undefined;
+  let container = el.kind === "frame" ? containerOf(el) : undefined;
   const rotation = rotationOf(el.style.transform);
 
   const sizing = (a: Axis): Sizing => {
-    if (parent && parent[a === "x" ? "w" : "h"] !== "HUG" && wantsFill(el, parent.el, a)) return "FILL";
+    if (parent?.flow && parent[a === "x" ? "w" : "h"] !== "HUG" && wantsFill(el, parent.el, a)) return "FILL";
 
-    if (el.kind === "text") return a === "y" || singleLine(el) ? "HUG" : "FIXED";
+    if (el.kind === "text") return a === "y" || (singleLine(el) && !linesCut(el)) ? "HUG" : "FIXED";
 
-    if (el.kind === "frame" && container && !flowOf(el).some((c) => wantsFill(c, el, a)) && hugs(el, container, a))
+    if (
+      el.kind === "frame" &&
+      container &&
+      !FIELD.test(el.tag) &&
+      !flowOf(el).some((c) => wantsFill(c, el, a)) &&
+      hugs(el, container, a)
+    )
       return "HUG";
 
     return "FIXED";
   };
 
-  const w = sizing("x"),
-    h = sizing("y");
+  const [w0, h0] = [sizing("x"), sizing("y")];
+  const negative = container?.mode !== "GRID" && Math.min(container?.gap ?? 0, container?.rowGap ?? 0) < 0;
+
+  const flow =
+    !container || el.kind !== "frame" || (!negative && !misfits({ el, container, flow: true, w: w0, h: h0 }).length);
+
+  const [w, h] = [w0, h0].map((s) => (!flow && s === "HUG" ? "FIXED" : s));
+
+  if (!flow && container)
+    container = { mode: "VERTICAL", gap: 0, main: "MIN", cross: "MIN", wrap: false, pad: [0, 0, 0, 0] };
 
   const gridClash =
     !!parent && !isAbsolute(el) && parent.container.mode === "GRID" && gridCellCollisions(parent.el).has(el);
 
-  if (parent && (isAbsolute(el) || gridClash)) {
+  if (parent && (isAbsolute(el) || gridClash || !parent.flow)) {
     const [px0, py0, pw, ph] = parent.el.box;
     const [x, y, cw, ch] = el.box;
 
     const constraint = (lead: number, trail: number): Constraint =>
       near(lead, 0) && near(trail, 0) ? "STRETCH" : near(trail, 0) ? "MAX" : "MIN";
 
+    const [sw, sh] = ownSize(el);
+    const [cos, sin] = [Math.cos((rotation * Math.PI) / 180), Math.sin((rotation * Math.PI) / 180)];
+
+    const corners = [
+      [0, 0],
+      [sw, 0],
+      [0, sh],
+      [sw, sh],
+    ];
+
+    const left = Math.min(...corners.map(([u, v]) => u * cos + v * sin));
+    const top = Math.min(...corners.map(([u, v]) => v * cos - u * sin));
+
     return {
       container,
+      flow,
       rotation,
       place: {
         positioning: "ABSOLUTE",
         w,
         h,
-        x: round(x - px0),
-        y: round(y - py0),
+        x: round(x - px0 - left),
+        y: round(y - py0 - top),
         constraints: {
           horizontal: constraint(x - px0, px0 + pw - x - cw),
           vertical: constraint(y - py0, py0 + ph - y - ch),
@@ -455,6 +641,7 @@ export function layoutOf(el: El, parent?: Parent): Layout {
 
   return {
     container,
+    flow,
     rotation,
     maxWidth: w === "FILL" ? cap : undefined,
     minHeight: reserved ? el.box[3] : undefined,
@@ -467,11 +654,29 @@ export function layoutOf(el: El, parent?: Parent): Layout {
   };
 }
 
-export function paintOrder(el: El, flexOrGrid = false) {
-  const z = parseInt(el.style.zIndex);
-  const positioned = el.style.position !== "static" || (flexOrGrid && !Number.isNaN(z));
+const stacks = (s: Style) =>
+  s.transform !== "none" || s.opacity < 1 || !!s.filter || s.backdrop !== "none" || !!s.mixBlendMode || !!s.mask;
 
-  return !positioned ? -0.5 : Number.isNaN(z) ? 0 : z;
+const escapeCache = new WeakMap<El, number>();
+
+function escaping(el: El): number {
+  if (el.kind !== "frame") return -0.5;
+  const cached = escapeCache.get(el);
+
+  if (cached !== undefined) return cached;
+  const flexOrGrid = /flex|grid/.test(el.style.display);
+  const rank = Math.max(-0.5, ...el.children.map((c) => paintOrder(c, flexOrGrid)));
+  escapeCache.set(el, rank);
+
+  return rank;
+}
+
+export function paintOrder(el: El, flexOrGrid = false): number {
+  const z = parseInt(el.style.zIndex);
+
+  if (el.style.position !== "static" || (flexOrGrid && !Number.isNaN(z))) return Number.isNaN(z) ? 0 : z;
+
+  return stacks(el.style) ? 0 : escaping(el);
 }
 
 export function layerOrder(children: El[], movable: (i: number) => boolean, flexOrGrid: boolean) {
@@ -522,9 +727,12 @@ const SYNTHETIC: Style = {
   objectFit: "fill",
 };
 
-export const SYNTHETIC_TAGS = { stack: "Stack", offset: "Offset", align: "Wrapper" } as const;
+export const SYNTHETIC_TAGS = { stack: "Stack", offset: "Offset", align: "Wrapper", line: "Line" } as const;
 
-const paintedAs = (c: El): Partial<Style> => ({ position: c.style.position, zIndex: c.style.zIndex });
+const paintedAs = (c: El): Partial<Style> => ({
+  position: c.style.position === "static" && stacks(c.style) ? "relative" : c.style.position,
+  zIndex: c.style.zIndex,
+});
 
 const synthetic = (
   tag: keyof typeof SYNTHETIC_TAGS,
@@ -548,9 +756,11 @@ const pseudoEl = (p: Pseudo): FrameEl => ({
   cls: [],
   box: p.box,
   style: { ...p.style, position: p.flow ? "static" : "absolute" },
-  children: [],
+  children: p.text
+    ? [{ kind: "text", tag: "#text", cls: [], box: p.box, content: p.box, style: SYNTHETIC, runs: [p.text] }]
+    : [],
   pseudos: [],
-  bgImages: [],
+  bgImages: p.bgImages ?? [],
   vars: p.vars,
 });
 
@@ -562,7 +772,10 @@ function offsetWrapper(c: El, parent: FrameEl): El {
   const [x, y, w, h] = c.box;
   const origin = y - ty;
   const cb = contentBox(parent);
-  const centered = near(origin + h / 2, cb[1] + cb[3] / 2);
+  const dir = directionOf(parent);
+
+  const centered =
+    (dir !== "HORIZONTAL" || crossAlignOf(parent, dir) === "CENTER") && near(origin + h / 2, cb[1] + cb[3] / 2);
 
   if (!centered && ty < 0) return c;
   const grow = centered ? 2 * Math.abs(ty) : ty;
@@ -576,15 +789,17 @@ function offsetWrapper(c: El, parent: FrameEl): El {
 }
 
 function marginWrapper(c: El, parent: FrameEl): El {
-  const [t, r, b, l] = c.style.margin;
+  const [mt, mr, mb, ml] = c.style.margin;
   const dir = directionOf(parent);
+  const gapsHoldMain = dir !== "GRID" && mainAlignOf(parent, dir) === "MIN";
 
-  if (
-    isAbsolute(c) ||
-    (dir !== "GRID" && mainAlignOf(parent, dir) === "MIN") ||
-    [t, r, b, l].every((m) => Math.abs(m) < 0.5)
-  )
+  if (isAbsolute(c) || [mt, mr, mb, ml].some((m) => m < 0) || (gapsHoldMain && !parent.style.display.endsWith("flex")))
     return c;
+  const row = dir === "HORIZONTAL";
+  const keep = (m: number, main: boolean) => (gapsHoldMain && main ? 0 : m);
+  const [t, r, b, l] = [keep(mt, !row), keep(mr, row), keep(mb, !row), keep(ml, row)];
+
+  if ([t, r, b, l].every((m) => m < 0.5)) return c;
   const [x, y, w, h] = c.box;
 
   return synthetic(
@@ -593,6 +808,41 @@ function marginWrapper(c: El, parent: FrameEl): El {
     [{ ...c, style: { ...c.style, margin: [0, 0, 0, 0] } }],
     { ...paintedAs(c), pad: [t, r, b, l] },
   );
+}
+
+const inlineLevel = (c: El) =>
+  c.style.display.startsWith("inline") && (c.kind !== "text" || singleLine(c)) && !isAbsolute(c);
+
+function lineWrappers(el: FrameEl): El[] {
+  if (directionOf(el) !== "VERTICAL" || /flex|grid/.test(el.style.display)) return el.children;
+  const lines: El[][] = [];
+
+  for (const c of el.children) {
+    const line = lines[lines.length - 1];
+    const last = line?.[line.length - 1];
+
+    if (
+      line &&
+      last &&
+      inlineLevel(c) &&
+      inlineLevel(last) &&
+      overlaps(last.box, c.box, "y") &&
+      c.box[0] >= end(last.box, "x") - TOL
+    )
+      line.push(c);
+    else lines.push([c]);
+  }
+
+  if (lines.every((l) => l.length === 1)) return el.children;
+
+  return lines.map((line) => {
+    if (line.length === 1) return line[0];
+    const [x, y] = [Math.min(...line.map((c) => c.box[0])), Math.min(...line.map((c) => c.box[1]))];
+    const right = Math.max(...line.map((c) => end(c.box, "x")));
+    const bottom = Math.max(...line.map((c) => end(c.box, "y")));
+
+    return synthetic("line", [x, y, right - x, bottom - y], line, { display: "flex", align: "center" });
+  });
 }
 
 function alignWrappers(el: FrameEl): El[] {
@@ -617,7 +867,7 @@ function groupByGaps(el: FrameEl): El[] {
   const gaps = gapsOf(flow, a);
   const tight = Math.min(...gaps) + UNIFORM_GAP_TOLERANCE_PX;
 
-  if (Math.max(...gaps) <= tight) return el.children;
+  if (Math.min(...gaps) < -TOL || Math.max(...gaps) <= tight) return el.children;
   const segments: El[][] = [[flow[0]]];
   gaps.forEach((g, i) => (g > tight ? segments.push([flow[i + 1]]) : segments[segments.length - 1].push(flow[i + 1])));
   const cb = contentBox(el);
@@ -645,12 +895,41 @@ function groupByGaps(el: FrameEl): El[] {
 }
 
 function restructure(el: FrameEl): FrameEl {
-  const aligned: FrameEl = { ...el, children: alignWrappers(el) };
+  const lined: FrameEl = { ...el, children: lineWrappers(el) };
+  const aligned: FrameEl = { ...lined, children: alignWrappers(lined) };
 
   return { ...aligned, children: groupByGaps(aligned) };
 }
 
+function lineBoxed(el: TextEl): TextEl {
+  const lh = Math.max(...el.runs.map((r) => r.lineHeight));
+  const [x, y, w, h] = el.box;
+  const lines = Math.max(1, Math.round(h / lh));
+  const glyphs = h - (lines - 1) * lh;
+
+  return glyphs < lh ? { ...el, box: [x, round(y - (lh - glyphs) / 2), w, lines * lh] } : el;
+}
+
+function keptSpace(el: TextEl): TextEl {
+  const last = el.runs[el.runs.length - 1];
+
+  return last.text.endsWith(" ")
+    ? { ...el, runs: [...el.runs.slice(0, -1), { ...last, text: last.text.replace(/ $/, "\u00a0") }] }
+    : el;
+}
+
+function balanced(el: TextEl): TextEl {
+  const [x, , w] = el.content;
+  const lines = el.content[3] / Math.max(...el.runs.map((r) => r.lineHeight));
+
+  return el.style.textWrap && lines > 1.5 && w < el.box[2] - TOL
+    ? { ...el, box: [x, el.box[1], Math.ceil(w), el.box[3]] }
+    : el;
+}
+
 export function normalize(el: El): El {
+  if (el.kind === "text") return balanced(el.tag === "#text" ? keptSpace(lineBoxed(el)) : el);
+
   if (el.kind !== "frame") return el;
   const children = el.children.map(normalize);
 

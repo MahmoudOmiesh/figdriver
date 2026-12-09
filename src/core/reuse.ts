@@ -1,6 +1,6 @@
 import { isSimpleIcon } from "./foundations";
 import { layoutOf, type Layout, type Parent, type Sizing } from "./layout";
-import { selectorOf, truncateList, type El, type FrameEl } from "./snapshot";
+import { ownSize, selectorOf, truncateList, type El, type FrameEl } from "./snapshot";
 import type { Assigned, ComponentRule } from "./spec";
 
 type Rules = { assignments: Map<El, Assigned>; mains: Map<ComponentRule, Map<string, El>> };
@@ -11,15 +11,9 @@ const key = (v: Keyed | Keyed[]) => JSON.stringify(v, (_, x) => (Number.isFinite
 
 function placeKey(el: El, l: Layout) {
   const { w, h } = l.place;
+  const [ew, eh] = ownSize(el);
 
-  return key([
-    l.place,
-    l.maxWidth,
-    l.minHeight,
-    l.rotation,
-    w === "FIXED" ? el.box[2] : w,
-    h === "FIXED" ? el.box[3] : h,
-  ]);
+  return key([l.place, l.maxWidth, l.minHeight, l.rotation, w === "FIXED" ? ew : w, h === "FIXED" ? eh : h]);
 }
 
 export const optionalIn = (rule: ComponentRule | undefined) => (el: El, parent: El) =>
@@ -121,7 +115,14 @@ export function reuseGap(shown: El, want: El, rules: Rules): string | undefined 
     }
 
     if (s.kind !== "frame" || w.kind !== "frame") return;
-    const parentOf = (el: typeof s, l: Layout): Parent => ({ el, container: l.container!, w: l.place.w, h: l.place.h });
+
+    const parentOf = (el: typeof s, l: Layout): Parent => ({
+      el,
+      container: l.container!,
+      flow: l.flow,
+      w: l.place.w,
+      h: l.place.h,
+    });
 
     for (const [i, c] of s.children.entries()) {
       const j = pairs[i];

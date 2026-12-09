@@ -609,6 +609,96 @@ describe("CLI contract", () => {
     }
   });
 
+  test("import capture inlines <use> sprites with the symbol's own paint and size", () => {
+    const dir = mkdtempSync(join(tmpdir(), "figdriver-capture-sprite-"));
+    const html = join(dir, "index.html");
+    const out = join(dir, "out");
+
+    writeFileSync(
+      html,
+      `<!doctype html>
+<html>
+<body style="margin: 0; color: #ff0000">
+  <svg width="0" height="0" style="position: absolute">
+    <symbol id="check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12l5 5L20 6"/></symbol>
+    <svg id="dot" width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="8"/></svg>
+  </svg>
+  <svg width="24" height="24"><use href="#check"/></svg>
+  <svg width="24" height="24"><use href="#dot"/></svg>
+</body>
+</html>`,
+    );
+
+    try {
+      const result = figdriver("import", "capture", out, html, "--json");
+
+      if (result.status !== 0 && result.stderr.includes("No Chromium-based browser found")) return;
+      expect(result.status).toBe(0);
+
+      const snapshot: { root: { children: { box: number[]; svg?: string }[] } } = JSON.parse(
+        readFileSync(join(out, "snapshot.json"), "utf8"),
+      );
+
+      const [check, dot] = snapshot.root.children.filter((c) => c.box[2] === 24).map((c) => c.svg ?? "");
+
+      expect(check).toContain('<g fill="none" stroke="rgb(255, 0, 0)" stroke-width="2"><path');
+      expect(dot).toMatch(/<svg [^>]*width="16" height="16"[^>]*><g><circle/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test("import capture screenshots CSS motion as the snapshot read it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "figdriver-capture-motion-"));
+    const html = join(dir, "index.html");
+    const out = join(dir, "out");
+
+    writeFileSync(
+      html,
+      `<!doctype html>
+<html>
+<head><style>
+  body { margin: 0; background: #ffffff; }
+  div { width: 40px; height: 40px; margin-bottom: 20px; background: #000000; }
+  @keyframes slide { to { transform: translateX(1000px); } }
+  #marquee { animation: slide 2s linear infinite; }
+  @keyframes fade { from { opacity: 0; } }
+  #fade { animation: fade 0.3s; }
+  @media (max-width: 639px) {
+    #fade { display: none; }
+  }
+</style></head>
+<body><div id="marquee"></div><div id="fade"></div></body>
+</html>`,
+    );
+
+    try {
+      const result = figdriver("import", "capture", out, html, "--json");
+
+      if (result.status !== 0 && result.stderr.includes("No Chromium-based browser found")) return;
+      expect(result.status).toBe(0);
+
+      const snapshot: { root: { children: { box: number[] }[] } } = JSON.parse(
+        readFileSync(join(out, "snapshot.json"), "utf8"),
+      );
+
+      const shot = PNG.sync.read(readFileSync(join(out, "ref/page.png")));
+
+      const centers = snapshot.root.children.map(({ box: [x, y, w, h] }) => {
+        const i = (Math.round(y + h / 2) * shot.width + Math.round(x + w / 2)) * 4;
+
+        return [...shot.data.subarray(i, i + 3)];
+      });
+
+      expect(centers).toEqual([
+        [0, 0, 0],
+        [0, 0, 0],
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
   test("import capture preserves static WebGL, records moving and motion-gated canvases, and treats transparent oklch() as clear", () => {
     const dir = mkdtempSync(join(tmpdir(), "figdriver-capture-media-"));
     const html = join(dir, "index.html");
