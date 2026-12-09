@@ -1,6 +1,6 @@
 {
   "name": "figdriver",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Playwright for Figma: drive a Figma file from the terminal or a coding agent, and rebuild web pages in it as design systems.",
   "keywords": [
     "agent-skill",
