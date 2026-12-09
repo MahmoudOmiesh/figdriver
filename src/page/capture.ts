@@ -705,6 +705,7 @@ async function holdAnimations() {
   paused.push(...running());
 
   for (const a of paused) a.pause();
+  await Promise.allSettled(paused.map((a) => a.ready));
 }
 
 function freezeMotion() {
