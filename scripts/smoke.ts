@@ -2,6 +2,7 @@ import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import type { ErrorResult } from "../cli/result";
 
 const repo = resolve(import.meta.dirname, "..");
 const root = mkdtempSync(join(tmpdir(), "figdriver-smoke-"));
@@ -147,10 +148,16 @@ function runImportGuide(app: string, run: string) {
       });
     } catch (e) {
       if (!(e instanceof Error)) throw e;
-      const { stderr } = execOutput(e);
+      const { stdout, stderr } = execOutput(e);
+      let message = stderr;
 
-      if (!/No debugging browser on port 1|Run it first|Could not start headless/.test(stderr))
-        throw new Error(`"${line}" failed:\n${stderr}`);
+      if (line.split(" ").includes("--json")) {
+        const result: ErrorResult = JSON.parse(stdout);
+        message = result.error;
+      }
+
+      if (!/No debugging browser on port 1|Run it first|Could not start headless/.test(message))
+        throw new Error(`"${line}" failed:\n${stdout}${stderr}`);
     }
   }
 }
