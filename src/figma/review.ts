@@ -1,3 +1,4 @@
+import { destinationsOf } from "./prototype";
 import { hexOf } from "../core/css";
 import { fnv1a } from "../core/naming";
 import type { Audit, AuditRules } from "../core/protocol";
@@ -108,14 +109,9 @@ export async function auditOf(roots: SceneNode[], rules: AuditRules = "run"): Pr
   const broken: SceneNode[] = [];
 
   for (const n of rules === "authored" ? nodes : []) {
-    const destinations =
-      "reactions" in n
-        ? n.reactions.flatMap((r) =>
-            (r.actions ?? []).flatMap((a) => (a.type === "NODE" && a.destinationId ? [a.destinationId] : [])),
-          )
-        : [];
+    if (!("reactions" in n)) continue;
 
-    for (const id of destinations) {
+    for (const id of destinationsOf(n.reactions)) {
       const dest = await figma.getNodeByIdAsync(id);
 
       if (!dest || dest.removed) {
@@ -291,6 +287,7 @@ export async function treeOf(roots: SceneNode[], owner?: string) {
       }),
       ...("layoutMode" in n && {
         layout: [n.layoutMode, round(n.itemSpacing), n.primaryAxisAlignItems, n.counterAxisAlignItems],
+        ...(n.itemReverseZIndex && { itemReverseZIndex: true }),
         pad: [n.paddingTop, n.paddingRight, n.paddingBottom, n.paddingLeft].map(round),
         ...(n.layoutMode === "GRID" && {
           grid: [n.gridColumnSizes, n.gridRowSizes, round(n.gridRowGap), round(n.gridColumnGap)],

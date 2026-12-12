@@ -374,6 +374,18 @@ describe("layer order", () => {
     expect(order.map((i) => children[i].tag)).toEqual(["below", "a", "b", "badge"]);
   });
 
+  test("a full-bleed background stays behind raised content even when a lower flow sibling follows", () => {
+    const content = frame("content", [0, 0, 100, 80], { zIndex: "1" }, [
+      frame("title", [0, 0, 100, 80], { position: "relative", zIndex: "2" }),
+    ]);
+
+    const background = frame("background", [0, 0, 100, 100], { position: "absolute", zIndex: "1" });
+    const footer = frame("footer", [0, 80, 100, 20], { position: "relative", zIndex: "0" });
+    const children = [content, background, footer];
+    const order = layerOrder(children, (i) => isAbsolute(children[i]), false);
+    expect(order.map((i) => children[i].tag)).toEqual(["background", "content", "footer"]);
+  });
+
   test("a wrapper made for a child's margin or shift paints where the child did, so its z-index survives", () => {
     const raised = frame("raised", [0, 10, 100, 40], { margin: [10, 0, 0, 0], zIndex: "2" });
 

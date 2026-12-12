@@ -154,6 +154,14 @@ export type StyleDiff = {
 
 export type TextOverride = { name: string; text: string };
 
+export type PrototypeAction = {
+  type: string;
+  destination?: string;
+  navigation?: string;
+  transition?: string;
+  conditionalBlocks?: { hasCondition: boolean; actions: PrototypeAction[] }[];
+};
+
 export type Layer = {
   id: string;
   type: string;
@@ -202,7 +210,7 @@ export type Layer = {
   deduped?: true;
   reactions?: {
     trigger: string;
-    actions: { type: string; destination?: string; navigation?: string; transition?: string }[];
+    actions: PrototypeAction[];
   }[];
   overflow?: string;
   devStatus?: { type: string; description?: string };
@@ -259,6 +267,7 @@ export type CompactInspect = {
   degraded?: "layout-only" | "section-plan";
   note?: string;
   sections?: SectionPlanEntry[];
+  nextOffset?: number;
 };
 
 export type RawImageFormat = "png" | "jpg" | "gif" | "webp" | "bin";
@@ -407,7 +416,11 @@ export type InspectApi = {
   collections(): Promise<Collection[]>;
   inventory(): Promise<Inventory>;
   layers(target: NodeTarget, depth: number, options?: InspectOptions): Promise<TargetedLayers>;
-  compactLayers(target: NodeTarget, depth: number, options?: InspectOptions): Promise<TargetedCompact>;
+  compactLayers(
+    target: NodeTarget,
+    depth: number,
+    options?: InspectOptions & { offset?: number },
+  ): Promise<TargetedCompact>;
   find(query: FindQuery): Promise<FindResults>;
   importTokens(plan: TokenImportPlan): Promise<TokenImportSummary>;
 };

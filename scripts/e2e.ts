@@ -362,6 +362,54 @@ try {
   writeFileSync(join(fixture, "index.ts"), FIXTURE_SPEC);
 
   await wipe();
+  await check("balanced headings, positioned words and overlapping grid items keep their geometry", async () => {
+    const dir = join(temp, "typography");
+    const html = join(temp, "source/typography.html");
+    writeFileSync(
+      html,
+      `<!doctype html><style>
+      body { margin: 0; }
+      h1 { font: 48px/56px Arial, sans-serif; width: 365px; text-wrap: balance; margin: 0; position: relative; z-index: 2; }
+      div { position: relative; z-index: 1; }
+      .grid { display: grid; grid-template: 200px / 320px; width: 320px; height: 200px; position: relative; z-index: 0; }
+      .grid article { grid-area: 1/1; width: 320px; height: 200px; }
+      .overlay { display: flex; background: blue; }
+      span { font: 44px/44px Arial, sans-serif; display: inline-block; padding: 4px; overflow: hidden; }
+    </style>
+    <header class="hero"><h1>Reliable infrastructure</h1><div><span>Where</span><span>teams</span><span>review</span></div>
+      <section class="grid"><article></article><article class="overlay"></article></section></header>`,
+    );
+    const capture = await figdriver("import", "capture", dir, html);
+
+    if (!capture.ok) return capture.error ?? "capture failed";
+    writeFileSync(
+      join(dir, "index.ts"),
+      `import { importDesign } from "figdriver";
+      import snapshot from "./snapshot.json";
+      importDesign({ name: "Fixture", snapshot, font: "Inter", images: {}, components: [], sections: [{ name: "Hero", match: el => el.tag === "header" }] });`,
+    );
+    const built = await figdriver("import", "run", dir, "--page", HOME);
+
+    if (!built.ok) return built.error ?? "typography build failed";
+
+    return tab<string | undefined>(`
+      const nodes = layers();
+      const texts = nodes.filter(n => n.type === "TEXT");
+      const heading = texts.find(n => n.characters === "Reliable infrastructure");
+      if (!heading || heading.height !== 112 || heading.width > 365) return "heading wrapped outside its original two lines";
+      if (!heading.parent.itemReverseZIndex) return "the lower flow sibling paints over the raised heading";
+      const overlay = nodes.find(n => n.name === "Overlay");
+      if (!overlay || overlay.height !== 200 || overlay.width !== 320) return "overlapping grid item lost its size";
+      const words = texts.filter(n => ["Where", "teams", "review"].includes(n.characters))
+        .sort((a, b) => a.absoluteBoundingBox.x - b.absoluteBoundingBox.x);
+      if (words.length !== 3 || words.some(n => !n.textStyleId)) return "expected three styled words";
+      for (let i = 1; i < words.length; i++) {
+        const prev = words[i - 1].absoluteBoundingBox;
+        if (words[i].absoluteBoundingBox.x - prev.x - prev.width < 4) return "word spacing collapsed";
+      }
+    `);
+  });
+  await wipe();
   const first = await run();
 
   if (first.outcome !== "replace")
@@ -554,6 +602,26 @@ try {
     if (!kept) return "the edit is gone";
   });
 
+  await check("a failed eval reports partial edits before an agent retries", async () => {
+    const failed = await figdriver(
+      "eval",
+      "--page",
+      HOME,
+      "-e",
+      `${PRELUDE}
+      person(figma.createFrame()).name = "Partial edit";
+      throw new Error("trial failure");`,
+    );
+
+    const found = await tab<boolean>(`
+      const frame = figma.currentPage.children.find(n => n.name === "Partial edit");
+      frame?.remove();
+      return !!frame;`);
+
+    if (!found || failed.ok || !failed.error?.includes("trial failure") || !failed.error.includes("doctor --json"))
+      return failed.error ?? "no partial-write warning";
+  });
+
   const outside = await tab<Outside>(OUTSIDE);
   const replaced = await run();
   const moved = await pointsAt(outside);
@@ -672,6 +740,29 @@ try {
     if (r.outcome !== "refuse-in-use") return `outcome ${r.outcome}`;
 
     if (!same(before.roots, after.roots)) return "the output was replaced";
+  });
+
+  await check("a conditional prototype link follows a replaced screen", async () => {
+    const before = await tab<string>(`
+      const screen = roots().flatMap((r) => r.type === "SECTION" ? r.children : []).find(n => n.type === "FRAME");
+      await (await node("${prototype.mine}")).setReactionsAsync([{ trigger: {type:"ON_CLICK"}, actions: [{
+        type:"CONDITIONAL", conditionalBlocks: [
+          {condition:{type:"BOOLEAN", resolvedType:"BOOLEAN", value:true}, actions:[{type:"NODE", destinationId:screen.id, navigation:"NAVIGATE", transition:null}]},
+          {actions:[{type:"BACK"}]}
+        ]
+      }] }]);
+      return screen.id;
+    `);
+
+    const r = await run();
+
+    const after = await tab<string | null>(`
+      const blocks = (await node("${prototype.mine}")).reactions[0]?.actions?.[0]?.conditionalBlocks;
+      return blocks?.[1]?.actions[0]?.type === "BACK" ? blocks[0].actions[0]?.destinationId ?? null : null;
+    `);
+
+    if (r.outcome !== "replace" || after === before || !(await isScreen(after)))
+      return `${r.outcome} left the destination at ${after}`;
   });
 
   await check("a prototype link to a layer inside the output blocks the replace", async () => {

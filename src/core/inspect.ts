@@ -302,11 +302,61 @@ export function diffInstanceDescendants(
   };
 }
 
+function sectionPage(
+  sections: SectionPlanEntry[],
+  offset: number,
+  budget: number,
+  colorProfile?: ColorProfile,
+): CompactInspect {
+  if (offset >= sections.length && offset > 0)
+    throw new Error("Section offset is past the end. Run inspect again without --offset.");
+
+  const page: SectionPlanEntry[] = [];
+
+  const plan: CompactInspect = {
+    colorProfile,
+    degraded: "section-plan",
+    sections: page,
+    note:
+      sections.length > 1
+        ? "Inspect a section with `figdriver inspect --node <id> --compact`. Continue this list with --offset <nextOffset> if present."
+        : "Narrow with `figdriver find` or inspect the node without --compact to read full details.",
+    nextOffset: sections.length,
+  };
+
+  let remaining = budget - byteSize(plan);
+
+  for (let i = offset; i < sections.length; i++) {
+    let entry = sections[i];
+    let bytes = utf8Bytes(JSON.stringify(entry)) + Number(page.length > 0);
+
+    if (bytes > remaining && page.length) break;
+
+    if (bytes > remaining) {
+      entry = { ...entry, name: "…" };
+      bytes = utf8Bytes(JSON.stringify(entry));
+
+      if (bytes > remaining) throw new Error("Section id exceeds the compact budget. Narrow the target with find.");
+    }
+
+    page.push(entry);
+    remaining -= bytes;
+  }
+
+  const next = offset + page.length;
+  plan.nextOffset = next < sections.length ? next : undefined;
+
+  return plan;
+}
+
 export function compactInspect(
   layers: Layer[],
-  opts: { colorProfile?: ColorProfile; budgetBytes?: number } = {},
+  opts: { colorProfile?: ColorProfile; budgetBytes?: number; offset?: number } = {},
 ): CompactInspect {
   const budget = opts.budgetBytes ?? DEFAULT_COMPACT_BUDGET_BYTES;
+
+  if (opts.offset) return sectionPage(sectionPlanOf(layers), opts.offset, budget, opts.colorProfile);
+
   const counts = new Map<string, { ref: StyleRef; count: number }>();
 
   for (const layer of layers) collectStyles(layer, counts);
@@ -325,6 +375,8 @@ export function compactInspect(
   if (fullBytes <= budget) return full;
 
   const sections = sectionPlanOf(layers);
+
+  if (fullBytes > budget * 2 && sections.length > 1) return sectionPage(sections, 0, budget, opts.colorProfile);
   const kb = (fullBytes / 1024).toFixed(1);
   const budgetKb = (budget / 1024).toFixed(0);
   const stripped = layers.map(stripAppearance);
@@ -336,25 +388,7 @@ export function compactInspect(
     nodes: stripped,
   };
 
-  const layoutFits = byteSize(layoutOnly) <= budget;
+  if (byteSize(layoutOnly) <= budget) return layoutOnly;
 
-  if (fullBytes <= budget * 2 && layoutFits) return layoutOnly;
-
-  if (sections.length >= 2) {
-    return {
-      colorProfile: opts.colorProfile,
-      degraded: "section-plan",
-      note: `Full output was ${kb} KB (over ${budgetKb} KB compact budget). Inspect each section at full detail with \`figdriver inspect --node <id> --compact\`.`,
-      sections,
-    };
-  }
-
-  if (layoutFits) return layoutOnly;
-
-  return {
-    colorProfile: opts.colorProfile,
-    degraded: "section-plan",
-    note: `Full output was ${kb} KB (over ${budgetKb} KB compact budget). Narrow with \`figdriver inspect --node <id> --compact --depth 2\` or \`figdriver find\`.`,
-    sections,
-  };
+  return sectionPage(sections, 0, budget, opts.colorProfile);
 }

@@ -1,3 +1,4 @@
+import { destinationsOf, retarget } from "./prototype";
 import { componentFullName, hasAncestor, localStyles, read, type ownedItems } from "./owned";
 import type { Use } from "../core/rerun";
 
@@ -109,12 +110,6 @@ function rebindAlias(x: Variable | Style, [, at, , key]: Path, to: Variable) {
     );
 }
 
-const retarget = (reactions: readonly Reaction[], from: string, to: string): Reaction[] =>
-  reactions.map((r) => ({
-    trigger: r.trigger,
-    actions: r.actions?.map((a) => (a.type === "NODE" && a.destinationId === from ? { ...a, destinationId: to } : a)),
-  }));
-
 export async function usesOf(old: Items, skip: PageNode[]) {
   const parts = await partsOf(old);
   const keyOf = new Map(parts.map(([key, part]) => [part.id, key]));
@@ -202,13 +197,8 @@ export async function usesOf(old: Items, skip: PageNode[]) {
 
       if (!("reactions" in n)) continue;
 
-      for (const r of n.reactions) {
-        for (const a of r.actions ?? []) {
-          const from = a.type === "NODE" && a.destinationId;
-
-          if (from) await link(at(n), from, (to) => n.setReactionsAsync(retarget(n.reactions, from, to.id)));
-        }
-      }
+      for (const from of destinationsOf(n.reactions))
+        await link(at(n), from, (to) => n.setReactionsAsync(retarget(n.reactions, from, to.id)));
     }
 
     for (const f of page.flowStartingPoints) {

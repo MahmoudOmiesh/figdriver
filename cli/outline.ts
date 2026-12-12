@@ -1,4 +1,5 @@
 import { iconKey, isSimpleIcon } from "../src/core/foundations";
+import { textName } from "../src/core/naming";
 import { selectorOf, textOf, walk, type El, type Snapshot, type SvgEl } from "../src/core/snapshot";
 
 const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}…` : s);
@@ -14,9 +15,9 @@ const signature = (el: El): string =>
 
 const iconFragment = (el: SvgEl) => clip(iconKey(el).match(/ d="([^"]*)"/)?.[1] ?? iconKey(el), 28);
 
-function detail(el: El) {
+function detail(el: El, parent?: El) {
   if (el.kind === "text")
-    return `"${clip(textOf(el).replace(/\n/g, " "), 48)}"  ${el.runs[0].size}px/${el.runs[0].weight}`;
+    return `"${clip(textOf(el).replace(/\n/g, " "), 48)}"  ${el.runs[0].size}px/${el.runs[0].weight}  text=${JSON.stringify(textName(el, parent, true))}`;
 
   if (el.kind === "image") return `image=${el.image}`;
 
@@ -32,10 +33,10 @@ const descendants = (el: El): number =>
 export function outline(snapshot: Snapshot, maxDepth = Infinity) {
   const lines: string[] = [];
 
-  const visit = (el: El, depth: number) => {
+  const visit = (el: El, depth: number, parent?: El) => {
     const pad = "  ".repeat(depth);
     lines.push(
-      `${pad}${el.kind === "text" && el.tag === "#text" ? "" : `${selectorOf(el)}  `}${Math.round(el.box[2])}×${Math.round(el.box[3])}  ${detail(el)}`.trimEnd(),
+      `${pad}${el.kind === "text" && el.tag === "#text" ? "" : `${selectorOf(el)}  `}${Math.round(el.box[2])}×${Math.round(el.box[3])}  ${detail(el, parent)}`.trimEnd(),
     );
 
     if (el.kind !== "frame" || !el.children.length) return;
@@ -50,9 +51,25 @@ export function outline(snapshot: Snapshot, maxDepth = Infinity) {
       let same = 1;
 
       while (i + same < el.children.length && signature(el.children[i + same]) === signature(el.children[i])) same++;
-      visit(el.children[i], depth + 1);
+      visit(el.children[i], depth + 1, el);
 
-      if (same > 1) lines.push(`${pad}  × ${same - 1} more like it`);
+      if (same > 1) {
+        const samples: string[] = [];
+
+        if (maxDepth === Infinity) {
+          for (const child of el.children.slice(i + 1, i + Math.min(same, 4))) {
+            const parts: string[] = [];
+            walk(child, (node) => {
+              if (node.kind === "text") parts.push(textOf(node));
+            });
+
+            if (parts.length) samples.push(JSON.stringify(clip(parts.join(" · ").replace(/\s+/g, " "), 72)));
+          }
+        }
+
+        lines.push([`${pad}  × ${same - 1} more like it`, ...samples].join("  "));
+      }
+
       i += same;
     }
   };

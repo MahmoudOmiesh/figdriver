@@ -50,6 +50,7 @@ const OPTIONS = {
   include: { type: "string" },
   "expand-instances": { type: "boolean" },
   compact: { type: "boolean" },
+  offset: { type: "string" },
   images: { type: "boolean" },
   collection: { type: "string" },
   strict: { type: "boolean" },
@@ -65,6 +66,7 @@ const OPTIONS = {
   ruleset: { type: "string" },
   out: { type: "string" },
   "max-mismatch": { type: "string" },
+  "max-local-mismatch": { type: "string" },
   embed: { type: "string" },
   "new-window": { type: "boolean" },
   help: { type: "boolean", short: "h" },
@@ -73,11 +75,26 @@ const OPTIONS = {
 
 const VIEWPORT = "[1-9]\\d*x[1-9]\\d*";
 
+const percentage: readonly [string, (v: string) => boolean] = [
+  "a percentage from 0 to 100, such as 1.5",
+  (v: string) => /^\d+(\.\d+)?$/.test(v) && Number(v) <= 100,
+];
+
 const VALUES: ReadonlyMap<
-  "depth" | "limit" | "scale" | "timeout" | "viewport" | "max-mismatch" | "bounds" | "ruleset",
+  | "depth"
+  | "offset"
+  | "limit"
+  | "scale"
+  | "timeout"
+  | "viewport"
+  | "max-mismatch"
+  | "max-local-mismatch"
+  | "bounds"
+  | "ruleset",
   readonly [string, (value: string) => boolean]
 > = new Map([
   ["depth", ["a whole number, such as 3", (v) => /^\d+$/.test(v)]],
+  ["offset", ["a whole number, such as 100", (v) => /^\d+$/.test(v) && Number.isSafeInteger(Number(v))]],
   ["limit", ["a whole number above 0, such as 50", (v) => /^[1-9]\d*$/.test(v)]],
   ["scale", ["a number above 0, such as 2", (v) => Number(v) > 0 && Number.isFinite(Number(v))]],
   ["timeout", ["a number above 0, such as 120", (v) => Number(v) > 0 && Number.isFinite(Number(v))]],
@@ -88,7 +105,8 @@ const VALUES: ReadonlyMap<
       (v) => new RegExp(`^${VIEWPORT}(,${VIEWPORT})*$`).test(v),
     ],
   ],
-  ["max-mismatch", ["a percentage from 0 to 100, such as 1.5", (v) => /^\d+(\.\d+)?$/.test(v) && Number(v) <= 100]],
+  ["max-mismatch", percentage],
+  ["max-local-mismatch", percentage],
   ["bounds", ["render or layout", (v) => v === "render" || v === "layout"]],
   ["ruleset", ["run or authored", (v) => v === "run" || v === "authored"]],
 ]);
@@ -219,14 +237,26 @@ export const COMMANDS = {
   },
   inspect: {
     kind: "leaf",
-    args: `[(--node <id>... | --page <name|id> | --selection) [--depth 3] [--include <sections>] [--expand-instances | --compact]] ${FILE} [--wait] [--json]`,
+    args: `[(--node <id>... | --page <name|id> | --selection) [--depth 3] [--include <sections>] [--expand-instances | --compact [--offset n]]] ${FILE} [--wait] [--json]`,
     most: 0,
-    flags: ["node", "page", "selection", "depth", "include", "expand-instances", "compact", "file", "wait", "json"],
+    flags: [
+      "node",
+      "page",
+      "selection",
+      "depth",
+      "include",
+      "expand-instances",
+      "compact",
+      "offset",
+      "file",
+      "wait",
+      "json",
+    ],
     summary: "Read file inventory or narrow layer subtree details",
     details:
       "With no target flags: prints the file inventory (pages, prototype flows, variable collections with modes and codeSyntax, styles, and components with property definitions). " +
       "With --node (repeatable), --page, or --selection: prints layer trees up to --depth levels deep, including gradient CSS angles, image scaleMode/crop transforms, component docs/propertyDefinitions, Display P3 profile, and visible text overrides on collapsed instances. " +
-      "--compact optimizes for Figma-to-code: it expands each component's first instance once and deduplicates later repeats (preserving textOverrides and styleDiffs), deduplicates repeated fills/strokes/effects/fonts into a content-hashed `styles` table, and degrades over-budget trees to `layout-only` or a drillable `section-plan`. " +
+      "--compact optimizes for Figma-to-code: it expands each component's first instance once and deduplicates later repeats (preserving textOverrides and styleDiffs), deduplicates repeated fills/strokes/effects/fonts into a content-hashed `styles` table, and degrades over-budget trees to `layout-only` or a drillable `section-plan`. Compact results fit 48 KiB. When nextOffset is present, repeat with --offset <nextOffset> for more sections. " +
       "--expand-instances expands every instance, and --include adds prototype, handoff, variables, text-runs, grids, vectors, or all (comma-separated). " +
       "Use `find` first to locate specific node ids on large pages; terminal tree dumps above 16 KB without --compact print a section summary unless --json is passed. To export variables as CSS/Tailwind/DTCG, use `figdriver tokens export`.",
     examples: [
@@ -324,13 +354,13 @@ export const COMMANDS = {
   },
   parity: {
     kind: "leaf",
-    args: `<node-id> <reference.png> [--out out/parity] [--bounds layout|render] [--max-mismatch <pct>] ${FILE} [--wait] [--json]`,
+    args: `<node-id> <reference.png> [--out out/parity] [--bounds layout|render] [--max-mismatch <pct>] [--max-local-mismatch <pct>] ${FILE} [--wait] [--json]`,
     most: 2,
-    flags: ["out", "bounds", "max-mismatch", "file", "wait", "json"],
+    flags: ["out", "bounds", "max-mismatch", "max-local-mismatch", "file", "wait", "json"],
     summary: "Visually diff one Figma node against a reference PNG",
     details:
       "Exports <node-id> (at layout bounds by default) and diffs it against <reference.png>, writing a side-by-side triptych into --out. " +
-      "Exits 1 when mismatch exceeds --max-mismatch percent. To diff a web-to-Figma rebuild directory, use `figdriver import parity <dir>`.",
+      "Exits 1 above --max-mismatch percent overall or --max-local-mismatch percent in any 32×32 window (smaller for small images). JSON mismatch values are fractions (0.02 means 2%). To diff a web-to-Figma rebuild directory, use `figdriver import parity <dir>`.",
     examples: ["figdriver parity 1:23 ref/expected.png --out out/parity --max-mismatch 2"],
     run: ([nodeId, reference], { flags, say }) => runNodeParityCommand(nodeId, reference, flags, say),
   },
@@ -374,7 +404,7 @@ export const COMMANDS = {
         flags: ["depth"],
         summary: "Print a captured page's tag/class tree, tokens, and icons footer",
         details:
-          "Prints the captured snapshot in <dir>/snapshot.json as a compact tree of tags, classes, tokens, and distinct icon SVG fragments to write spec match rules against.",
+          "Prints the captured snapshot in <dir>/snapshot.json as a compact tree of tags, classes, tokens, and distinct icon SVG fragments to write spec match rules against. Use text= for component text property names. Omit --depth to sample repeated content.",
         examples: ["figdriver import outline ./landing --depth 4"],
         run: async ([dir], { flags, say }) => runImportOutline(dir, flags, say),
       },
@@ -404,12 +434,12 @@ export const COMMANDS = {
       },
       parity: {
         kind: "leaf",
-        args: `<dir> [--max-mismatch <pct>] ${FILE} [--wait] [--json]`,
+        args: `<dir> [--max-mismatch <pct>] [--max-local-mismatch <pct>] ${FILE} [--wait] [--json]`,
         most: 1,
-        flags: ["max-mismatch", "file", "wait", "json"],
+        flags: ["max-mismatch", "max-local-mismatch", "file", "wait", "json"],
         summary: "Diff every rebuilt section of <dir> against <dir>/ref/page.png",
         details:
-          "Exports each rebuilt section at layout bounds, composites transparent areas over its ancestor backdrop, writes triptychs to <dir>/out/parity/, and exits 1 if any section exceeds --max-mismatch.",
+          "Exports each rebuilt section at layout bounds, composites transparent areas over its ancestor backdrop, writes triptychs to <dir>/out/parity/, and exits 1 if any section exceeds --max-mismatch percent overall or --max-local-mismatch percent in any 32×32 window. JSON mismatch values are fractions (0.02 means 2%).",
         examples: ["figdriver import parity ./landing --max-mismatch 2"],
         run: ([dir], { flags, say }) => runImportParityCommand(dir, flags, say),
       },
@@ -421,7 +451,7 @@ export const COMMANDS = {
         summary: "Bundle <dir> to an offline script and Figma development plugin",
         details: "Bundles <dir>/index.ts to <dir>/out/<folder>.js and <dir>/out/plugin/ without executing it locally.",
         examples: ["figdriver import plugin ./landing"],
-        run: ([typed]) => runImportPlugin(typed),
+        run: ([typed], { say }) => runImportPlugin(typed, say),
       },
     },
   },
@@ -596,7 +626,10 @@ async function main() {
     if (value !== undefined && !valid(value)) fail(fullName, `--${flag} takes ${form}, not "${value}".`);
   }
 
-  const say = (line: string) => (values.json ? console.error : console.log)(line);
+  const say = (line: string) => {
+    if (values.json) console.error(line);
+    else emit(line + "\n");
+  };
 
   try {
     const result = await leaf.run(args, { flags: values, say });

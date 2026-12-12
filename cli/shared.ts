@@ -5,9 +5,6 @@ export class Problem extends Error {}
 
 export const chosen = (...on: boolean[]) => on.filter(Boolean).length;
 
-export const maxMismatchOf = (flags: { "max-mismatch"?: string }) =>
-  flags["max-mismatch"] === undefined ? undefined : Number(flags["max-mismatch"]);
-
 export const slug = (name: string) =>
   name
     .replace(/[^\w]+/g, "-")

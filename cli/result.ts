@@ -68,6 +68,8 @@ export type ParitySection = {
   compared: [number, number];
   /** Share of the compared area that differs, counting area only one image covers. */
   mismatch: number;
+  /** Densest 32×32 diff window, clipped to the image size. Coordinates are section-relative pixels. Null when identical. */
+  hotspot: { x: number; y: number; width: number; height: number; mismatch: number } | null;
   file: string;
 };
 
@@ -173,7 +175,10 @@ export type ParityResult = Common &
     build: BuiltDesign | null;
     node: string | null;
     reference: string;
+    mismatchUnit: "fraction";
+    thresholdUnit: "percent";
     maxMismatch: number | null;
+    maxLocalMismatch: number | null;
     sections: ParitySection[];
   };
 

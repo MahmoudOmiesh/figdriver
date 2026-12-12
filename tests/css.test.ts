@@ -381,6 +381,15 @@ describe("maskOf", () => {
 
   const layersOf = (mask: ReturnType<typeof maskOf>) => (mask && "layers" in mask ? mask.layers : []);
 
+  test("inset clip paths expose a banner and retain asymmetric rounded corners", () => {
+    const clipPath = "inset(64px 5% 0px round 12px 12px 0px 0px)";
+    expect(layersOf(maskOf({ ...STYLE, clipPath }, 200, 500))).toMatchObject([
+      { box: [10, 64, 180, 436], radius: [12, 12, 0, 0], opaque: true },
+    ]);
+    expect(layersOf(maskOf({ ...STYLE, clipPath: "inset(10% 20%)" }, 200, 100))[0].box).toEqual([40, 10, 120, 80]);
+    expect(maskOf({ ...STYLE, clipPath: "inset(20px round 20px / 30px)" }, 200, 100)).toHaveProperty("problem");
+  });
+
   test("a fade is one translucent layer over the border box", () => {
     const [fade] = layersOf(masked({}));
     expect(fade).toMatchObject({ box: [0, 0, 200, 100], opaque: false, composite: "add" });

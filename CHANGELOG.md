@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+## 0.7.0
+
+### Inspect and edit
+
+- `inspect --compact` paginates large section plans within 48 KiB. Repeat the query with `--offset <nextOffset>` to continue.
+- `inspect --include prototype`, authored audits and import reruns follow links inside conditional branches. Reruns preserve conditions and other actions when redirecting links.
+- Failed `eval` writes warn about possible partial edits and explain how to check before retrying.
+- Fixed truncated output when piping large reports under Bun.
+
+### Compare designs
+
+- `parity` and `import parity` report the most changed 32×32 area. Use `--max-local-mismatch <pct>` to catch small missing elements that pass an overall threshold.
+- Both commands accept differences exactly at the limit. JSON identifies mismatch values as fractions and thresholds as percentages.
+- Parity reports replace matching filenames, preserve unrelated files and refuse to overwrite the reference image.
+
+### Import web pages
+
+- Imports now prefer the captured primary font when available in Figma. Set `font: "Inter"` to keep the previous default. Balanced headings and individually positioned words retain their spacing more closely.
+- Fixed collapsed overlapping grid items, backgrounds covering foreground content and reversed paint order. Reruns detect edits to stacking order.
+- Added rounded `clip-path: inset()` masks. SVG text cutouts use a PNG fallback with a warning to preserve visible lettering.
+- Fixed capture hangs on inactive scroll animations and missing images on sites that allow cross-origin images but restrict fetch.
+- Starter section rules no longer match their own descendants. `import outline` suggests component text property names and samples repeated content. `import plugin` prints the script and manifest paths.
+
 ## 0.6.1
 
 - `import capture` waits for every held animation to finish pausing before reading the page, so on a slow machine an infinite animation (such as a marquee) no longer drifts between `snapshot.json` and `ref/page.png`.

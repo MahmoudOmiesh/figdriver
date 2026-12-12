@@ -24,6 +24,10 @@ Run the CLI locally with `bun cli/main.ts --help` (or `bun run --silent figdrive
 3. Update [README.md](README.md), [skills/figdriver/](skills/figdriver/), and `## Unreleased` in [CHANGELOG.md](CHANGELOG.md) when changing commands, flags, or behavior.
 4. See [AGENTS.md](AGENTS.md) for runtime boundaries and when to run `pin` or `e2e`.
 
+## Agent trials
+
+Run `bun run trials` to exercise the desktop and mobile pricing fixture in Chromium and bundle its plugin without a Figma login. See [the trial protocol](scripts/trials/README.md) to grade an agent’s capture, Figma import and targeted edit separately.
+
 ## Releasing (maintainers)
 
 [.github/workflows/release.yml](.github/workflows/release.yml) publishes to npm with Trusted Publishing (OIDC) and SLSA provenance when a `v*` tag is pushed.

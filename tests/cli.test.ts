@@ -23,6 +23,8 @@ import {
 import { assetSlug, nameOf, textName } from "../src/core/naming";
 import type { SectionShot } from "../src/core/protocol";
 import { otherUsers } from "../src/core/inspect";
+import { normalize } from "../src/core/layout";
+import { assignRules, type ImportSpec } from "../src/core/spec";
 import { variableColors } from "../src/figma/review";
 import { block, frame, icon, page, words } from "./fixture";
 
@@ -45,7 +47,12 @@ describe("outline", () => {
   test("collapses text-only sibling repeats, preserves distinct icons/classes, and respects maxDepth", () => {
     const repeated = outline(page(block("main", [card("One"), card("Two"), card("Three")])));
     expect(repeated).toContain("× 2 more like it");
-    expect(repeated).not.toContain("Two");
+    expect(repeated).toContain('text="Title"');
+    expect(outline(page(block("main", [words("p.price", "$29/mo")])))).toContain('text="Paragraph"');
+    expect(repeated).toContain('"Two"');
+    expect(repeated).toContain('"Three"');
+    expect(repeated.match(/article.card/g)).toHaveLength(1);
+    expect(outline(page(block("main", [card("One"), card("Two"), card("Three")])), 1)).not.toContain("Three");
 
     const withIcon = (path: string) => block("article.card", [words("h3.card__title", "Title"), icon(path)]);
     const icons = outline(page(block("main", [withIcon("M5 12h14"), withIcon("M1 1h2")])));
@@ -135,6 +142,7 @@ describe("parity", () => {
   test("reports zero mismatch on identical rebuild, counts >10% diffs, and compares over union bounds", () => {
     const same = compareSection(src, [10, 5, 20, 20], rebuild());
     expect(same.mismatch).toBe(0);
+    expect(same.hotspot).toBeNull();
     expect([PNG.sync.read(same.sheet).width, PNG.sync.read(same.sheet).height]).toEqual([60, 20]);
 
     const changed = compareSection(
@@ -147,6 +155,7 @@ describe("parity", () => {
     );
 
     expect(changed.mismatch).toBe(40 / 400);
+    expect(changed.hotspot).toEqual({ x: 0, y: 0, width: 20, height: 20, mismatch: 0.1 });
     const [r, g] = pixel(changed.sheet, 45, 4);
     expect(r).toBeGreaterThan(150);
     expect(g).toBeLessThan(80);
@@ -458,6 +467,7 @@ describe("CLI contract", () => {
       const { stdout, status } = figdriver("import", "plugin", dir, "--json");
       expect(status).toBe(0);
       expect(JSON.parse(stdout)).toMatchObject({ command: "import plugin", ok: true });
+      expect(figdriver("import", "plugin", dir).stdout).toContain(join(dir, "out", "plugin", "manifest.json"));
       expect(readFileSync(join(dir, "out", `${basename(dir)}.js`), "utf8")).toContain("spec ran");
       expect(existsSync(join(dir, "out", "design.json"))).toBe(false);
     } finally {
@@ -568,17 +578,32 @@ describe("CLI contract", () => {
     expect(warned(host)[0]).toMatch(/^Negative margin on a pseudo-element\..*: div::before$/);
   });
 
-  test("a starter spec tells top-level siblings apart by the class they do not share", () => {
+  test("generated sections select the intended siblings without matching nested utility classes or identical boxes", () => {
     const root = block("body", [
-      block("div.screen.screen--home"),
+      block("div.screen.screen--home", [block("div.screen--home")]),
       block("div.screen.screen--settings"),
-      block("footer.site"),
+      block("div", [block("div")]),
+      frame("next-route-announcer", [0, 100, 0, 0]),
+      block("div"),
     ]);
 
-    const spec = starter("app", page(root));
-    expect(spec).toContain('{ name: "Home", match: has("screen--home") }');
-    expect(spec).toContain('{ name: "Settings", match: has("screen--settings") }');
-    expect(spec).toContain('match: has("site")');
+    const snapshot = page(root);
+
+    const code = new Bun.Transpiler({ loader: "ts" }).transformSync(
+      starter("app", snapshot).replace(/^import .*$/gm, ""),
+    );
+
+    const generate = new Function("importDesign", "snapshot", "images", "videos", code);
+    const specs: ImportSpec[] = [];
+    generate((spec: ImportSpec) => specs.push(spec), snapshot, {}, {});
+    const rules = assignRules(specs[0], normalize(root));
+    expect([...rules.assignments.values()].map((a) => a.rule.name)).toEqual([
+      "Section/Home",
+      "Section/Settings",
+      "Section/Frame",
+      "Section/Frame 2",
+    ]);
+    expect(rules.warnings).toEqual([]);
   });
 
   test("assets.gen.ts exports captured stills as images and clips as videos, keyed by file name", async () => {
@@ -604,6 +629,55 @@ describe("CLI contract", () => {
       expect(readFileSync(join(dir, "assets.gen.ts"), "utf8")).toContain(
         "export type VideoName = keyof typeof videos;",
       );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("capture can read a CORS-enabled image when the page allows images but blocks fetch", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "figdriver-image-"));
+    const image = new PNG({ width: 9, height: 8 });
+    image.data.fill(255);
+
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: () =>
+        new Response(PNG.sync.write(image), {
+          headers: { "Content-Type": "image/png", "Access-Control-Allow-Origin": "*" },
+        }),
+    });
+
+    try {
+      const html = join(dir, "index.html");
+      writeFileSync(
+        html,
+        `<!doctype html><meta http-equiv="Content-Security-Policy" content="connect-src 'none'"><img src="http://127.0.0.1:${server.port}/test.png">`,
+      );
+      const out = join(dir, "out");
+      const result = await Bun.$`CDP_PORT=1 bun cli/main.ts import capture ${out} ${html} --json`.quiet().nothrow();
+
+      if (result.exitCode && result.stderr.toString().includes("No Chromium-based browser found")) return;
+      expect(result.exitCode).toBe(0);
+      const { images, skippedImages } = result.json();
+      expect(skippedImages).toEqual([]);
+      expect(images).toHaveLength(1);
+      expect(PNG.sync.read(readFileSync(images[0])).data).toEqual(image.data);
+    } finally {
+      server.stop(true);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30000);
+
+  test("piped CLI output includes the end of a multi-megabyte outline", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "figdriver-output-"));
+
+    try {
+      const value = "x".repeat(5_000_000) + "end-of-token";
+      const snapshot = page(block("body", [words("p", "Wide output")]), { large: value });
+      writeFileSync(join(dir, "snapshot.json"), JSON.stringify(snapshot));
+      const output = await Bun.$`bun cli/main.ts import outline ${dir}`.quiet();
+      expect(output.text().trimEnd().endsWith("end-of-token")).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -648,7 +722,37 @@ describe("CLI contract", () => {
     }
   }, 30_000);
 
-  test("import capture screenshots CSS motion as the snapshot read it", () => {
+  test("a text cutout in an SVG mask retains its transparent glyphs", () => {
+    const dir = mkdtempSync(join(tmpdir(), "figdriver-cutout-"));
+    const html = join(dir, "index.html");
+    const out = join(dir, "out");
+    writeFileSync(
+      html,
+      `<!doctype html><svg width="90" height="40">
+      <defs><mask id="cut"><rect width="100%" height="100%" fill="white"/>
+        <text x="10" y="28" style="font: bold 20px Arial" fill="black">Sign in</text>
+      </mask></defs>
+      <rect width="100%" height="100%" fill="white" mask="url(#cut)"/>
+    </svg>`,
+    );
+
+    try {
+      const result = figdriver("import", "capture", out, html, "--json");
+
+      if (result.status !== 0 && result.stderr.includes("No Chromium-based browser found")) return;
+      expect(result.status).toBe(0);
+      const { images } = JSON.parse(result.stdout);
+      expect(images).toHaveLength(1);
+      const png = PNG.sync.read(readFileSync(images[0]));
+      const alpha = png.data.filter((_, i) => i % 4 === 3);
+      expect(alpha.filter((a) => a < 80).length).toBeGreaterThan(80);
+      expect(alpha.filter((a) => a > 200).length).toBeGreaterThan(alpha.length / 2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30000);
+
+  test("import capture freezes CSS motion without waiting on an inactive scroll timeline", () => {
     const dir = mkdtempSync(join(tmpdir(), "figdriver-capture-motion-"));
     const html = join(dir, "index.html");
     const out = join(dir, "out");
@@ -664,11 +768,13 @@ describe("CLI contract", () => {
   #marquee { animation: slide 2s linear infinite; }
   @keyframes fade { from { opacity: 0; } }
   #fade { animation: fade 0.3s; }
+  @keyframes detect-scroll { to { --scrolled: 1; } }
+  nav { overflow-x: auto; animation: detect-scroll linear both; animation-timeline: scroll(self x); }
   @media (max-width: 639px) {
     #fade { display: none; }
   }
 </style></head>
-<body><div id="marquee"></div><div id="fade"></div></body>
+<body><div id="marquee"></div><div id="fade"></div><nav></nav></body>
 </html>`,
     );
 
@@ -684,7 +790,7 @@ describe("CLI contract", () => {
 
       const shot = PNG.sync.read(readFileSync(join(out, "ref/page.png")));
 
-      const centers = snapshot.root.children.map(({ box: [x, y, w, h] }) => {
+      const centers = snapshot.root.children.slice(0, 2).map(({ box: [x, y, w, h] }) => {
         const i = (Math.round(y + h / 2) * shot.width + Math.round(x + w / 2)) * 4;
 
         return [...shot.data.subarray(i, i + 3)];
@@ -1000,6 +1106,9 @@ describe("Grouped CLI flags", () => {
         ["parity", ["parity", "1:2", join(dir, "missing.png")], /No reference image/],
         ["parity", ["parity", "1:2", notPng], /is not a PNG/],
         ["parity", ["parity", "bad", notPng], /not a valid/],
+        ["import parity", ["import", "parity", "dir", "--max-local-mismatch", "101"], /percentage/],
+        ["inspect", ["inspect", "--node", "1:2", "--offset", "1"], /requires --compact/],
+        ["inspect", ["inspect", "--node", "1:2", "--compact", "--offset", "0.5"], /whole number/],
         ["import parity", ["import", "parity", "dir", "--out", "x"], /import parity takes no --out/],
         ["import parity", ["import", "parity", "dir", "--bounds", "layout"], /import parity takes no --bounds/],
         [
@@ -1084,27 +1193,27 @@ describe("Grouped CLI flags", () => {
     expect(bestOverlap(embed, [])).toBe(-1);
   });
 
-  test("import plugin marks the offline plugin for Figma Slides only when the spec asks for slides", () => {
-    const dir = mkdtempSync(join(tmpdir(), "figdriver-slides-"));
+  for (const [spec, expected] of [
+    ['{ name: "Deck", slides: true }', ["figma", "slides"]],
+    ['{ name: "Page", slides: false }', ["figma"]],
+    ['{ name: "Page" }', ["figma"]],
+  ] as const) {
+    test(`import plugin selects editors for ${spec}`, () => {
+      const dir = mkdtempSync(join(tmpdir(), "figdriver-slides-"));
 
-    const editors = (spec: string) => {
-      writeFileSync(
-        join(dir, "index.ts"),
-        `import { importDesign } from "figdriver";\nimportDesign(${spec} as never);\n`,
-      );
-      expect(figdriver("import", "plugin", dir, "--json").status).toBe(0);
-
-      return JSON.parse(readFileSync(join(dir, "out", "plugin", "manifest.json"), "utf8")).editorType;
-    };
-
-    try {
-      expect(editors(`{ name: "Deck", slides: true }`)).toEqual(["figma", "slides"]);
-      expect(editors(`{ name: "Page", slides: false }`)).toEqual(["figma"]);
-      expect(editors(`{ name: "Page" }`)).toEqual(["figma"]);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
+      try {
+        writeFileSync(
+          join(dir, "index.ts"),
+          `import { importDesign } from "figdriver";\nimportDesign(${spec} as never);\n`,
+        );
+        expect(figdriver("import", "plugin", dir, "--json").status).toBe(0);
+        const manifest = JSON.parse(readFileSync(join(dir, "out", "plugin", "manifest.json"), "utf8"));
+        expect(manifest.editorType).toEqual(expected);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
 });
 
 describe("parity verdicts", () => {
@@ -1130,7 +1239,77 @@ describe("parity verdicts", () => {
 
   const encode = (png: PNG) => PNG.sync.write(png).toString("base64");
 
-  test("parity --node fails past --max-mismatch, passes within it, and warns when the sizes differ", async () => {
+  test("parity preserves unrelated files and its reference in an existing output directory", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fd-shared-"));
+    const reference = join(dir, "ref.png");
+    const before = PNG.sync.write(striped());
+    writeFileSync(reference, before);
+    mkdirSync(join(dir, "notes"));
+    writeFileSync(join(dir, "notes", "history"), "keep");
+
+    try {
+      const load = async () =>
+        [file, page, { name: "Hero", id: "1:2", data: encode(striped()), format: "png" }] as const;
+
+      const report = await runNodeParity("1:2", reference, dir, {}, load, () => {});
+      expect(readFileSync(join(dir, "notes", "history"), "utf8")).toBe("keep");
+      expect(readFileSync(reference).equals(before)).toBe(true);
+      await expect(runNodeParity("1:2", report.files[0], dir, {}, load, () => {})).rejects.toThrow(/reference/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a missing button fails a local limit even if the full frame passes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fd-button-"));
+    const reference = join(dir, "ref.png");
+    const src = solid(640, 480, [255, 255, 255, 255]);
+    const blank = encode(src);
+    PNG.bitblt(solid(96, 36, [0, 0, 0, 255]), src, 0, 0, 96, 36, 113, 79);
+    writeFileSync(reference, PNG.sync.write(src));
+
+    try {
+      const load = async () => [file, page, { name: "CTA", id: "1:2", data: blank, format: "png" }] as const;
+
+      const result = await runNodeParity(
+        "1:2",
+        reference,
+        dir,
+        { maxMismatch: 2, maxLocalMismatch: 50 },
+        load,
+        () => {},
+      );
+
+      expect(result.sections[0].mismatch).toBeLessThan(0.02);
+      expect(result.ok).toBe(false);
+      expect(result.sections[0].hotspot).toEqual({ x: 113, y: 79, width: 32, height: 32, mismatch: 1 });
+      expect(result.warnings.join(" ")).toContain("--max-local-mismatch");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("parity accepts an exact percentage limit for both the full image and the local window", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fd-parity-limit-"));
+    const reference = join(dir, "ref.png");
+    const image = solid(10, 10, [0, 0, 0, 255]);
+
+    try {
+      writeFileSync(reference, PNG.sync.write(image));
+      image.data.fill(255, 0, 7 * 4);
+
+      const load = async () => [file, page, { name: "Badge", id: "1:2", data: encode(image), format: "png" }] as const;
+
+      const limits = { maxMismatch: 7, maxLocalMismatch: 7 };
+      const result = await runNodeParity("1:2", reference, dir, limits, load, () => {});
+      expect(result.ok).toBe(true);
+      expect(result.warnings).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("parity fails past --max-mismatch, passes within it, and warns when the sizes differ", async () => {
     const dir = mkdtempSync(join(tmpdir(), "fd-parity-node-"));
     const reference = join(dir, "ref.png");
     writeFileSync(reference, PNG.sync.write(solid(10, 10, [0, 0, 255, 255])));
@@ -1140,26 +1319,43 @@ describe("parity verdicts", () => {
       [file, page, { name: "Hero", id: "1:2", data: encode(png), format: "png" as const }] as const;
 
     try {
-      const strict = await runNodeParity("1:2", reference, join(dir, "out"), 10, shot(striped()), quiet);
+      const strict = await runNodeParity(
+        "1:2",
+        reference,
+        join(dir, "out"),
+        { maxMismatch: 10 },
+        shot(striped()),
+        quiet,
+      );
+
       expect(strict).toMatchObject({ ok: false, node: "1:2", design: null, build: null, maxMismatch: 10 });
+      expect(strict).toMatchObject({ mismatchUnit: "fraction", thresholdUnit: "percent" });
       expect(strict.sections[0].mismatch).toBeCloseTo(0.2);
       expect(strict.warnings.join("\n")).toMatch(
         /1 of 1 sections differ by more than --max-mismatch 10%: Hero 20\.00%/,
       );
       expect(existsSync(strict.sections[0].file)).toBe(true);
 
-      const loose = await runNodeParity("1:2", reference, join(dir, "out"), 25, shot(striped()), quiet);
+      const loose = await runNodeParity(
+        "1:2",
+        reference,
+        join(dir, "out"),
+        { maxMismatch: 25 },
+        shot(striped()),
+        quiet,
+      );
+
       expect(loose.ok).toBe(true);
       expect(loose.warnings).toEqual([]);
 
-      const unchecked = await runNodeParity("1:2", reference, join(dir, "out"), undefined, shot(striped()), quiet);
+      const unchecked = await runNodeParity("1:2", reference, join(dir, "out"), {}, shot(striped()), quiet);
       expect(unchecked).toMatchObject({ ok: true, maxMismatch: null });
 
       const taller = await runNodeParity(
         "1:2",
         reference,
         join(dir, "out"),
-        undefined,
+        {},
         shot(solid(10, 12, [0, 0, 255, 255])),
         quiet,
       );
@@ -1187,12 +1383,17 @@ describe("parity verdicts", () => {
     const sections = async () => [file, page, shots] as const;
 
     try {
-      const result = await runParity(dir, build, sections, 5, () => {});
+      const result = await runParity(dir, build, sections, { maxMismatch: 5 }, () => {});
       expect(result.ok).toBe(false);
       expect(result.sections.map((p) => p.mismatch)).toEqual([0, 0.2]);
       expect(result.warnings).toEqual([expect.stringMatching(/1 of 2 sections .* Section\/Footer 20\.00%/)]);
       expect(result.files).toEqual([`${dir}/out/parity/1-hero.png`, `${dir}/out/parity/2-footer.png`]);
-      expect((await runParity(dir, build, sections, 20, () => {})).ok).toBe(true);
+      expect((await runParity(dir, build, sections, { maxMismatch: 20, maxLocalMismatch: 20 }, () => {})).ok).toBe(
+        true,
+      );
+      const local = await runParity(dir, build, sections, { maxLocalMismatch: 19 }, () => {});
+      expect(local.ok).toBe(false);
+      expect(local.warnings).toEqual([expect.stringMatching(/Section\/Footer .*--max-local-mismatch/)]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

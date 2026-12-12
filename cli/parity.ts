@@ -1,10 +1,31 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
 import { PNG } from "pngjs";
 import { parseColor } from "../src/core/css";
 import type { ScreenShot, SectionShot } from "../src/core/protocol";
 import { messageOf } from "../src/core/snapshot";
 import type { BuiltDesign, FileRef, PageRef, ParityResult, ParitySection } from "./result";
-import { Problem, slug } from "./shared";
+import { Problem, slug, swapIn } from "./shared";
+
+export type ParityFlags = { "max-mismatch"?: string; "max-local-mismatch"?: string };
+
+export function parityLimits(flags: ParityFlags) {
+  return {
+    maxMismatch: flags["max-mismatch"] === undefined ? undefined : Number(flags["max-mismatch"]),
+    maxLocalMismatch: flags["max-local-mismatch"] === undefined ? undefined : Number(flags["max-local-mismatch"]),
+  };
+}
+
+type Limits = { maxMismatch?: number; maxLocalMismatch?: number };
 
 const FUZZ = 0.1 * 255;
 const HIGHLIGHT = [241, 0, 30];
@@ -37,6 +58,7 @@ export function compareSection(page: PNG, [x, y, w, h]: number[], rebuilt: PNG, 
     return {
       sheet: PNG.sync.write(new PNG({ width: 1, height: 1 })),
       mismatch: 0,
+      hotspot: null,
       compared: [cw, ch] satisfies [number, number],
     };
   }
@@ -47,7 +69,14 @@ export function compareSection(page: PNG, [x, y, w, h]: number[], rebuilt: PNG, 
   ];
 
   const diff = new PNG({ width: cw, height: ch });
+  const width = Math.min(32, cw);
+  const height = Math.min(32, ch);
+  const rows = new Uint8Array(cw * height);
+  const columns = new Uint8Array(cw);
   let differing = 0;
+  let windowCount = 0;
+  let peak = 0;
+  let hotspot: ParitySection["hotspot"] = null;
 
   for (let o = 0; o < a.data.length; o += 4) {
     const [i, j] = [(o / 4) % cw, Math.floor(o / 4 / cw)];
@@ -55,6 +84,20 @@ export function compareSection(page: PNG, [x, y, w, h]: number[], rebuilt: PNG, 
     const differs = outside || [0, 1, 2].some((c) => Math.abs(a.data[o + c] - b.data[o + c]) > FUZZ);
 
     if (differs) differing++;
+    const slot = (j % height) * cw + i;
+    columns[i] += Number(differs) - rows[slot];
+    rows[slot] = Number(differs);
+
+    if (i === 0) windowCount = 0;
+    windowCount += columns[i];
+
+    if (i >= width) windowCount -= columns[i - width];
+
+    if (i >= width - 1 && j >= height - 1 && windowCount > peak) {
+      peak = windowCount;
+      hotspot = { x: i - width + 1, y: j - height + 1, width, height, mismatch: peak / (width * height) };
+    }
+
     const tint = differs ? HIGHLIGHT : LOWLIGHT;
 
     for (let c = 0; c < 3; c++) diff.data[o + c] = Math.round(0.2 * a.data[o + c] + 0.8 * tint[c]);
@@ -68,11 +111,18 @@ export function compareSection(page: PNG, [x, y, w, h]: number[], rebuilt: PNG, 
   return {
     sheet: PNG.sync.write(sheet),
     mismatch: differing / (cw * ch),
+    hotspot,
     compared: [cw, ch] satisfies [number, number],
   };
 }
 
 type Compared = { sections: ParitySection[]; warnings: string[]; ok: boolean };
+
+function exceedsLimit(fraction: number, pixels: number, limit: number) {
+  const changed = Math.round(fraction * pixels);
+
+  return (100 * changed) / pixels > limit;
+}
 
 function readPng(path: string) {
   if (!existsSync(path)) throw new Problem(`No reference image at ${path}.`);
@@ -86,36 +136,59 @@ function readPng(path: string) {
 
 function compareInto(
   out: string,
+  reference: string,
   source: PNG,
   found: SectionShot[],
-  maxMismatch: number | undefined,
+  limits: Limits,
   say: (line: string) => void,
 ): Compared {
-  rmSync(out, { recursive: true, force: true });
+  const { maxMismatch, maxLocalMismatch } = limits;
   mkdirSync(out, { recursive: true });
 
-  const sections: ParitySection[] = found.map((section, i) => {
-    const box = section.box.map(Math.round);
-    const rebuilt = PNG.sync.read(Buffer.from(section.png, "base64"));
-    const { sheet, mismatch, compared } = compareSection(source, box, rebuilt, section.bg);
-    const path = `${out}/${i + 1}-${slug(section.name.replace(/^Section\//, "")) || "node"}.png`;
-    writeFileSync(path, sheet);
+  const stage = mkdtempSync(join(out, ".parity-"));
+  let sections: ParitySection[];
 
-    return {
-      name: section.name,
-      id: section.id,
-      source: [box[2], box[3]],
-      rebuilt: [rebuilt.width, rebuilt.height],
-      compared,
-      mismatch,
-      file: path,
-    };
-  });
+  try {
+    sections = found.map((section, i) => {
+      const box = section.box.map(Math.round);
+      const rebuilt = PNG.sync.read(Buffer.from(section.png, "base64"));
+      const { sheet, mismatch, compared, hotspot } = compareSection(source, box, rebuilt, section.bg);
+      const path = `${out}/${i + 1}-${slug(section.name.replace(/^Section\//, "")) || "node"}.png`;
+      const existing = lstatSync(path, { throwIfNoEntry: false });
 
-  for (const p of sections)
+      if (existing && !existing.isFile()) throw new Problem(`Cannot replace ${path} with a parity image.`);
+
+      if (existing && realpathSync(path) === realpathSync(reference))
+        throw new Problem(
+          `Parity output would overwrite the reference image at ${path}. Choose another output directory.`,
+        );
+      writeFileSync(join(stage, String(i)), sheet);
+
+      return {
+        name: section.name,
+        id: section.id,
+        source: [box[2], box[3]],
+        rebuilt: [rebuilt.width, rebuilt.height],
+        compared,
+        mismatch,
+        hotspot,
+        file: path,
+      };
+    });
+
+    swapIn(sections.map((p, i) => [join(stage, String(i)), p.file]));
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
+  }
+
+  for (const p of sections) {
+    const h = p.hotspot;
+    const local = h ? `  peak ${(100 * h.mismatch).toFixed(2)}% in ${h.width}×${h.height} at (${h.x}, ${h.y})` : "";
     say(
-      `${p.name}  source ${p.source.join("×")}, rebuilt ${p.rebuilt.join("×")}, ${(100 * p.mismatch).toFixed(2)}% differs  ${p.file}`,
+      `${p.name}  source ${p.source.join("×")}, rebuilt ${p.rebuilt.join("×")}, ${(100 * p.mismatch).toFixed(2)}% differs${local}  ${p.file}`,
     );
+  }
+
   say(
     "Each file shows source | rebuilt | diff over the larger of the two sizes. Read the images: a low percentage can still hide a shifted block.",
   );
@@ -128,23 +201,38 @@ function compareInto(
         ],
   );
 
-  const over = maxMismatch === undefined ? [] : sections.filter((p) => 100 * p.mismatch > maxMismatch);
+  const over =
+    maxMismatch === undefined
+      ? []
+      : sections.filter((p) => exceedsLimit(p.mismatch, p.compared[0] * p.compared[1], maxMismatch));
 
   if (over.length)
     warnings.push(
       `${over.length} of ${sections.length} sections differ by more than --max-mismatch ${maxMismatch}%: ${over.map((p) => `${p.name} ${(100 * p.mismatch).toFixed(2)}%`).join(", ")}.`,
     );
 
+  const local =
+    maxLocalMismatch === undefined
+      ? []
+      : sections.filter(({ hotspot: h }) => h && exceedsLimit(h.mismatch, h.width * h.height, maxLocalMismatch));
+
+  for (const p of local) {
+    const h = p.hotspot!;
+    warnings.push(
+      `${p.name} at (${h.x}, ${h.y}) differs by ${(100 * h.mismatch).toFixed(2)}%, over --max-local-mismatch ${maxLocalMismatch}%.`,
+    );
+  }
+
   for (const w of warnings) say(`! ${w}`);
 
-  return { sections, warnings, ok: !over.length };
+  return { sections, warnings, ok: !over.length && !local.length };
 }
 
 export async function runParity(
   dir: string,
   build: BuiltDesign,
   loadSections: (nodes: string[]) => Promise<readonly [FileRef, PageRef, SectionShot[]]>,
-  maxMismatch: number | undefined,
+  limits: Limits,
   say: (line: string) => void,
 ): Promise<ParityResult> {
   const reference = `${dir}/ref/page.png`;
@@ -164,7 +252,14 @@ export async function runParity(
     `Comparing the build of ${build.name} that the last run left on page "${build.page.name}"${build.owner === build.name ? "" : ", its draft"}.`,
   );
 
-  const { sections, warnings, ok } = compareInto(`${dir}/out/parity`, readPng(reference), found, maxMismatch, say);
+  const { sections, warnings, ok } = compareInto(
+    `${dir}/out/parity`,
+    reference,
+    readPng(reference),
+    found,
+    limits,
+    say,
+  );
 
   return {
     command: "import parity",
@@ -173,7 +268,10 @@ export async function runParity(
     build,
     node: null,
     reference,
-    maxMismatch: maxMismatch ?? null,
+    mismatchUnit: "fraction",
+    thresholdUnit: "percent",
+    maxMismatch: limits.maxMismatch ?? null,
+    maxLocalMismatch: limits.maxLocalMismatch ?? null,
     file,
     page,
     sections,
@@ -186,7 +284,7 @@ export async function runNodeParity(
   node: string,
   reference: string,
   out: string,
-  maxMismatch: number | undefined,
+  limits: Limits,
   loadNode: () => Promise<readonly [FileRef, PageRef, ScreenShot]>,
   say: (line: string) => void,
 ): Promise<ParityResult> {
@@ -196,9 +294,10 @@ export async function runNodeParity(
 
   const { sections, warnings, ok } = compareInto(
     out,
+    reference,
     source,
     [{ name: shot.name, id: shot.id, box: [0, 0, source.width, source.height], png: shot.data }],
-    maxMismatch,
+    limits,
     say,
   );
 
@@ -209,7 +308,10 @@ export async function runNodeParity(
     build: null,
     node,
     reference,
-    maxMismatch: maxMismatch ?? null,
+    mismatchUnit: "fraction",
+    thresholdUnit: "percent",
+    maxMismatch: limits.maxMismatch ?? null,
+    maxLocalMismatch: limits.maxLocalMismatch ?? null,
     file,
     page,
     sections,

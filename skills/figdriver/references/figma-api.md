@@ -52,6 +52,7 @@ Read before writing raw Plugin API code in `figdriver eval`. Prefer the `fd` hel
 
 ## Prototypes, paints, and Make embeds
 
+- `inspect --include prototype` preserves branch order in `conditionalBlocks`. Each block reports `hasCondition` and its nested `actions`. Read the original reactions with `eval --read-only` for the full expressions before editing.
 - A page allows one flow starting point per node. Replace entries in `flowStartingPoints` in place of appending. The first reaction on a top-level frame creates one.
 - `setBoundVariableForPaint` needs the variable's resolved RGB as the base color. Black renders black inside instances.
 - Keep translucent paints, where `(p.opacity ?? 1) < 1`, unbound. Figma renders bound solid paints at 100% opacity inside instances. `fd.bindColor` handles both traps.

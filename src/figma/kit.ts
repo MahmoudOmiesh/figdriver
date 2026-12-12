@@ -539,7 +539,13 @@ export function createKit(
       r.resize(Math.max(w, 0.01), Math.max(h, 0.01));
       [r.x, r.y] = [x, y];
       [r.topLeftRadius, r.topRightRadius, r.bottomRightRadius, r.bottomLeftRadius] = radius;
-      r.fills = ["gradient" in paint ? paint.gradient : imageFill(paint.image, paint.size, paint.pos, w, h)];
+      r.fills = [
+        "solid" in paint
+          ? { type: "SOLID", color: { r: 0, g: 0, b: 0 } }
+          : "gradient" in paint
+            ? paint.gradient
+            : imageFill(paint.image, paint.size, paint.pos, w, h),
+      ];
 
       return r;
     };
@@ -578,6 +584,9 @@ export function createKit(
 
   async function applyMask(n: FrameNode | ComponentNode, el: El) {
     const [w, h] = ownSize(el);
+
+    if (el.style.mask && el.style.clipPath)
+      warnings.add(`${selectorOf(el)}: kept mask-image and omitted the additional clip-path.`);
     const mask = maskOf(el.style, w, h);
 
     if (!mask) return;
@@ -669,6 +678,18 @@ export function createKit(
     f.effects = rest;
   }
 
+  const fragments = new Map<string, { excess: number; letters: number; count: number } | null>();
+
+  function fitInlineWords() {
+    for (const [key, sample] of fragments) {
+      if (!sample || sample.count < 2 || sample.excess <= sample.count) continue;
+      const style = textStyles[textStyleNames.get(key)!];
+      const value = style.letterSpacing.value - (100 * sample.excess) / (sample.letters * style.fontSize);
+
+      if (value >= -10) style.letterSpacing = { unit: "PERCENT", value };
+    }
+  }
+
   async function styleRuns(t: TextNode, el: TextEl) {
     let from = 0;
     const fills = new Map<string, Paint[]>();
@@ -686,6 +707,27 @@ export function createKit(
     }
 
     if (fills.size === 1) t.fills = [...fills.values()][0];
+
+    if (
+      el.tag !== "#text" ||
+      parentOf.get(el)?.style.display !== "inline-block" ||
+      el.runs.length !== 1 ||
+      /\s/.test(t.characters)
+    ) {
+      for (const r of el.runs) fragments.set(typeKey(r), null);
+
+      return;
+    }
+
+    const key = typeKey(el.runs[0]);
+    const sample = fragments.get(key);
+
+    if (sample === null) return;
+    fragments.set(key, {
+      letters: (sample?.letters ?? 0) + Array.from(t.characters).length,
+      count: (sample?.count ?? 0) + 1,
+      excess: (sample?.excess ?? 0) + t.width - el.content[2],
+    });
   }
 
   function tintIcon(inst: InstanceNode, el: SvgEl) {
@@ -806,6 +848,7 @@ export function createKit(
     uploadVideos,
     applyBox,
     styleRuns,
+    fitInlineWords,
     tintIcon,
     applyContainer,
     backdropOf,

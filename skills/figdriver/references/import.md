@@ -5,19 +5,22 @@ export FIGDRIVER_FILE="<link>"
 npx figdriver import capture ./landing https://example.com
 npx figdriver import outline ./landing
 npx figdriver import run ./landing
-npx figdriver import parity ./landing
+npx figdriver import audit ./landing
+npx figdriver import parity ./landing --json
 ```
 
-1. `import capture` writes `snapshot.json`, `assets/` (`img/`, `icons/`, `video/`), `assets.gen.ts`, `ref/page.png`, and a starter `index.ts`. `!` lines list dropped or approximated CSS.
+1. `import capture` writes `snapshot.json`, `assets/` (`img/`, `icons/`, `video/`), `assets.gen.ts`, `ref/page.png`, and a starter `index.ts`. Starter sections match top-level elements. Recapture keeps an existing spec. Inactive scroll animations do not block capture. `!` lines list dropped or approximated CSS.
    - For a Figma Make embed, omit the source and export `ref/page.png` before `import run` hides it:
      ```bash
      npx figdriver find --type CODE_INSTANCE
      npx figdriver export ./landing/ref/page.png <id>
      ```
-2. `import outline` prints tags, classes, tokens, and `icon="..."` fragments. SVGs tagged `vector, imported in its own colors` need no `icons` entry.
+2. `import outline` prints tags, classes, tokens, and `icon="..."` fragments. Use `text="…"` as the default component text property name. Omit `--depth` for short samples of repeated siblings. SVGs tagged `vector, imported in its own colors` need no `icons` entry.
 3. Edit `./landing/index.ts` using the [spec format](#spec-format).
-4. `import run` builds `Screens`, `Sections`, and `Components` on the target page. Re-check with `import audit ./landing`. Bundle an offline plugin with `import plugin`.
-5. `import parity` writes triptychs to `<dir>/out/parity/`. Open every PNG. Text-heavy sections sit around 1 to 2% mismatch from font metrics.
+4. `import run` builds `Screens`, `Sections`, and `Components` on the target page. Re-check with `import audit ./landing`. `import plugin ./landing` prints the offline script and plugin manifest paths.
+5. Open the comparison PNGs listed in `files` for this run. Older files can remain in `out/parity/`. Check button labels even when the overall mismatch is low.
+   - JSON reports `mismatch` as a fraction. A value of `0.02` means 2%. If the images differ, `hotspot` identifies the worst 32×32 window in section-relative pixels.
+   - Set `--max-mismatch` for the whole section and `--max-local-mismatch` for the worst window. Both take percentages and fail only above the limit.
 
 To design from scratch, write local HTML following [authoring rules](#authoring-rules) and capture `./new.html`.
 
@@ -58,15 +61,17 @@ importDesign({
 - `sections` become `Section/<name>` components. Without `screens: true`, `Landing Page` holds them as `INSTANCE` nodes (edit the components or search with `find --type INSTANCE`). `screens: true` emits side-by-side frames.
 - `components` group by variant value. Occurrences in one variant may differ in text, icon, colors, borders, corners, and shadows, and must share child structure and fixed sizes. Mismatches fall back to plain frames and name the difference.
 - `booleans` maps a property name to a `Match` for an optional child, such as `(el) => el.kind === "svg"` for an optional icon. Each variant chooses the occurrence with the most matching optional children as its main.
-- `text` sets default `TEXT` property values (BEM names like `card__title` derive `Title` automatically).
+- `text` sets default `TEXT` property values by layer name. A `<p class="price">` uses `Paragraph`, a heading uses `Heading`, and a button uses `Label`. A BEM class such as `card__price` gives `Price`. Check `import outline` before setting defaults.
 - `icons` maps an `outline` markup fragment to a name for monochrome SVGs up to 64px that are all filled or all stroked. A monochrome SVG that mixes outlines and fills imports as a vector in its own colors.
-- Optional fields: `videos` (from `assets.gen.ts`), `font` (default `Inter`), `spacing`, `radii`, `grid` (`{ count, gutter, margin }`), `links` (requires `screens: true`), `replace` (hides Make embed, default `true`), `renames`, `annotations`, `slides`.
+- Optional fields: `videos` (from `assets.gen.ts`), `font` (override the captured primary family, which falls back to `Inter` when unavailable), `spacing`, `radii`, `grid` (`{ count, gutter, margin }`), `links` (requires `screens: true`), `replace` (hides Make embed, default `true`), `renames`, `annotations`, `slides`.
 
 ## Authoring rules
 
 - Use BEM classes (`card__media`, `button--ghost`) for layer names and variants.
 - Put colors in `:root` custom properties and apply them with `var(--token)`, including inline SVG fills.
-- Load the family named in `font` so browser and Figma metrics match.
+- Load the family named in `font` so browser and Figma metrics match. Check line breaks in balanced headlines and spacing between separately positioned words.
+- For `clip-path`, use `inset()` with nonnegative pixel or percentage offsets and pixel corner radii. A separate `mask-image` takes priority.
+- Check `skippedImages` for missing media. If the page blocks fetch, cross-origin images need anonymous access. SVG text cutouts can import as PNGs. Check capture warnings if you need editable lettering.
 - Use flex and grid, not negative margins. Avoid overlapping grid cells, pseudo-element text, inline span backgrounds in wrapped paragraphs, and fixed heights on multi-line text.
 - Give each `links` target its own element.
 

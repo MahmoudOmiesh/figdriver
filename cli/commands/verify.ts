@@ -13,7 +13,7 @@ import type {
 } from "../../src/core/protocol";
 import { truncateList } from "../../src/core/snapshot";
 import type { Session } from "../cdp";
-import { runNodeParity } from "../parity";
+import { parityLimits, type ParityFlags, runNodeParity } from "../parity";
 import type {
   Audit,
   AuditReport,
@@ -25,7 +25,7 @@ import type {
   Screen,
 } from "../result";
 import { inspect, withFigma, type CommonFlags } from "../session";
-import { chosen, maxMismatchOf, Problem, slug, swapIn, write } from "../shared";
+import { chosen, Problem, slug, swapIn, write } from "../shared";
 import { parseNodeId } from "../target";
 
 export function screenFiles(dir: string, screens: { name: string; id: string }[], ext = "png") {
@@ -427,7 +427,7 @@ export async function runExport(
 export async function runNodeParityCommand(
   nodeId: string | undefined,
   reference: string | undefined,
-  flags: CommonFlags & { out?: string; bounds?: string; "max-mismatch"?: string },
+  flags: CommonFlags & ParityFlags & { out?: string; bounds?: string },
   say: (line: string) => void,
 ): Promise<ParityResult> {
   if (!nodeId || !reference)
@@ -440,7 +440,7 @@ export async function runNodeParityCommand(
     id,
     reference,
     flags.out ?? "out/parity",
-    maxMismatchOf(flags),
+    parityLimits(flags),
     () =>
       withFigma(flags, "parity", async (s, file, page) => {
         const { shots } = await inspect(s, "exportNodes", { kind: "nodes", ids: [id] }, options);

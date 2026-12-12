@@ -39,6 +39,8 @@ export type Style = {
   mixBlendMode?: string;
   /** `text-wrap-style` when it breaks lines other than greedily: `balance` or `pretty`. */
   textWrap?: string;
+  /** Computed CSS clip-path, with pixel lengths scaled to the captured box. */
+  clipPath?: string;
   /** `mask-image` and the `mask-*` properties that place and combine its layers, with the asset of each `url()` layer in order. Absent when the element is not masked. */
   mask?: {
     image: string;
@@ -106,6 +108,8 @@ export type El =
       runs: Run[];
       /** Bounds of the glyph lines, narrower than `box` when a block stretches. */
       content: Box;
+      /** Original CSS width before normalization tightened a balanced or pretty text block. */
+      wrapWidth?: number;
     })
   | (Common & {
       kind: "image";
@@ -186,7 +190,7 @@ export type ImportSpec = {
   components: ComponentRule[];
   /** Icon names keyed by a fragment of their normalized SVG markup. Icons that match none are named after their context. */
   icons?: Record<string, string>;
-  /** Font family for every text node and style. Weights map to the family's own style names. Defaults to Inter. */
+  /** Override the page’s primary family. By default, use the captured family when available in Figma, then Inter. */
   font?: string;
   /** Each section becomes its own top-level frame, side by side, instead of one page that stacks them. */
   screens?: boolean;

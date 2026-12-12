@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { PNG } from "pngjs";
 import { parseColor, shadowsOf } from "../src/core/css";
 import { isSimpleIcon } from "../src/core/foundations";
-import { gridCellCollisions } from "../src/core/layout";
+import { gridCellCollisions, normalize } from "../src/core/layout";
 import { nameOf, titleCase } from "../src/core/naming";
 import {
   selectorOf,
@@ -172,11 +172,15 @@ export function lint(snapshot: Snapshot) {
 }
 
 export function starter(name: string, snapshot: Snapshot) {
-  const all =
-    snapshot.root.kind === "frame" && snapshot.root.children.length ? snapshot.root.children : [snapshot.root];
+  const root = normalize(snapshot.root);
+  const siblings = root.kind === "frame" ? root.children : [];
+  const children = siblings.filter((el) => el.box[2] > 0 && el.box[3] > 0);
+  const top = children.length ? children : [root];
+  const counts = new Map<string, number>();
 
-  const keyOf = (el: El) => el.cls.find((c) => all.every((o) => o === el || !o.cls.includes(c))) ?? el.cls[0];
-  const top = all.filter((el, i) => !el.cls.length || all.findIndex((o) => keyOf(o) === keyOf(el)) === i);
+  for (const el of siblings) for (const cls of el.cls) counts.set(cls, (counts.get(cls) ?? 0) + 1);
+
+  const keyOf = (el: El) => el.cls.find((cls) => counts.get(cls) === 1);
 
   const names = top.map((el) => {
     const key = keyOf(el);
@@ -188,13 +192,20 @@ export function starter(name: string, snapshot: Snapshot) {
     names.indexOf(n) === i ? n : `${n} ${names.slice(0, i + 1).filter((m) => m === n).length}`,
   );
 
-  const rule = (el: El) =>
-    el.cls.length ? `has(${JSON.stringify(keyOf(el))})` : `at(${JSON.stringify(el.tag)}, ${JSON.stringify(el.box)})`;
+  const rule = (el: El) => {
+    if (el === root) return "(_el, parent) => !parent";
+    const key = keyOf(el);
+    const match = key ? `has(${JSON.stringify(key)})` : `at(${siblings.indexOf(el)}, ${JSON.stringify(el.tag)})`;
+
+    return `section(${match})`;
+  };
 
   const helpers = [
-    top.some((el) => el.cls.length) && "const has = (cls: string): Match => (el) => el.cls.includes(cls);\n",
-    top.some((el) => !el.cls.length) &&
-      "const at = (tag: string, box: number[]): Match => (el) => el.tag === tag && el.box.every((v, i) => v === box[i]);\n",
+    children.length &&
+      `const section = (match: Match): Match => (el, parent) => parent?.tag === ${JSON.stringify(root.tag)} && match(el, parent);\n`,
+    children.some((el) => keyOf(el)) && "const has = (cls: string): Match => (el) => el.cls.includes(cls);\n",
+    children.some((el) => !keyOf(el)) &&
+      "const at = (index: number, tag: string): Match => (el, parent) => el.tag === tag && parent?.kind === 'frame' && parent.children[index] === el;\n",
   ];
 
   return `import { importDesign, type Match } from "figdriver";

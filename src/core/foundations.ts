@@ -111,6 +111,10 @@ export function fontMatcher(fonts: Map<string, string[]>) {
 
         if (found) return found;
       }
+
+      const base = name.replace(/Sans$/, "");
+
+      if (base !== name && find(base + " Mono")) return find(base);
     },
     style(r: Run, family: string) {
       const styles = fonts.get(family) ?? [];
@@ -302,14 +306,17 @@ const ROLE_ORDER = ["Heading", "Body", "Eyebrow", "Label", "Button", "Link", "Te
 export function foundationsOf(
   spec: ImportSpec,
   root: El,
-  font: string,
   styleOf: (r: Run, family: string) => string,
   familyIn: (family: string) => string | undefined = (family) => family,
 ) {
   const tokens = colorTokens(spec.snapshot.tokens);
   const { colors, colorAliases, cssNames, tokenFor, guessedAmong } = tokens;
   const main = mainFamily(root);
+  const detected = main && familyIn(main);
+  const font = spec.font ?? detected ?? "Inter";
   const missingFamilies = new Set<string>();
+
+  if (main && !spec.font && !detected) missingFamilies.add(main);
 
   const familyOf = (r: Run) => {
     if (!r.fontFamily || r.fontFamily === main || r.fontFamily === font) return font;

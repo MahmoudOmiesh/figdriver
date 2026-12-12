@@ -6,11 +6,13 @@ import {
   round,
   selectorOf,
   truncateList,
+  walk,
   withoutImages,
   type Asset,
   type Box,
   type Capture,
   type El,
+  type ImageEl,
   type Pseudo,
   type Run,
   type Style,
@@ -104,6 +106,7 @@ function styleOf(cs: CSSStyleDeclaration, w: number, h: number, assetName: (url:
     objectFit: cs.objectFit,
     filter: cs.filter === "none" ? undefined : zoomed(cs.filter, zoom),
     mixBlendMode: cs.mixBlendMode === "normal" ? undefined : cs.mixBlendMode,
+    clipPath: cs.clipPath === "none" ? undefined : zoomed(cs.clipPath, zoom),
     mask:
       cs.maskImage === "none"
         ? undefined
@@ -146,7 +149,8 @@ const paints = (s: Style) =>
   s.border.some((b) => b > 0) ||
   s.shadow !== "none" ||
   s.backdrop !== "none" ||
-  !!s.mask;
+  !!s.mask ||
+  !!s.clipPath;
 
 const inlineStyle = (parent: Style): Style => ({
   ...parent,
@@ -167,6 +171,7 @@ const inlineStyle = (parent: Style): Style => ({
   filter: undefined,
   mixBlendMode: undefined,
   mask: undefined,
+  clipPath: undefined,
   textWrap: undefined,
 });
 
@@ -477,6 +482,12 @@ function serializeSvg(e: SVGSVGElement, box: Box, cs: CSSStyleDeclaration) {
       if (!ccs[a].startsWith("url(") || c.getAttribute(a) == null) c.setAttribute(a, ccs[a]);
     }
 
+    if (source instanceof SVGTextElement && source.closest("mask")) {
+      c.setAttribute("font-size", ccs.fontSize);
+      c.setAttribute("font-family", ccs.fontFamily);
+      c.setAttribute("font-weight", ccs.fontWeight);
+    }
+
     if (ccs.opacity !== "1") c.setAttribute("opacity", ccs.opacity);
 
     if (ccs.visibility === "hidden") c.setAttribute("visibility", "hidden");
@@ -492,7 +503,9 @@ function serializeSvg(e: SVGSVGElement, box: Box, cs: CSSStyleDeclaration) {
   const uses = [...e.querySelectorAll("use")];
   clone.querySelectorAll("use").forEach((c, i) => inlineUse(c, uses[i]));
 
-  return clone.outerHTML.replace(/currentColor/g, cs.color);
+  const markup = clone.querySelector("mask text") ? new XMLSerializer().serializeToString(clone) : clone.outerHTML;
+
+  return markup.replace(/currentColor/g, cs.color);
 }
 
 const USE_GEOMETRY = new Set(["href", "xlink:href", "x", "y", "width", "height"]);
@@ -696,7 +709,9 @@ let fetchAfterShot = () => {};
 const shot = new Promise<void>((done) => (fetchAfterShot = done));
 
 async function holdAnimations() {
-  const running = () => document.getAnimations().filter((a) => a.playState === "running");
+  const running = () =>
+    document.getAnimations().filter((a) => a.playState === "running" && a.timeline?.currentTime != null);
+
   const ending = running().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity);
   await Promise.race([
     Promise.allSettled(ending.map((a) => a.finished)),
@@ -740,6 +755,7 @@ async function capture(): Promise<Capture> {
   const clipForStill = new Map<string, string>();
   const takenAssetNames = new Set<string>();
   const fontProbes: FontProbes = new Map();
+  const cutouts = new Map<El, ImageEl>();
 
   const nameOf = (key: string | Element, slug: string, source: Source, into = sources, registry = named) => {
     const known = registry.get(key);
@@ -820,7 +836,21 @@ async function capture(): Promise<Capture> {
       const svg = serializeSvg(e, box, cs);
       const embedded = [...e.querySelectorAll("foreignObject")];
 
-      if (!embedded.length) return { ...base, kind: "svg", svg };
+      if (!embedded.length) {
+        const vector: El = { ...base, kind: "svg", svg };
+
+        if (recordNotes && e.querySelector("mask text")) {
+          const image = nameOf(e, "svg-mask", {
+            url: selectorOf(base),
+            read: () => imageOf("data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg)),
+          });
+
+          cutouts.set(vector, { ...base, kind: "image", image });
+        }
+
+        return vector;
+      }
+
       const absolute = (c: El): El => ({ ...c, style: { ...c.style, position: "absolute" } });
       const html = embedded.flatMap((fo) => [...fo.children].flatMap((c) => captureElement(c) ?? []));
       const drawn = [...e.children].some((c) => !/^(foreignObject|defs|title|desc|style)$/.test(c.tagName));
@@ -933,6 +963,21 @@ async function capture(): Promise<Capture> {
 
   for (const [video, still] of clipForStill) if (!assets[still] && !clips.has(still)) clips.delete(video);
 
+  const rasterized: string[] = [];
+
+  if (cutouts.size)
+    walk(root, (el) => {
+      if (el.kind !== "frame") return;
+      el.children = el.children.map((child) => {
+        const cutout = cutouts.get(child);
+
+        if (!cutout || !assets[cutout.image]) return child;
+        rasterized.push(selectorOf(child));
+
+        return cutout;
+      });
+    });
+
   const snapshot = {
     url: location.href,
     viewport: [innerWidth, document.documentElement.scrollHeight] satisfies [number, number],
@@ -948,6 +993,8 @@ async function capture(): Promise<Capture> {
       ]
     : [];
 
+  if (rasterized.length)
+    notes.push(`SVG text masks captured as images to preserve the cutout lettering: ${truncateList(rasterized, 8)}`);
   const fonts = [...fontProbes.keys()];
   Object.assign(globalThis, { designFontProbes: fonts.map((f) => fontProbes.get(f)!.el) });
 
@@ -1242,6 +1289,8 @@ async function imageOf(url: string) {
 
   try {
     const img = new Image();
+
+    if (!blob && /^https?:/.test(url) && new URL(url).origin !== location.origin) img.crossOrigin = "anonymous";
     img.src = local;
     await img.decode();
     const size: [number, number] = [img.naturalWidth, img.naturalHeight];

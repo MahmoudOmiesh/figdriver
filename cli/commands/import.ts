@@ -5,7 +5,7 @@ import { buildDesign } from "../bundle";
 import { runCapture } from "../capture";
 import type { Session } from "../cdp";
 import { outline } from "../outline";
-import { runParity } from "../parity";
+import { parityLimits, type ParityFlags, runParity } from "../parity";
 import type {
   AuditResult,
   BuiltDesign,
@@ -16,7 +16,7 @@ import type {
   RunResult,
 } from "../result";
 import { inspect, pageSourceLabel, pageSourceOf, target, withFigma, withWrite, type CommonFlags } from "../session";
-import { maxMismatchOf, Problem, usersAre, write } from "../shared";
+import { Problem, usersAre, write } from "../shared";
 import { fileKeyOf, parseNodeId } from "../target";
 import { auditReport, exportScreens, reportAudit } from "./verify";
 
@@ -76,8 +76,9 @@ export function runImportOutline(dir: string | undefined, flags: { depth?: strin
   say(outline(snapshot, flags.depth ? Number(flags.depth) : undefined));
 }
 
-export async function runImportPlugin(typed: string | undefined): Promise<PluginResult> {
-  const { dir, files } = await buildDesign(folderOf(typed));
+export async function runImportPlugin(typed: string | undefined, say: (line: string) => void): Promise<PluginResult> {
+  const { dir, out, files } = await buildDesign(folderOf(typed));
+  say(`Bundled ${out}. Load ${dir}/out/plugin/manifest.json in Figma.`);
 
   return { command: "import plugin", ok: true, dir, warnings: [], files };
 }
@@ -234,10 +235,9 @@ export async function runImportAudit(
 
 export async function runImportParityCommand(
   typed: string | undefined,
-  flags: CommonFlags & { "max-mismatch"?: string },
+  flags: CommonFlags & ParityFlags,
   say: (line: string) => void,
 ): Promise<ParityResult> {
-  const max = maxMismatchOf(flags);
   const dir = folderOf(typed);
   const build = builtDesign(dir);
 
@@ -254,7 +254,7 @@ export async function runImportParityCommand(
 
         return [file, page, await inspect(s, "sections", nodes)] as const;
       }),
-    max,
+    parityLimits(flags),
     say,
   );
 }

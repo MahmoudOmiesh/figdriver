@@ -655,7 +655,13 @@ export function layoutOf(el: El, parent?: Parent): Layout {
 }
 
 const stacks = (s: Style) =>
-  s.transform !== "none" || s.opacity < 1 || !!s.filter || s.backdrop !== "none" || !!s.mixBlendMode || !!s.mask;
+  s.transform !== "none" ||
+  s.opacity < 1 ||
+  !!s.filter ||
+  s.backdrop !== "none" ||
+  !!s.mixBlendMode ||
+  !!s.mask ||
+  !!s.clipPath;
 
 const escapeCache = new WeakMap<El, number>();
 
@@ -685,10 +691,10 @@ export function layerOrder(children: El[], movable: (i: number) => boolean, flex
   const above = (a: number, b: number) => rank(a) > rank(b) || (rank(a) === rank(b) && a > b);
 
   for (const i of children.flatMap((_, idx) => (movable(idx) ? [idx] : []))) {
-    let pos = order.length;
+    const pos = order.findIndex((j) => above(j, i));
 
-    while (pos > 0 && above(order[pos - 1], i)) pos--;
-    order.splice(pos, 0, i);
+    if (pos < 0) order.push(i);
+    else order.splice(pos, 0, i);
   }
 
   return order;
@@ -923,7 +929,7 @@ function balanced(el: TextEl): TextEl {
   const lines = el.content[3] / Math.max(...el.runs.map((r) => r.lineHeight));
 
   return el.style.textWrap && lines > 1.5 && w < el.box[2] - TOL
-    ? { ...el, box: [x, el.box[1], Math.ceil(w), el.box[3]] }
+    ? { ...el, wrapWidth: el.box[2], box: [x, el.box[1], Math.ceil(w), el.box[3]] }
     : el;
 }
 

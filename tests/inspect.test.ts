@@ -264,6 +264,30 @@ describe("compactInspect", () => {
     expect(Array.isArray(third.fills)).toBe(true);
   });
 
+  test("a wide multilingual tree fits on every page and can be read without losing section ids", () => {
+    const layers = Array.from({ length: 1000 }, (_, i) => ({
+      id: `1:${i}`,
+      name: i === 500 ? "😀".repeat(30_000) : `منتج 🎨 ${i}`,
+      type: "FRAME",
+    }));
+
+    const ids: string[] = [];
+    let offset = 0;
+
+    do {
+      const page = compactInspect(layers, { offset });
+      expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(48 * 1024);
+      expect(page.sections?.length).toBeGreaterThan(0);
+      ids.push(...page.sections!.map((s) => s.id));
+
+      if (page.nextOffset === undefined) break;
+      expect(page.nextOffset).toBeGreaterThan(offset);
+      offset = page.nextOffset;
+    } while (offset < layers.length);
+
+    expect(ids).toEqual(layers.map((l) => l.id));
+  });
+
   test("degrades moderately over-budget trees to layout-only and heavily over-budget trees to section-plan", () => {
     const page: Layer = {
       id: "0:1",

@@ -22,7 +22,6 @@ const derive = (
   foundationsOf(
     { name: "Test", snapshot: page(root, tokens), images: {}, sections: [], components: [], ...spec },
     root,
-    "Inter",
     fontStyle,
     familyIn,
   );
@@ -238,7 +237,9 @@ describe("font families", () => {
       words("p", "Body copy that is longer than the title", { fontFamily: "Geist" }),
     ]);
 
-    const { theme } = derive(root);
+    expect(derive(root).theme.font).toBe("Geist");
+    const { theme } = derive(root, { font: "Inter" });
+    expect(theme.font).toBe("Inter");
     expect(theme.textStyles["Body/16 Regular"].family).toBeUndefined();
     expect(theme.textStyles["Heading/32 Playfair Display Bold"]).toMatchObject({ family: "Playfair Display" });
   });
@@ -260,6 +261,7 @@ describe("fontMatcher", () => {
     new Map([
       ["Archivo", ["Regular", "SemiBold", "Bold"]],
       ["Archivo Black", ["Regular"]],
+      ["Geist", ["Regular"]],
       ["Geist Mono", ["Regular", "Medium"]],
       ["Martian Mono", ["Thin", "Regular", "Bold"]],
       ["Inter", ["Light", "Regular", "Medium", "Bold", "Italic", "Bold Italic"]],
@@ -274,6 +276,7 @@ describe("fontMatcher", () => {
   test("finds the family of a font file named with its style or written without spaces", () => {
     expect(fonts.family("Archivo SemiBold")).toBe("Archivo");
     expect(fonts.family("Archivo Black")).toBe("Archivo Black");
+    expect(fonts.family("GeistSans")).toBe("Geist");
     expect(fonts.family("GeistMono")).toBe("Geist Mono");
     expect(fonts.family("Martian Mono SemiExpanded")).toBe("Martian Mono");
     expect(fonts.family("Inter Variable")).toBe("Inter");

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Pricing trial</title>
+    <style>
+      :root {
+        --color-ink: #142938;
+        --color-paper: #ffffff;
+        --color-brand: #2351c2;
+        --color-line: #cbdae5;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+      }
+      body {
+        background: var(--color-paper);
+        color: var(--color-ink);
+        font:
+          16px/24px Inter,
+          sans-serif;
+      }
+      .hero,
+      .plan {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        padding: 32px;
+      }
+      h1 {
+        font-size: 32px;
+        line-height: 40px;
+      }
+      h2 {
+        font-size: 20px;
+        line-height: 28px;
+      }
+      .pricing {
+        display: flex;
+        gap: 16px;
+        padding: 0 32px 32px;
+      }
+      .plan {
+        flex: 1;
+        border: 1px solid var(--color-line);
+        border-radius: 12px;
+      }
+      .button {
+        display: flex;
+        height: 44px;
+        align-items: center;
+        justify-content: center;
+        background: var(--color-brand);
+        color: var(--color-paper);
+        border-radius: 8px;
+        text-decoration: none;
+      }
+      @media (max-width: 640px) {
+        .pricing {
+          flex-direction: column;
+        }
+        .plan {
+          flex: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="hero">
+      <h1>Choose your plan</h1>
+      <p>Monthly billing. <strong>Cancel anytime.</strong></p>
+    </header>
+    <section class="pricing">
+      <article class="plan">
+        <h2>Starter</h2>
+        <p class="price">$9/mo</p>
+        <a class="button" href="#starter">Get started</a>
+      </article>
+      <article class="plan">
+        <h2>Pro</h2>
+        <p class="price">$29/mo</p>
+        <a class="button" href="#pro">Start trial</a>
+      </article>
+      <article class="plan">
+        <h2>Enterprise</h2>
+        <p class="price">Custom</p>
+        <a class="button" href="#enterprise">Contact sales</a>
+      </article>
+    </section>
+  </body>
+</html>

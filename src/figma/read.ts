@@ -27,6 +27,7 @@ import type {
   Value,
 } from "../core/protocol";
 import { round } from "../core/snapshot";
+import { reactionOf } from "./prototype";
 import { componentFullName, instanceProperties, nodePathOf, singleBoundVariables } from "./owned";
 
 const some = <T>(list: T[]) => (list.length ? list : undefined);
@@ -342,16 +343,6 @@ export async function inventory(): Promise<Inventory> {
 type Section = Exclude<InspectInclude, "all">;
 
 const SECTIONS: Section[] = ["prototype", "handoff", "variables", "text-runs", "grids", "vectors"];
-
-const reactionOf = (r: Reaction) => ({
-  trigger: r.trigger?.type ?? "NONE",
-  actions: (r.actions ?? []).map((a) => ({
-    type: a.type,
-    destination: a.type === "URL" ? a.url : "destinationId" in a ? (a.destinationId ?? undefined) : undefined,
-    navigation: "navigation" in a ? a.navigation : undefined,
-    transition: "transition" in a ? a.transition?.type : undefined,
-  })),
-});
 
 async function devResourcesOf(n: BaseNode) {
   if (!("getDevResourcesAsync" in n)) return;
@@ -807,11 +798,11 @@ export function layers(target: NodeTarget, depth: number, options: InspectOption
 export async function compactLayers(
   target: NodeTarget,
   depth: number,
-  options: InspectOptions = {},
+  options: InspectOptions & { offset?: number } = {},
 ): Promise<TargetedCompact> {
   const { page, layers: raw } = await walkLayers(target, depth, options, true);
 
-  return { page, compact: compactInspect(raw, { colorProfile: documentColorProfile() }) };
+  return { page, compact: compactInspect(raw, { colorProfile: documentColorProfile(), offset: options.offset }) };
 }
 
 const textOf = (n: BaseNode) =>

@@ -55,6 +55,7 @@ export async function runInspect(
     include?: string;
     "expand-instances"?: boolean;
     compact?: boolean;
+    offset?: string;
     json?: boolean;
   },
   say: (line: string) => void,
@@ -69,6 +70,9 @@ export async function runInspect(
     throw new Problem(
       "--depth, --include, --expand-instances, and --compact describe layers. Pass them with --node, --page, or --selection.",
     );
+
+  if (flags.offset !== undefined && !flags.compact)
+    throw new Problem("--offset requires --compact. Use the nextOffset from a section plan.");
 
   if (flags.compact && flags["expand-instances"])
     throw new Problem(
@@ -98,7 +102,10 @@ export async function runInspect(
     if (!target) return [file, current, await inspect(s, "inventory")] as const;
 
     if (flags.compact) {
-      const resolved = await inspect(s, "compactLayers", target, depth, options);
+      const resolved = await inspect(s, "compactLayers", target, depth, {
+        ...options,
+        offset: Number(flags.offset ?? 0),
+      });
 
       return [file, resolved.page ?? current, resolved.compact] as const;
     }

@@ -622,7 +622,7 @@ export function approximations(el: Pick<El, "style" | "box">) {
   const notes: string[] = [];
   const mask = maskOf(s, el.box[2], el.box[3]);
 
-  if (mask && "problem" in mask) notes.push(`mask: ${s.mask?.image} (dropped, since ${mask.problem})`);
+  if (mask && "problem" in mask) notes.push(`mask: ${s.mask?.image ?? s.clipPath} (dropped, since ${mask.problem})`);
 
   if (s.borderImage && !gradientOf(s.borderImage, el.box[2], el.box[3]))
     notes.push(`border-image: ${s.borderImage} (border color kept)`);
@@ -712,7 +712,7 @@ type MaskComposite = "add" | "subtract" | "intersect" | "exclude";
 export type MaskLayer = {
   box: Box;
   radius: Style["radius"];
-  paint: { gradient: GradientPaintSpec } | { image: string; size: string; pos: string };
+  paint: { solid: true } | { gradient: GradientPaintSpec } | { image: string; size: string; pos: string };
   opaque: boolean;
   composite: MaskComposite;
 };
@@ -733,8 +733,47 @@ const insetRadius = (
   bl ? Math.max(0, bl - (b + l) / 2) : 0,
 ];
 
+function insetMask(path: string, w: number, h: number): Mask {
+  const inset = /^inset\(([^()]+?)(?: round ([^()]+))?\)$/.exec(path);
+  const unsupported = { problem: "only rectangular inset() clip paths with pixel corner radii are supported" };
+
+  if (!inset) return unsupported;
+
+  const sides = (value: string, percentages: boolean): Box | undefined => {
+    const parts = value.trim().split(/\s+/);
+
+    if (parts.length > 4 || parts.some((v) => !/^(?:\d*\.)?\d+(?:px|%)$/.test(v) || (!percentages && v.endsWith("%"))))
+      return;
+    const [a, b = a, c = a, d = b] = parts;
+    const px = (v: string, base: number) => parseFloat(v) * (v.endsWith("%") ? base / 100 : 1);
+
+    return [px(a, h), px(b, w), px(c, h), px(d, w)];
+  };
+
+  const offsets = sides(inset[1], true);
+  const radius = sides(inset[2] ?? "0px", false);
+
+  if (!offsets || !radius) return unsupported;
+  const [t, r, b, l] = offsets;
+
+  if (l + r >= w || t + b >= h) return { problem: "the clip path has an empty interior" };
+
+  return {
+    luminance: false,
+    layers: [
+      {
+        box: [l, t, w - l - r, h - t - b],
+        radius,
+        opaque: true,
+        composite: "add",
+        paint: { solid: true },
+      },
+    ],
+  };
+}
+
 export function maskOf(s: Style, w: number, h: number): Mask | undefined {
-  if (!s.mask) return;
+  if (!s.mask) return s.clipPath ? insetMask(s.clipPath, w, h) : undefined;
   const m = s.mask;
   const [bt, br, bb, bl] = s.border;
   const [pt, pr, pb, pl] = s.pad;

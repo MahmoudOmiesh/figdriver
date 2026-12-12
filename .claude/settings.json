@@ -7,6 +7,7 @@
       "Bash(bun run lint:*)",
       "Bash(bun run format:*)",
       "Bash(bun run smoke)",
+      "Bash(bun run trials)",
       "Bash(bun test:*)",
       "Bash(bun cli/main.ts --help)",
       "Bash(bun cli/main.ts --version)",

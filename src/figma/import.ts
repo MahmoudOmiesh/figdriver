@@ -6,6 +6,7 @@ import {
   layoutOf,
   linesCut,
   normalize,
+  paintOrder,
   type Layout,
   type Parent,
   type Place,
@@ -72,6 +73,7 @@ const boxKey = ({ style: s, ...el }: El) =>
     s.backdrop,
     s.filter,
     s.mask,
+    s.clipPath,
     s.mixBlendMode,
     el.vars,
   ]);
@@ -85,13 +87,35 @@ function size(node: FrameNode | ComponentNode | InstanceNode | RectangleNode, el
     node.resize(w === "FIXED" ? width : node.width, h === "FIXED" ? height : node.height);
 }
 
+function fitWrappedText(node: TextNode, el: TextEl) {
+  const [, , width, height] = el.box;
+  let high = Math.floor(el.wrapWidth ?? 0);
+
+  if (high <= width || node.height <= height + 1) return;
+  let low = width;
+  node.resize(high, node.height);
+
+  if (node.height > height + 1) {
+    node.resize(width, node.height);
+
+    return;
+  }
+
+  while (high - low > 1) {
+    const mid = Math.floor((low + high) / 2);
+    node.resize(mid, node.height);
+
+    if (node.height > height + 1) low = mid;
+    else high = mid;
+  }
+
+  node.resize(high, node.height);
+}
+
 function place(node: Built, el: El, layout: Layout) {
   const p: Place = layout.place;
 
-  if (p.positioning === "ABSOLUTE") {
-    node.layoutPositioning = "ABSOLUTE";
-    node.constraints = p.constraints;
-  }
+  if (p.positioning === "ABSOLUTE") node.constraints = p.constraints;
 
   if (node.type === "TEXT") {
     if (p.w === "HUG") node.textAutoResize = "WIDTH_AND_HEIGHT";
@@ -100,6 +124,7 @@ function place(node: Built, el: El, layout: Layout) {
       node.textAutoResize = "HEIGHT";
 
       if (p.w === "FILL") node.layoutSizingHorizontal = "FILL";
+      else if (el.kind === "text") fitWrappedText(node, el);
     }
 
     const lines = el.kind === "text" && linesCut(el);
@@ -130,12 +155,22 @@ function place(node: Built, el: El, layout: Layout) {
   if (layout.rotation && "rotation" in node) node.rotation = layout.rotation;
 }
 
-function reorderChildren(f: FrameNode | ComponentNode, children: El[], nodes: SceneNode[]) {
+function reorderChildren(f: FrameNode | ComponentNode, el: FrameEl, nodes: SceneNode[]) {
+  const { children } = el;
   const grid = f.layoutMode === "GRID";
   const movable = (i: number) => grid || ("layoutPositioning" in nodes[i] && nodes[i].layoutPositioning === "ABSOLUTE");
 
-  if (!children.some((_, i) => movable(i))) return;
-  layerOrder(children, movable, f.layoutMode !== "NONE").forEach((i, pos) => f.insertChild(pos, nodes[i]));
+  const flexOrGrid = /flex|grid/.test(el.style.display);
+
+  if (!children.some((_, i) => movable(i))) {
+    const ranks = children.filter((c) => c.box[2] > 0 && c.box[3] > 0).map((c) => paintOrder(c, flexOrGrid));
+
+    if (ranks.length > 1 && ranks.every((rank, i) => i === 0 || ranks[i - 1] > rank)) f.itemReverseZIndex = true;
+
+    return;
+  }
+
+  layerOrder(children, movable, flexOrGrid).forEach((i, pos) => f.insertChild(pos, nodes[i]));
 }
 
 function layoutComponentsPage(parent: BaseNode & ChildrenMixin, groups: Record<string, SceneNode[]>) {
@@ -494,9 +529,9 @@ async function importInto(
   const tag = <N extends BaseNode>(n: N) => own(n, spec.name);
   const { libraryRules, sectionRules, assignments } = rules;
   const warnings = new Set(rules.warnings);
-  const font = spec.font ?? "Inter";
   const fonts = await loadFontMatcher();
-  const foundations = foundationsOf(spec, root, font, fonts.style, fonts.family);
+  const foundations = foundationsOf(spec, root, fonts.style, fonts.family);
+  const { font } = foundations.theme;
 
   const fontNames = Object.values(foundations.theme.textStyles).map((t) => ({
     family: t.family ?? font,
@@ -604,17 +639,23 @@ async function importInto(
     for (const [i, c] of el.children.entries()) {
       const child = await build(c, self, [...path, i], scope);
       nodes.push(child.node);
-      const cell = child.layout.place.positioning === "AUTO" ? child.layout.place.cell : undefined;
-      const gridRows = f.layoutMode === "GRID" && !cell ? f.gridRowCount : undefined;
+      const position = child.layout.place;
 
-      if (cell) f.appendChildAt(child.node, cell.row, cell.col);
+      if (position.positioning === "ABSOLUTE") {
+        const rows = f.layoutMode === "GRID" ? f.gridRowCount : undefined;
+        f.appendChild(child.node);
+        child.node.layoutPositioning = "ABSOLUTE";
+
+        if (rows !== undefined) {
+          if (f.gridRowCount > rows) f.gridRowCount = rows;
+          size(f, el, "FIXED", "FIXED");
+        }
+      } else if (position.cell) f.appendChildAt(child.node, position.cell.row, position.cell.col);
       else f.appendChild(child.node);
       place(child.node, c, child.layout);
-
-      if (gridRows !== undefined && f.gridRowCount > gridRows) f.gridRowCount = gridRows;
     }
 
-    reorderChildren(f, el.children, nodes);
+    reorderChildren(f, el, nodes);
     await kit.applyMask(f, el);
     await kit.castShadows(f, el);
 
@@ -641,7 +682,7 @@ async function importInto(
             ? await imageNode(el)
             : await frameNode(el, layout, path, scope);
 
-    if (!assigned && el.style.mask && (node.type === "INSTANCE" || node.type === "TEXT"))
+    if (!assigned && (el.style.mask || el.style.clipPath) && (node.type === "INSTANCE" || node.type === "TEXT"))
       warnings.add(
         `${selectorOf(el)}: its mask was left out, since it imports as ${node.type === "INSTANCE" ? "an icon instance" : "a text layer"}, and figdriver masks only frames.`,
       );
@@ -718,7 +759,7 @@ async function importInto(
   async function restyle(n: FrameNode | RectangleNode | InstanceNode, s: El, w: El) {
     if (boxKey(s) !== boxKey(w)) {
       const bg =
-        s.style.mask && n.type !== "RECTANGLE"
+        (s.style.mask || s.style.clipPath) && n.type !== "RECTANGLE"
           ? n.children.find((c): c is RectangleNode => c.type === "RECTANGLE" && c.name === "Background")
           : undefined;
 
@@ -731,7 +772,7 @@ async function importInto(
       } else await kit.applyBox(n, w);
     }
 
-    if (JSON.stringify(s.style.mask) !== JSON.stringify(w.style.mask))
+    if (s.style.clipPath !== w.style.clipPath || JSON.stringify(s.style.mask) !== JSON.stringify(w.style.mask))
       warnings.add(
         `${selectorOf(w)}: its mask differs from its component's, so the instance shows the component's mask.`,
       );
@@ -864,6 +905,7 @@ async function importInto(
 
   for (const rule of [...libraryRules, ...sectionRules]) resolved.set(rule, await ensureRule(rule));
 
+  kit.fitInlineWords();
   const background = resolvePageBackground(root, spec.snapshot.viewport, kit);
 
   const frameOf = async (name: string, els: typeof sectionEls, width: number) => {

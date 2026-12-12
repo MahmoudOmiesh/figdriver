@@ -20,7 +20,9 @@ for (const design of designs) {
   const name = basename(design);
   await figdriver("eval", "scripts/scratch.ts");
   const run = await figdriver("import", "run", design).nothrow();
-  await Bun.write(`${dir}/${name}.json`, (await figdriver("tree")).stdout);
+  const tree = (await figdriver("tree")).text();
+  JSON.parse(tree);
+  await Bun.write(`${dir}/${name}.json`, tree);
   console.log(
     `${dir}/${name}.json${run.exitCode ? `  (run exited 1: see \`bun run figdriver import run ${design}\`)` : ""}`,
   );

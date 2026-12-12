@@ -93,7 +93,11 @@ export async function runEval(
   const { code, mapStack = (stack: string) => stack } =
     "bundle" in source ? await bundleEval(source.bundle) : { code: wrapEval(source.code) };
 
+  let prepared = false;
+
   const prepare = (s: Session, status: TabStatus) => {
+    prepared = true;
+
     if (!flags.json)
       console.error(
         `eval in "${status.file}" (${fileKeyOf(s.target.url)}), page "${status.page.name}" (${pageSourceLabel(flags.page)})`,
@@ -114,6 +118,10 @@ export async function runEval(
   ).catch((e: Error) => {
     const mapped = e instanceof Problem ? mapStack(e.message) : e.message;
 
+    if (prepared && !flags["read-only"])
+      throw new Problem(
+        `${mapped}\nChanges may already be applied. Run \`figdriver doctor --json\`, wait for writing to clear, then inspect the affected layers before retrying.`,
+      );
     throw mapped === e.message ? e : new Problem(mapped);
   });
 }
