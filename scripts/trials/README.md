@@ -57,3 +57,17 @@ bun cli/main.ts import parity "$dir" --json > out/linear-parity.json
 ```
 
 Record the capture date, viewport, skipped images, missing fonts, fallback and lost content counts, and the mismatch for each section. A successful parity command without thresholds means the comparison ran. Open the screen and triptychs. Look for obscured text, cropped layers and unintentional wrapping even when the mismatch is low. Keep site content out of the repository and npm package.
+
+## Live edit trials
+
+Open an empty scratch page, set `FIGDRIVER_FILE` and check `doctor --json` for write access, other editors or an active write. Run `bun run trials:edits`. It refuses a populated page and removes its temporary board afterward.
+
+The suite checks edits and refusals against the live Plugin API without a model. It verifies bound labels, mixed fonts, variants, paints, locked nodes, missing edits and a deliberate 20 px movement.
+
+## Comparing agents across versions
+
+Prepare the same pricing import for each run. Save a full expanded page inspection with text runs before handing over. Give the agent a fresh conversation, the matching skill, CLI help and a new output folder. Keep prompts, browser, fixture and access identical. Count CLI invocations including help and failed attempts, even when several are batched into one tool call.
+
+> On the Landing Page screen only, change the Pro price from $29/mo to $59/mo and the Enterprise CTA from Contact sales to Contact us. Preserve linked Plan Card instances, all other text, component definitions and layout. Save and open before and after PNGs. Verify no unintended changes across the page and report any differences. Prefer the simplest supported commands and minimize calls.
+
+Inspect the whole page again independently. Allow changes only to the two instance properties and their bound labels. The shorter CTA can resize and recenter inside the same button. Confirm no other movement and compare the images. Record the agent's actual verification scope separately from the grader's. A screen-only snapshot cannot prove the component definitions stayed unchanged.

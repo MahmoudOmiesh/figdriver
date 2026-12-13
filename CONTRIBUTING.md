@@ -28,6 +28,8 @@ Run the CLI locally with `bun cli/main.ts --help` (or `bun run --silent figdrive
 
 Run `bun run trials` to exercise the desktop and mobile pricing fixture in Chromium and bundle its plugin without a Figma login. See [the trial protocol](scripts/trials/README.md) to grade an agent’s capture, Figma import and targeted edit separately.
 
+Run `FIGDRIVER_FILE=<scratch> bun run trials:edits` on an open, empty scratch page to exercise edits and structural verification against Figma. The harness removes its own fixture.
+
 ## Releasing (maintainers)
 
 [.github/workflows/release.yml](.github/workflows/release.yml) publishes to npm with Trusted Publishing (OIDC) and SLSA provenance when a `v*` tag is pushed.

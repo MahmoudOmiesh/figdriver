@@ -2,6 +2,8 @@
 
 `eval --help` lists every `fd` helper signature. Each node or variable argument takes a live object or an id string. Wrap `.ts` and `--bundle` scripts in `export default async function () { ... }`.
 
+Start with [edit and verify](../SKILL.md#edit-and-verify) for text, instance properties and fills. Use `eval` for component swaps, slots and custom logic across layers.
+
 ## `fd` helpers
 
 Prefer `fd` over raw Plugin API calls. The helpers load fonts, skip leaf nodes, and avoid the paint-binding traps in [figma-api.md](figma-api.md).
@@ -26,11 +28,11 @@ await fd.bindColor(card, "VariableID:1:6251");
 return card.id;
 ```
 
-## Record top-level bounds before an edit
+## Check a scripted edit
 
-```bash
-npx figdriver eval --read-only -e 'fd.page.children.map((n) => [n.id, n.type, n.name, n.x, n.y, n.width, n.height, n.visible])'
-```
+Take a page `snapshot` before running the script. Use `verify` with one `--only` per intended subtree and review every changed field. Add `--stable-layout` to catch movement, resizing and reordering.
+
+The comparison includes positions rounded to 0.01 px, text runs, fills and component links. It cannot rule out changes to other pages, omitted Plugin API fields, variable definitions or rendered pixels.
 
 ## Token rules
 

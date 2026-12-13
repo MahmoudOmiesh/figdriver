@@ -56,6 +56,7 @@
     "pin": "bun scripts/pin.ts",
     "geometry": "bun scripts/geometry.ts",
     "trials": "bun scripts/trials/run.ts",
+    "trials:edits": "bun scripts/trials/edits.ts",
     "e2e": "bun scripts/e2e.ts",
     "prepack": "esbuild cli/main.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=dist/cli.js",
     "smoke": "bun scripts/smoke.ts",

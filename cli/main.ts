@@ -12,6 +12,8 @@ import {
   runBrowserTabs,
   runDoctor,
 } from "./commands/browser";
+import { runSnapshot, runComparison } from "./commands/changes";
+import { runEdit } from "./commands/layer";
 import { runEval } from "./commands/edit";
 import {
   runDesign,
@@ -30,6 +32,13 @@ import { Problem } from "./shared";
 const VERSION: string = JSON.parse(readFileSync(resolve(import.meta.dirname, "../package.json"), "utf8")).version;
 
 const OPTIONS = {
+  value: { type: "string" },
+  replace: { type: "string" },
+  expect: { type: "string" },
+  color: { type: "string" },
+  set: { type: "string", multiple: true },
+  only: { type: "string", multiple: true },
+  "stable-layout": { type: "boolean" },
   viewport: { type: "string" },
   scale: { type: "string" },
   depth: { type: "string" },
@@ -305,6 +314,83 @@ export const COMMANDS = {
       },
     },
   },
+  snapshot: {
+    kind: "leaf",
+    args: `<path> [--node <id> | --page <name|id>] ${FILE} [--wait] [--json]`,
+    most: 1,
+    flags: ["node", "page", "file", "wait", "json"],
+    summary: "Save a structural baseline of the current page or a subtree",
+    details:
+      "Saves the current page or chosen subtree to a new file for diff or verify. Keep it private. It contains design data and cannot restore the file.",
+    examples: ["figdriver snapshot before.json", "figdriver snapshot card.json --node 1:23"],
+    run: ([path], { flags, say }) => runSnapshot(path, flags, say),
+  },
+  diff: {
+    kind: "leaf",
+    args: `<path> [--limit 50] ${FILE} [--wait] [--json]`,
+    most: 1,
+    flags: ["limit", "file", "wait", "json"],
+    summary: "List changed layers and fields since a snapshot",
+    details:
+      "Reports added, removed, reordered and edited layers. Differences exit 0. Use verify to enforce expectations. --limit affects only the listing.",
+    examples: ["figdriver diff before.json --json"],
+    run: ([path], { flags, say }) => runComparison("diff", path, flags, say),
+  },
+  verify: {
+    kind: "leaf",
+    args: `<path> [--only <id>...] [--stable-layout] [--limit 50] ${FILE} [--wait] [--json]`,
+    most: 1,
+    flags: ["only", "stable-layout", "limit", "file", "wait", "json"],
+    summary: "Fail on unexpected or missing changes since a snapshot",
+    details:
+      "Expects no changes by default. Repeat --only for each subtree that must change and remain present. All other inspected layers must stay unchanged. Quote the target from edit --json. --stable-layout rejects layout and structural changes anywhere in scope. --limit affects only the listing.",
+    examples: ["figdriver verify before.json --only 1:23 --only 1:45 --stable-layout"],
+    run: ([path], { flags, say }) => runComparison("verify", path, flags, say),
+  },
+  edit: {
+    kind: "group",
+    summary: "Edit text, instance properties or a solid fill with optional preview",
+    details:
+      "Preview with --dry-run. Writes require FIGDRIVER_FILE or --file. Run snapshot before editing and verify afterward. Use eval for custom edits.",
+    subcommands: {
+      text: {
+        kind: "leaf",
+        args: `(--node <id> | --selection | --under <id>) --value <text> [--replace <substring>] [--expect <current-text>] [--dry-run] ${FILE} [--wait] [--json]`,
+        most: 0,
+        flags: ["node", "selection", "under", "value", "replace", "expect", "dry-run", "file", "wait", "json"],
+        summary: "Replace text or a unique substring, respecting instance bindings",
+        details:
+          "--expect checks the full text. With --under, exactly one label must match. --replace changes a unique substring and keeps surrounding styles. Bound labels update the owning instance. Pass the quoted JSON target to verify --only.",
+        examples: [
+          'figdriver edit text --under 1:20 --expect "Join" --value "Join now"',
+          'figdriver edit text --node 1:23 --expect "Buy" --value "Buy now"',
+          "figdriver edit text --selection --replace Monthly --value Annual --dry-run",
+        ],
+        run: (_, { flags, say }) => runEdit("text", flags, say),
+      },
+      props: {
+        kind: "leaf",
+        args: `(--node <id> | --selection) --set <name=value>... [--dry-run] ${FILE} [--wait] [--json]`,
+        most: 0,
+        flags: ["node", "selection", "set", "dry-run", "file", "wait", "json"],
+        summary: "Set text, boolean or variant properties on one instance",
+        details:
+          "Repeat --set for multiple properties. Use a unique name or the exact Name#id from find. Booleans take true or false. Use eval for swaps and slots.",
+        examples: ["figdriver edit props --node 1:23 --set 'Price=$59' --set 'Popular=true'"],
+        run: (_, { flags, say }) => runEdit("props", flags, say),
+      },
+      fill: {
+        kind: "leaf",
+        args: `(--node <id> | --selection) --color <hex> [--dry-run] ${FILE} [--wait] [--json]`,
+        most: 0,
+        flags: ["node", "selection", "color", "dry-run", "file", "wait", "json"],
+        summary: "Recolor a single unbound solid fill, keeping its opacity",
+        details: "Quote the six-digit hex color. Styled, variable-bound, mixed and multiple fills are refused.",
+        examples: ['figdriver edit fill --selection --color "#635bff" --dry-run'],
+        run: (_, { flags, say }) => runEdit("fill", flags, say),
+      },
+    },
+  },
   eval: {
     kind: "leaf",
     args: `(<file.js|ts | -> | -e '<code>') [--bundle] [--read-only] [--page <name|id>] [--timeout 600] ${FILE} [--wait] [--json]`,
@@ -483,7 +569,7 @@ function resolveCommand([top = "", sub = ""]: readonly string[]) {
 const ROOT_SECTIONS: readonly (readonly [string, readonly (keyof typeof COMMANDS)[]])[] = [
   ["Connect", ["browser", "doctor"]],
   ["Read & Tokens", ["find", "inspect", "tokens"]],
-  ["Edit & Verify", ["eval", "export", "parity", "audit"]],
+  ["Edit & Verify", ["edit", "snapshot", "diff", "verify", "eval", "export", "parity", "audit"]],
   ["Web-to-Figma", ["import"]],
 ];
 
@@ -536,7 +622,7 @@ export function usage(path: readonly string[] = []): string {
     "",
     ...sections,
     "Global flags (where supported): --file <url|key> (or FIGDRIVER_FILE), --wait, --json.",
-    "Write commands (`eval` without --read-only, `tokens import` without --dry-run, `import run`) require --file or FIGDRIVER_FILE.",
+    "Write commands (`eval` without --read-only, `edit` or `tokens import` without --dry-run, `import run`) require --file or FIGDRIVER_FILE.",
     "Node ids accept 1:23, 1-23, or a Figma layer URL with ?node-id=... .",
     "Environment: FIGDRIVER_FILE, CDP_PORT (default 9333), FIGDRIVER_BROWSER (Chromium path or 'playwright').",
     `--json prints one JSON object on stdout (typed in ${resolve(import.meta.dirname, "../cli/result.ts")}) and sends logs to stderr. Exit 0 means ok: true.`,

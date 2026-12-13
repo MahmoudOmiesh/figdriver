@@ -17,6 +17,7 @@ import type {
   TabStatus,
 } from "../core/protocol";
 import { otherUsers } from "../core/inspect";
+import { edit } from "./edit";
 import { fd } from "./helpers";
 import { ownerOf, read } from "./owned";
 import {
@@ -283,6 +284,7 @@ async function sections(ids: string[]): Promise<SectionShot[]> {
 const tree = async () => treeOf(await ownedRoots(null));
 
 const api: InspectApi = {
+  edit,
   status,
   audit,
   auditPage,

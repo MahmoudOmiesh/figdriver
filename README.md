@@ -5,76 +5,84 @@
 [![node](https://img.shields.io/node/v/figdriver)](https://nodejs.org)
 [![license](https://img.shields.io/npm/l/figdriver)](https://github.com/MahmoudOmiesh/figdriver/blob/main/LICENSE)
 
-Playwright for Figma. figdriver drives Figma, FigJam, and Slides files from the terminal or a coding agent.
+Inspect, edit and verify Figma, FigJam and Slides files from a terminal or coding agent. You can also turn a web page into editable Figma layers.
 
-It runs Figma's Plugin API in a logged-in Chromium tab over the Chrome DevTools Protocol. You get read and write access to any file you can edit. It needs no API token, paid plan, MCP server, or published plugin.
+figdriver runs the Plugin API in a signed-in Chromium tab over the Chrome DevTools Protocol. You need Node.js 22.1+, a Chromium-based browser and edit access to the file. No API token, paid plan, MCP server or published plugin is required.
 
 ## Use with a coding agent
 
-Install the agent skill with [skills.sh](https://skills.sh):
+Install the [agent skill](https://github.com/MahmoudOmiesh/figdriver/blob/main/skills/figdriver/SKILL.md) with [skills.sh](https://skills.sh).
 
 ```bash
 npx skills add MahmoudOmiesh/figdriver
 ```
 
-Without the skill, give your agent this prompt:
+Then give your agent the file URL and a specific change.
 
-```text
-Use `npx figdriver` on my Figma file <file URL>. Run `npx figdriver --help` and `npx figdriver <command> --help` for flags.
-Start with `npx figdriver browser open "<file URL>"`, set FIGDRIVER_FILE="<file URL>", and run `npx figdriver doctor --json`.
-Locate layers with `find`, edit with `eval` and its `fd` helpers, then `export` every changed node and look at the PNGs.
-```
-
-## Requirements
-
-- Node.js 22.1+
-- A Chromium-based browser
-- Edit access to the Figma file
+> Use figdriver on <file URL>. On the Landing Page screen, change the Pro price from $29/mo to $59/mo. Keep the card linked to its component. Verify the rest of the page stayed unchanged and check the exported screen.
 
 ## Quick start
 
+Open the file, sign in once in the browser window, then confirm access.
+
 ```bash
-npx figdriver browser open "<file URL>"   # log in once in the window that opens
 export FIGDRIVER_FILE="<file URL>"
+npx figdriver browser open "$FIGDRIVER_FILE"
 npx figdriver doctor
+npx figdriver find --type FRAME --name "Landing Page"
 ```
+
+Use the frame ID from `find` in place of `1:20`. The edit requires exactly one matching label inside that frame. Add `--dry-run` to preview it.
 
 ```bash
-npx figdriver find --type INSTANCE --component Button --all-pages
-npx figdriver inspect --node 1:23 --compact --json
-npx figdriver inspect --node 1:23 --include prototype,handoff
-npx figdriver tokens export tokens.css --collection Brand
-npx figdriver eval -e 'await fd.replaceText("1:23", "Ship calmer", { replace: "Ship" })'
-npx figdriver export out/frame.png 1:23
-npx figdriver export out/assets 1:23 --images
-npx figdriver parity 1:23 ref.png --max-mismatch 2 --max-local-mismatch 50
+npx figdriver snapshot before.json
+npx figdriver edit text --under 1:20 --expect '$29/mo' --value '$59/mo' --json
 ```
 
-Commands that accept `--json` print one JSON object on stdout, typed in [cli/result.ts](https://github.com/MahmoudOmiesh/figdriver/blob/main/cli/result.ts). Exit 0 means `"ok": true`. Install with `npm install -D figdriver` for TypeScript spec types.
+Copy the returned `target` into `--only`. For a bound label, this is the instance that owns the text property. Quote IDs containing semicolons.
+
+```bash
+npx figdriver verify before.json --only 'I1:20;1:24'
+npx figdriver export after.png 1:20
+```
+
+Open the PNG to check the new text, clipping and alignment. If several labels match, use `find --under 1:20 --text '$29/mo'` and edit one with `--node`.
 
 ## Commands
 
-| Group        | Command   | Does                                                                                       |
-| ------------ | --------- | ------------------------------------------------------------------------------------------ |
-| Connect      | `browser` | `open`, `tabs`, `close`, `stop`, `screenshot` for the debugging browser                    |
-|              | `doctor`  | Checks browser, file access, capabilities, active users, write lock                        |
-| Read, tokens | `find`    | Searches layers by name, type, text, or component                                          |
-|              | `inspect` | Prints the file inventory, a node's layer tree, or deduplicated `--compact` design context |
-|              | `tokens`  | `export`, `import` variables as CSS, Tailwind `@theme`, or DTCG JSON                       |
-| Edit, verify | `eval`    | Runs Plugin API JS or TS with global `fd` helpers                                          |
-|              | `export`  | Writes nodes/screens as PNG/SVG/PDF/JPG, or extracts raw `--images` fills                  |
-|              | `parity`  | Diffs a node against a reference PNG                                                       |
-|              | `audit`   | Checks a page for text styles, bound colors, and layout issues                             |
-| Web to Figma | `import`  | `capture`, `outline`, `run`, `audit`, `parity`, `plugin`                                   |
+Run `npx figdriver <command> --help` for examples. With `--json`, stdout contains one [typed result](https://github.com/MahmoudOmiesh/figdriver/blob/main/cli/result.ts) and stderr carries progress. Exit 0 means `"ok": true`.
 
-Run `npx figdriver <command> --help` for flags and examples. With `--json`, progress goes to stderr so you can pipe the full report to a file.
+| Command    | Use it to                                                                                                                                                |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `browser`  | Open, list, screenshot or close tabs and stop the browser                                                                                                |
+| `doctor`   | Check access, active editors and writes in progress                                                                                                      |
+| `find`     | Locate layers by name, type, text or component                                                                                                           |
+| `inspect`  | Read the file inventory, a layer tree or compact design context                                                                                          |
+| `tokens`   | Import or export variables as CSS, Tailwind `@theme` or DTCG JSON                                                                                        |
+| `edit`     | Preview or update text, instance properties and solid fills                                                                                              |
+| `snapshot` | Save a page or subtree for comparison                                                                                                                    |
+| `diff`     | List changed layers and fields since a snapshot                                                                                                          |
+| `verify`   | Report the diff and fail on unexpected or missing changes                                                                                                |
+| `eval`     | Run Plugin API JavaScript or TypeScript with [`fd` helpers](https://github.com/MahmoudOmiesh/figdriver/blob/main/skills/figdriver/references/recipes.md) |
+| `export`   | Save PNG, SVG, PDF or JPG files, or extract original image fills with `--images`                                                                         |
+| `parity`   | Compare a rendered node with a reference PNG                                                                                                             |
+| `audit`    | Check styles, color bindings, layout and navigation                                                                                                      |
+| `import`   | Capture a web page, build editable layers and check the result                                                                                           |
 
-## Inspect and verify changes
+## Edit and verify
 
-- `inspect --compact` keeps the result within 48 KiB before the JSON envelope. For a `section-plan`, inspect the relevant section IDs. If you need more sections, repeat the same query with `--offset <nextOffset>` until the field disappears. Keep the target and layer order stable between reads.
-- `inspect --include prototype` shows nested actions in `conditionalBlocks`. The authored audit checks destinations in each branch, and imports account for those links when replacing screens.
-- `parity` and `import parity` report the most changed 32×32 area in each section, or a smaller window if necessary. Use `--max-local-mismatch <pct>` to fail on concentrated changes such as a missing button. Both limits take percentages and fail only above the specified value. Without limits, success means the comparison ran. JSON reports mismatch as a fraction, so `0.02` means 2%. Inspect the PNGs even on success. Reports replace matching filenames and keep other files in the output directory. Use `files` in the JSON result to identify this run’s reports.
-- A failed `eval` can leave partial edits. Check `doctor --json`, wait for any write to finish, then inspect the affected nodes before retrying.
+```bash
+npx figdriver edit text --node 1:23 --replace Monthly --value Annual
+npx figdriver edit props --node 1:24 --set 'Price=$59/mo' --set 'Popular=true'
+npx figdriver edit fill --selection --color "#635bff"
+```
+
+`--replace` changes one unique substring and preserves surrounding styles. For properties, use a unique name or the exact key from `find`. A fill must be a single unbound solid color. All three edits support `--dry-run`.
+
+- `snapshot` saves the current page by default. Choose `--page` or `--node` to change the scope. Use a new path and keep the file private. It contains design data and cannot restore the file.
+- `verify before.json` expects no changes. Repeat `--only` for each subtree that must change and remain present. Everything else in the snapshot must stay unchanged. Add `--stable-layout` to reject even a resized or recentered label. `--limit` affects only the listing.
+- Review the fields that changed inside each allowed subtree. Comparisons cover inspected layer data, including text runs, component links and positions rounded to 0.01 px. They cannot rule out changes to variable definitions, omitted fields or rendered pixels.
+- If a write fails, run `doctor --json`, wait for any active write to finish and inspect the affected layers before retrying.
 
 ## Rebuild a web page in Figma
 
@@ -87,11 +95,14 @@ npx figdriver import audit ./landing
 npx figdriver import parity ./landing
 ```
 
-The starter spec matches top-level sections, even when their descendants reuse the same classes or bounds. Capture skips inactive scroll animations. Run `import outline` to see the suggested component text names and samples of repeated content. For offline use, `import plugin ./landing` prints the script and plugin manifest paths.
+Run `import outline` to see repeated content and suggested property names. Run `npm install -D figdriver` for TypeScript spec types. For offline use, `import plugin ./landing` builds a plugin and prints the output paths.
 
-When no `font` is set, the rebuild uses the captured primary family if Figma has it and falls back to Inter. Set `font: "Inter"` to keep the earlier default. Check warnings for unavailable fonts and media. Rectangular CSS `clip-path: inset(...)` shapes import as masks, including rounded corners specified in pixels. SVG masks that rely on text cutouts use a PNG to preserve the lettering.
+The importer uses the captured font family when available and falls back to Inter. Review warnings for missing fonts and media. A rerun replaces a clean, unedited build. Otherwise it leaves a draft for review. See the [import guide](https://github.com/MahmoudOmiesh/figdriver/blob/main/skills/figdriver/references/import.md) for responsive captures, components, themes, masks and media.
 
-The rebuild keeps shadows, gradients in any CSS color space, videos and animated canvases (as video in paid-team files), blurs, blend modes, mixed fonts, links, multi-color SVGs, and theme modes. A rerun replaces earlier output only when the build is clean and nobody edited that output. Otherwise the new build stays on a draft page.
+## Inspect large files and compare images
+
+- `inspect --compact` returns up to 48 KiB before the JSON envelope. For a `section-plan`, inspect the relevant IDs or repeat the query with `--offset <nextOffset>`. Use `--include prototype` to see nested actions in `conditionalBlocks`.
+- `parity` and `import parity` accept percentage limits. For example, `--max-mismatch 2 --max-local-mismatch 50` allows up to 2% overall and 50% in the worst 32×32 area. JSON mismatch values are fractions, so `0.02` means 2%. Without limits, success means the comparison ran. Open the PNGs listed in `files` to check the result.
 
 ## Contributing
 

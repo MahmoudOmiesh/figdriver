@@ -71,6 +71,16 @@ export function parseNodeId(input: string): string {
   return normalized;
 }
 
+export function nodeInFile(input: string, file?: string) {
+  const id = parseNodeId(input);
+  const linked = fileKeyOf(input.trim());
+
+  if (linked && (!file || parseFile(file) !== linked))
+    throw new Problem(`Layer URL belongs to file ${linked}. Use a layer and --file from the same file.`);
+
+  return id;
+}
+
 export function pickFile<T extends Pick<Target, "title" | "url">>(
   tabs: T[],
   key: string | undefined,

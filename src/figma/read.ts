@@ -213,7 +213,7 @@ async function boundOf(bound: SceneNodeMixin["boundVariables"] | TextStyle["boun
   return Object.keys(out).length ? out : undefined;
 }
 
-const pageOf = (n: BaseNode) => {
+export const pageOf = (n: BaseNode) => {
   while (n.parent && n.type !== "PAGE") n = n.parent;
 
   return n;
@@ -475,7 +475,9 @@ export function resolvePage(page: string, missing = false): PageNode | null {
     throw new Error(`Several pages are named "${page}". Pass one's id to --page instead: ${pages}`);
 
   if (!matches.length && (!missing || /^\d+:\d+$/.test(page)))
-    throw new Error(`The file has no page "${page}". Its pages: ${pages}`);
+    throw new Error(
+      `The file has no page "${page}". Its pages: ${pages}. For a screen, try figdriver find --type FRAME --name ${JSON.stringify(page)} --all-pages.`,
+    );
 
   return matches[0] ?? null;
 }
@@ -636,7 +638,10 @@ async function walkLayers(
       colorProfile: level === 0 ? colorProfile : undefined,
       visible: "visible" in n && !n.visible ? false : undefined,
       size: ownerSize ? [round(ownerSize[0]), round(ownerSize[1])] : undefined,
-      at: "x" in n && !placed ? [round(n.x), round(n.y)] : undefined,
+      at: "x" in n && (!placed || options.snapshot) ? [round(n.x), round(n.y)] : undefined,
+      parentId: options.snapshot && level === 0 ? parent?.id : undefined,
+      locked: options.snapshot && "locked" in n && n.locked ? true : undefined,
+      positioning: options.snapshot && "layoutPositioning" in n ? n.layoutPositioning : undefined,
       sizing:
         placed &&
         "layoutSizingHorizontal" in n &&
@@ -788,7 +793,14 @@ async function walkLayers(
     return { page, layers: out };
   }
 
-  return { page, layers: await Promise.all(roots.map((r) => walk(r, 0))) };
+  const layers = await Promise.all(roots.map((r) => walk(r, 0)));
+
+  if (!options.snapshot || page) return { page, layers };
+  const owner = pageOf(roots[0]);
+
+  if (owner.type !== "PAGE") throw new Error("Snapshot a page or a layer on a page.");
+
+  return { page: { name: owner.name, id: owner.id }, layers };
 }
 
 export function layers(target: NodeTarget, depth: number, options: InspectOptions = {}): Promise<TargetedLayers> {

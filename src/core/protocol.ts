@@ -163,6 +163,9 @@ export type PrototypeAction = {
 };
 
 export type Layer = {
+  parentId?: string;
+  locked?: true;
+  positioning?: string;
   id: string;
   type: string;
   name: string;
@@ -246,7 +249,7 @@ export type Layer = {
 
 export type InspectInclude = "prototype" | "handoff" | "variables" | "text-runs" | "grids" | "vectors" | "all";
 
-export type InspectOptions = { include?: InspectInclude[]; expandInstances?: boolean };
+export type InspectOptions = { include?: InspectInclude[]; expandInstances?: boolean; snapshot?: boolean };
 
 export type NodeTarget = { kind: "nodes"; ids: string[] } | { kind: "selection" } | { kind: "page"; page: string };
 
@@ -404,7 +407,22 @@ type DesignTree = {
   nodes: object[];
 };
 
+export type EditAction =
+  | { kind: "text"; value: string; replace?: string; expect?: string; under?: boolean }
+  | { kind: "props"; assignments: [string, string][] }
+  | { kind: "fill"; color: string };
+
+export type EditChange = { field: string; before: string | boolean; after: string | boolean };
+
+export type EditedLayer = {
+  page: PageSummary;
+  node: string;
+  target: string;
+  changes: EditChange[];
+};
+
 export type InspectApi = {
+  edit(target: NodeTarget, action: EditAction, dryRun: boolean): Promise<EditedLayer>;
   status(page?: string | null, missing?: boolean, includeOwners?: boolean): Promise<TabStatus>;
   audit(design: string | null, rules?: AuditRules): Promise<OwnedAudit>;
   auditPage(page: string, rules: AuditRules): Promise<PageAudit>;

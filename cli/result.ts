@@ -3,6 +3,7 @@ import type {
   ColorProfile,
   CompactInspect,
   EditorCapabilities,
+  EditedLayer,
   ExportBounds,
   ExportFormat,
   FindMatch,
@@ -182,6 +183,38 @@ export type ParityResult = Common &
     sections: ParitySection[];
   };
 
+export type EditResult = Common &
+  InFile &
+  EditedLayer & { command: "edit text" | "edit props" | "edit fill"; dryRun: boolean; applied: boolean };
+
+type PreviewValue = string | [number, number] | null;
+
+export type LayerChange = {
+  id: string;
+  name: string;
+  type: string;
+  kind: "added" | "removed" | "changed";
+  fields: string[];
+  /** Short previews of changed text and geometry. The comparison uses full values. */
+  values?: { field: "text" | "at" | "size"; before: PreviewValue; after: PreviewValue; truncated?: boolean }[];
+};
+
+export type SnapshotResult = Common & InFile & { command: "snapshot"; root: string; count: number };
+
+export type ComparisonResult = Common &
+  InFile & {
+    command: "diff" | "verify";
+    snapshot: string;
+    total: number;
+    changes: LayerChange[];
+    truncated: boolean;
+    layoutCount: number;
+    unexpectedCount: number;
+    layout: string[];
+    unexpected: string[];
+    unchanged: string[];
+  };
+
 export type EvalResult = Common & InFile & { command: "eval"; pageSource: "flag" | "current"; result: unknown };
 
 /** `result` is the file's inventory, the layers named with `--node`/`--page`/`--selection`, or a `CompactInspect` with `--compact`. */
@@ -248,6 +281,9 @@ export type Result =
   | AuditResult
   | ExportResult
   | ParityResult
+  | SnapshotResult
+  | ComparisonResult
+  | EditResult
   | EvalResult
   | InspectResult
   | FindResult

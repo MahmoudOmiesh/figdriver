@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.8.0
+
+- Update labels, instance properties and solid fills with `edit text`, `edit props` and `edit fill`. Preview with `--dry-run`. Bound labels update their instance property and return the same verification target on retry.
+- Save a page or subtree with `snapshot`. Use `diff` to list changes or `verify` to enforce expected changes with `--only` and `--stable-layout`.
+- Edits, snapshots and verification reject layer links from another file. Text edits stop if the text changes while fonts load. Missing pages now suggest looking for a frame.
+
 ## 0.7.0
 
 ### Inspect and edit
