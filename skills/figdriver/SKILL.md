@@ -5,11 +5,11 @@ description: Drive Figma, FigJam, and Slides files from the terminal with npx fi
 
 # figdriver
 
-Run `npx figdriver` (or `pnpm exec`, `yarn`, `bunx`). Flags and examples live in `npx figdriver <command> --help`. Pass `--json` for one JSON object on stdout and progress on stderr. Exit 0 means `"ok": true`. Pipe large reports to a file before selecting fields.
+Run `npx figdriver` (or `pnpm exec`, `yarn`, `bunx`). Use `npx figdriver <command> --help` or `npx figdriver schema edit text` for JSON usage and flags. Pass `--json` for one JSON object on stdout and progress on stderr. Exit 0 means `"ok": true`. Pass each value flag once unless the schema marks it `multiple`. Pipe large reports to a file before selecting fields.
 
 ## Connect
 
-1. Run `npx figdriver browser open "<file URL>"`. Ask the user to sign in if prompted. Keep the window visible, since Figma returns 403 to headless browsers and Chromium throttles hidden tabs.
+1. Run `npx figdriver browser open "<file URL>"` with the full URL, including `https://`. Ask the user to sign in if prompted. Keep the window visible, since Figma returns 403 to headless browsers and Chromium throttles hidden tabs.
 2. Run `export FIGDRIVER_FILE="<file URL>"` or pass `--file` to each command. Use layer URLs from the same file.
 3. Run `npx figdriver doctor --json`. Ready when `ok` is `true`, `warnings` is empty, and `capabilities.write` is `true`. Ask the user before editing if `users` is non-empty. Pass `--wait` if `writing` is non-null.
 
@@ -22,20 +22,31 @@ Run `npx figdriver` (or `pnpm exec`, `yarn`, `bunx`). Flags and examples live in
 
 ## Edit and verify
 
-Find the screen with `find --type FRAME --name "Landing Page"`. Substitute its frame ID for `1:20`. Run writes to the same file **one at a time**. Quote IDs containing semicolons.
+Find the screen with `find --type FRAME --name "Landing Page"`. Substitute its frame ID for `1:20`. Run writes to the same file **one at a time**. Quote IDs containing semicolons. Layer links must match the chosen file.
 
 ```sh
-npx figdriver snapshot before.json
-npx figdriver export before.png 1:20
-npx figdriver edit text --under 1:20 --expect '$29/mo' --value '$59/mo' --json
-npx figdriver verify before.json --only 'I1:20;1:24'
-npx figdriver export after.png 1:20
+npx figdriver edit text --under 1:20 --expect '$29/mo' --value '$59/mo' --verify --out review --json
 ```
 
-- **Scope.** `snapshot` covers the current page, including definitions on it. Use a separate `snapshot <new-path> --page <id>` for each other page in scope. Keep snapshots private.
-- **Target.** `--under` requires one exact match. For duplicates, use `find --under 1:20 --text '$29/mo'` and pass one `--node`. Preview any edit with `--dry-run`.
-- **Verify.** Replace `'I1:20;1:24'` with the quoted `target` from the edit, typically the owning instance for bound text. Repeat `--only` for each subtree that must change and remain present. Omit it to require no changes. Add `--stable-layout` only if even label resizing or recentering should fail.
-- **Review.** `verify` includes the diff. Check each reported field, then open both PNGs to check labels, clipping and alignment. Use `diff` alone for a report without assertions.
+For a preview, replace `--verify --out review` with `--dry-run`. Each `--expect` must match one label under the frame. If several match, choose a candidate by path and use `--node '<id>'` with `--expect`. For mixed styles, use `--replace` within one style on an unbound label.
+
+To edit several labels, save a file like this as `edits.json`. Each original label must be unique within the frame. A replacement cannot match another edit’s original label.
+
+```json
+{
+  "under": "1:20",
+  "edits": [
+    { "type": "text", "expect": "Join", "value": "Sign up" },
+    { "type": "text", "expect": "Buy", "value": "Order" }
+  ]
+}
+```
+
+Run `npx figdriver edit batch edits.json --verify --out review-batch --json`. Use a fresh output directory each time.
+
+- **Check.** Require `verified: true` and open both PNGs in `files`. Check clipping and alignment. Verification covers inspected fields on the target page, including component links. Add `--stable-layout` to reject even label resizing or recentering.
+- **Recover.** A failed verification leaves edits in place. Read `verification.unexpected`. If `applied` is true or null on failure, check the affected layers before retrying. Consult `code`, `next` and any `completed` operations.
+- **Other workflows.** For variant switches and custom edits, save `snapshot before.json` first and run `diff before.json` afterward. `verify before.json --only '<id>'` allows any change inside that subtree and requires at least one. Review the fields yourself. Save separate private snapshots for other pages in scope.
 
 | Task                             | Command after `npx figdriver`                                   |
 | -------------------------------- | --------------------------------------------------------------- |

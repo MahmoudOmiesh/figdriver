@@ -23,7 +23,7 @@ Then give your agent the file URL and a specific change.
 
 ## Quick start
 
-Open the file, sign in once in the browser window, then confirm access.
+Use the full Figma URL for `browser open`. Sign in once in the browser window, then confirm access. Once the file is open, `--file` and `FIGDRIVER_FILE` also accept its key.
 
 ```bash
 export FIGDRIVER_FILE="<file URL>"
@@ -32,34 +32,32 @@ npx figdriver doctor
 npx figdriver find --type FRAME --name "Landing Page"
 ```
 
-Use the frame ID from `find` in place of `1:20`. The edit requires exactly one matching label inside that frame. Add `--dry-run` to preview it.
+Use the frame ID from `find` in place of `1:20`. The first command previews the edit. The second applies it and checks the whole page.
 
 ```bash
-npx figdriver snapshot before.json
-npx figdriver edit text --under 1:20 --expect '$29/mo' --value '$59/mo' --json
+npx figdriver edit text --under 1:20 --expect '$29/mo' --value '$59/mo' --dry-run
+npx figdriver edit text --under 1:20 --expect '$29/mo' --value '$59/mo' --verify --out review --json
 ```
 
-Copy the returned `target` into `--only`. For a bound label, this is the instance that owns the text property. Quote IDs containing semicolons.
-
-```bash
-npx figdriver verify before.json --only 'I1:20;1:24'
-npx figdriver export after.png 1:20
-```
-
-Open the PNG to check the new text, clipping and alignment. If several labels match, use `find --under 1:20 --text '$29/mo'` and edit one with `--node`.
+Open `review/before.png` and `review/after.png` to check clipping and alignment. Use a new directory for each run. If several labels match, choose a candidate by path and use `--node` with its quoted ID. Keep `--expect` to protect against stale text.
 
 ## Commands
 
-Run `npx figdriver <command> --help` for examples. With `--json`, stdout contains one [typed result](https://github.com/MahmoudOmiesh/figdriver/blob/main/cli/result.ts) and stderr carries progress. Exit 0 means `"ok": true`.
+Run `npx figdriver <command> --help` for examples. For machine-readable usage, run `npx figdriver schema` to list commands or `npx figdriver schema edit text` to see flags for one command.
+
+- Pass each value flag once unless the schema marks it `multiple`. Only `inspect` and `export` accept repeated `--node` flags.
+- Layer links must match `--file` or `FIGDRIVER_FILE`. A read can also select an open file from the layer link alone.
+- With `--json`, stdout contains one [typed result](https://github.com/MahmoudOmiesh/figdriver/blob/main/cli/result.ts) and stderr carries progress. Exit 0 means `"ok": true`.
 
 | Command    | Use it to                                                                                                                                                |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `browser`  | Open, list, screenshot or close tabs and stop the browser                                                                                                |
+| `schema`   | List public commands or show a command’s flags, examples and usage as JSON, offline                                                                      |
 | `doctor`   | Check access, active editors and writes in progress                                                                                                      |
 | `find`     | Locate layers by name, type, text or component                                                                                                           |
 | `inspect`  | Read the file inventory, a layer tree or compact design context                                                                                          |
 | `tokens`   | Import or export variables as CSS, Tailwind `@theme` or DTCG JSON                                                                                        |
-| `edit`     | Preview or update text, instance properties and solid fills                                                                                              |
+| `edit`     | Preview, apply and verify text, batch label changes, instance properties and solid fills                                                                 |
 | `snapshot` | Save a page or subtree for comparison                                                                                                                    |
 | `diff`     | List changed layers and fields since a snapshot                                                                                                          |
 | `verify`   | Report the diff and fail on unexpected or missing changes                                                                                                |
@@ -77,7 +75,45 @@ npx figdriver edit props --node 1:24 --set 'Price=$59/mo' --set 'Popular=true'
 npx figdriver edit fill --selection --color "#635bff"
 ```
 
-`--replace` changes one unique substring and preserves surrounding styles. For properties, use a unique name or the exact key from `find`. A fill must be a single unbound solid color. All three edits support `--dry-run`.
+`--replace` changes one unique substring and preserves surrounding styles. Text edits refuse replacements that span several styles. For properties, use a unique name or the exact key from `find`. A fill must be a single unbound solid color. A bound label updates its owning instance property. Quote nested IDs such as `'I1:20;1:24'`.
+
+### Change several labels together
+
+This example starts from the original screen, before the price change above. Save it as `edits.json` with your frame ID in `under`.
+
+```json
+{
+  "under": "1:20",
+  "edits": [
+    { "type": "text", "expect": "$29/mo", "value": "$59/mo" },
+    { "type": "text", "expect": "Contact sales", "value": "Contact us" }
+  ]
+}
+```
+
+```bash
+npx figdriver edit batch edits.json --dry-run
+npx figdriver edit batch edits.json --verify --out review-batch --json
+```
+
+Each `expect` must match exactly one label in the original scope. Use distinct nonempty labels. A replacement cannot match another edit’s original label. The batch checks every target before writing and uses one undo step. If Figma interrupts a write, some changes may remain.
+
+### Read the result
+
+`--verify` checks inspected fields on every layer of the target page, including the requested text and bound property values. A changed label may resize and shift to maintain alignment. Add `--stable-layout` to reject those changes too. Use a separate snapshot and diff for variant switches.
+
+| JSON result                                   | What to do                                                                                          |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `verified: true`                              | The page matches the expected result. If `applied: false`, the requested value was already present. |
+| `VERIFICATION_FAILED`                         | Review `verification.unexpected`. The command exits 1 and leaves changes in place.                  |
+| `AMBIGUOUS_TARGET`                            | Choose one of up to ten candidates by path. Retry with its `--node` ID and the original `--expect`. |
+| Error with `applied: true` or `applied: null` | Inspect the file before retrying. An interrupted batch may list `completed` operations.             |
+
+`verification.changes` compares the page before and after the write. `verification.unexpected` shows where the result differs from the request. Each list shows up to 50 layers. Counts cover the whole page.
+
+For visual review, add `--out <new-dir>` to `--verify`. It exports the `--under` frame or the direct target (the instance for a bound label). Check both PNGs for clipping and alignment.
+
+### Compare separate operations
 
 - `snapshot` saves the current page by default. Choose `--page` or `--node` to change the scope. Use a new path and keep the file private. It contains design data and cannot restore the file.
 - `verify before.json` expects no changes. Repeat `--only` for each subtree that must change and remain present. Everything else in the snapshot must stay unchanged. Add `--stable-layout` to reject even a resized or recentered label. `--limit` affects only the listing.

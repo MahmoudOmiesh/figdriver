@@ -62,7 +62,7 @@ Record the capture date, viewport, skipped images, missing fonts, fallback and l
 
 Open an empty scratch page, set `FIGDRIVER_FILE` and check `doctor --json` for write access, other editors or an active write. Run `bun run trials:edits`. It refuses a populated page and removes its temporary board afterward.
 
-The suite checks edits and refusals against the live Plugin API without a model. It verifies bound labels, mixed fonts, variants, paints, locked nodes, missing edits and a deliberate 20 px movement.
+The suite checks edits and refusals against the live Plugin API without a model. It verifies bound labels, mixed fonts, variants, paints, locked nodes, missing edits and a deliberate 20 px movement. It also checks duplicate candidate IDs, failed batch preflight, PNG output and a strict layout failure after a write.
 
 ## Comparing agents across versions
 

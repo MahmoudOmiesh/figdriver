@@ -15,6 +15,11 @@ export default async function () {
     title.fontName = regular;
     title.characters = "Monthly billing. Cancel anytime.";
     title.setRangeFontName(17, title.characters.length, bold);
+    const note = figma.createText();
+    root.appendChild(note);
+    note.y = 50;
+    note.fontName = regular;
+    note.characters = "Details";
     const main = figma.createComponent();
     root.appendChild(main);
     main.name = "Card";
@@ -68,6 +73,7 @@ export default async function () {
     return {
       root: root.id,
       title: title.id,
+      note: note.id,
       main: main.id,
       card: card.id,
       price,

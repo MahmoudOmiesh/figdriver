@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PNG } from "pngjs";
 import type { Result, ErrorResult } from "../../cli/result";
 import type board from "./board";
 
@@ -38,7 +39,11 @@ async function refuse(name: string, reason: RegExp, ...args: string[]) {
   const result = await command(...args);
   assert(!result.ok && "error" in result, JSON.stringify(result));
   assert.match(result.error, reason);
+
+  if (args[0] === "edit") assert.equal(result.applied, false);
   pass(name);
+
+  return result;
 }
 
 async function run(b: Board) {
@@ -69,7 +74,53 @@ async function run(b: Board) {
   assert(preview.ok && preview.command === "edit text" && preview.target === b.card && !preview.applied);
   pass("preview a nested label");
 
-  await refuse("reject duplicate labels", /exact matches/, ...scoped, b.root, "--expect", "$29");
+  const ambiguous = await refuse("reject duplicate labels", /exact matches/, ...scoped, b.root, "--expect", "$29");
+  assert.equal(ambiguous.code, "AMBIGUOUS_TARGET");
+  assert(ambiguous.candidates?.some((c) => c.id === b.label && c.path.includes("Card")));
+  pass("return candidate paths and IDs for duplicate labels");
+  const batch = join(temp, "edits.json");
+
+  const writeBatch = async (expect: string) =>
+    Bun.write(
+      batch,
+      JSON.stringify({
+        under: b.root,
+        edits: [
+          { type: "text", expect: "Details", value: "Terms" },
+          { type: "text", expect, value: "Updated" },
+        ],
+      }),
+    );
+
+  await writeBatch("Monthly billing. Cancel anytime.");
+
+  const mixed = await refuse(
+    "stop a batch before flattening mixed text",
+    /crosses text styles/,
+    "edit",
+    "batch",
+    batch,
+    "--verify",
+  );
+
+  assert.equal(mixed.code, "MIXED_TEXT");
+  await writeBatch("missing");
+  await refuse(
+    "refuse an invalid second edit before applying the first",
+    /0 exact matches/,
+    "edit",
+    "batch",
+    batch,
+    "--verify",
+  );
+  await refuse("reject invalid variant previews", /No variant/, ...variant, "Size=Medium", "--dry-run");
+  await refuse(
+    "refuse an unverifiable variant switch before writing",
+    /variant switch/,
+    ...variant,
+    "Size=Large",
+    "--verify",
+  );
   await refuse("reject missing labels", /0 exact matches/, ...scoped, b.card, "--expect", "$30");
   await refuse("refuse stale text", /changed/, ...price, "--expect", "$19");
   await refuse("validate all properties first", /Unknown property/, ...props, "Price=$100", "--set", "Missing=x");
@@ -79,9 +130,36 @@ async function run(b: Board) {
   await refuse("reject an unavailable variant", /No variant/, ...variant, "Size=Medium");
   await check("previews and refusals left the page unchanged", "verify", baseline);
 
-  await check("update the bound price", ...scoped, b.card, "--expect", "$29");
-  const same = await command(...price);
-  assert(same.ok && same.command === "edit text" && same.target === b.card && !same.applied && !same.changes.length);
+  const updated = await command(...scoped, b.card, "--expect", "$29", "--verify", "--out", join(temp, "price"));
+  assert(
+    updated.ok && updated.command === "edit text" && updated.verified && updated.verification?.page === updated.page.id,
+  );
+  assert.equal(updated.imageNode, b.card);
+
+  const [left, right] = await Promise.all(
+    updated.files.map(async (path) => PNG.sync.read(Buffer.from(await Bun.file(path).arrayBuffer()))),
+  );
+
+  assert.notDeepEqual(left.data, right.data);
+  pass("update the bound price and export two distinct PNGs");
+  await writeBatch("$59");
+  const previewBatch = await command("edit", "batch", batch, "--dry-run");
+  assert(
+    previewBatch.ok &&
+      previewBatch.command === "edit batch" &&
+      previewBatch.edits.length === 2 &&
+      !previewBatch.applied,
+  );
+  pass("preview both labels without changing the page");
+  const same = await command(...price, "--verify");
+  assert(
+    same.ok &&
+      same.command === "edit text" &&
+      same.target === b.card &&
+      same.verified &&
+      !same.applied &&
+      !same.changes.length,
+  );
   pass("retry without writing or changing the verification target");
 
   const report = await command(...verify);
@@ -96,9 +174,16 @@ async function run(b: Board) {
   assert(!("error" in partial) && partial.command === "verify" && !partial.ok && partial.unchanged.includes(b.sibling));
   pass("catch a missing second edit");
 
-  await check("set a boolean and exact price key together", ...props, "Show badge=false", "--set", b.price + "=$49");
-  await check("replace a mixed-weight range", ...heading, "Monthly", "--value", "Annual");
-  await check("recolor a translucent swatch by selection", ...fill, "--selection");
+  await check(
+    "set a boolean and exact price key together",
+    ...props,
+    "Show badge=false",
+    "--set",
+    b.price + "=$49",
+    "--verify",
+  );
+  await check("replace a mixed-weight range", ...heading, "Monthly", "--value", "Annual", "--verify");
+  await check("recolor a translucent swatch by selection", ...fill, "--selection", "--verify");
   await check("change a variant", ...variant, "Size=Large");
 
   const ids = [b.title, b.card, b.sibling, b.swatch, b.variant];
@@ -167,6 +252,24 @@ async function run(b: Board) {
   assert("result" in localizedLabel && localizedLabel.result === arabic);
   pass("localize a linked label with Arabic text");
 
+  const longer = await command(
+    ...text,
+    "--value",
+    "A much longer price label than before",
+    "--verify",
+    "--stable-layout",
+  );
+
+  assert(
+    !("error" in longer) &&
+      longer.command === "edit text" &&
+      !longer.ok &&
+      longer.applied &&
+      longer.verified === false &&
+      longer.code === "VERIFICATION_FAILED",
+  );
+  assert(longer.verification?.unexpected.some((c) => c.id === b.label && c.fields.includes("size")));
+  pass("distinguish a failed layout check from a refused write");
   const moved = await command("eval", "-e", `(await figma.getNodeByIdAsync("${b.card}")).x += 20`);
   assert(moved.ok);
   const layout = await command("verify", cardOnly, "--only", b.card, "--stable-layout");
@@ -177,6 +280,41 @@ async function run(b: Board) {
   assert(diff.ok && diff.command === "diff" && diff.changes.some((c) => c.id === b.card && c.fields.includes("at")));
   assert.equal(diff.unexpectedCount, 0);
   pass("report differences without enforcing a threshold");
+  await Bun.write(
+    batch,
+    JSON.stringify({
+      under: b.root,
+      edits: [
+        { type: "text", expect: "A much longer price label than before", value: "$90" },
+        { type: "text", expect: "Details", value: "New heading" },
+      ],
+    }),
+  );
+  const pair = await command("edit", "batch", batch, "--verify");
+  assert(pair.ok && pair.command === "edit batch" && pair.verified && pair.applied, JSON.stringify(pair));
+
+  const values = await command(
+    "eval",
+    "--read-only",
+    "-e",
+    `Promise.all(${JSON.stringify([b.label, b.note])}.map(async id=>(await figma.getNodeByIdAsync(id)).characters))`,
+  );
+
+  assert(values.ok && values.command === "eval");
+  assert.deepEqual(values.result, ["$90", "New heading"]);
+  pass("apply a bound and an unbound edit together and read both back");
+  await refuse("refuse to replay a stale batch", /0 exact matches/, "edit", "batch", batch, "--verify");
+  await check("clear an automatically named label", "edit", "text", "--node", b.note, "--value", "", "--verify");
+  await check(
+    "refill an empty label with a multiline value",
+    "edit",
+    "text",
+    "--node",
+    b.note,
+    "--value",
+    "Join\nnow",
+    "--verify",
+  );
 }
 
 try {

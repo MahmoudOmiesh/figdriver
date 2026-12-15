@@ -163,6 +163,7 @@ export type PrototypeAction = {
 };
 
 export type Layer = {
+  autoRename?: true;
   parentId?: string;
   locked?: true;
   positioning?: string;
@@ -249,7 +250,12 @@ export type Layer = {
 
 export type InspectInclude = "prototype" | "handoff" | "variables" | "text-runs" | "grids" | "vectors" | "all";
 
-export type InspectOptions = { include?: InspectInclude[]; expandInstances?: boolean; snapshot?: boolean };
+export type InspectOptions = {
+  include?: InspectInclude[];
+  expandInstances?: boolean;
+  snapshot?: boolean;
+  autoRename?: boolean;
+};
 
 export type NodeTarget = { kind: "nodes"; ids: string[] } | { kind: "selection" } | { kind: "page"; page: string };
 
@@ -408,7 +414,10 @@ type DesignTree = {
 };
 
 export type EditAction =
-  | { kind: "text"; value: string; replace?: string; expect?: string; under?: boolean }
+  | ({ kind: "text"; value: string; replace?: string } & (
+      | { under: true; expect: string }
+      | { under?: false; expect?: string }
+    ))
   | { kind: "props"; assignments: [string, string][] }
   | { kind: "fill"; color: string };
 
@@ -421,8 +430,35 @@ export type EditedLayer = {
   changes: EditChange[];
 };
 
+export type EditFailure = {
+  code:
+    | "AMBIGUOUS_TARGET"
+    | "TARGET_NOT_FOUND"
+    | "LOCKED"
+    | "STALE_VALUE"
+    | "MIXED_TEXT"
+    | "FONT_UNAVAILABLE"
+    | "BOUND_VALUE"
+    | "EDIT_REFUSED"
+    | "WRITE_UNCERTAIN"
+    | "OUTPUT_FAILED";
+  error: string;
+  applied: boolean | null;
+  next?: string;
+  candidates?: { id: string; path: string }[];
+  completed?: EditedLayer[];
+};
+
+export type EditOptions = { dryRun: boolean; verify: boolean; images: boolean };
+
+export type EditReport = {
+  edits: EditedLayer[];
+  snapshots?: { before: Layer; after: Layer };
+  images?: { before: string; after: string; node: string };
+};
+
 export type InspectApi = {
-  edit(target: NodeTarget, action: EditAction, dryRun: boolean): Promise<EditedLayer>;
+  edit(target: NodeTarget, actions: EditAction[], options: EditOptions): Promise<EditReport | EditFailure>;
   status(page?: string | null, missing?: boolean, includeOwners?: boolean): Promise<TabStatus>;
   audit(design: string | null, rules?: AuditRules): Promise<OwnedAudit>;
   auditPage(page: string, rules: AuditRules): Promise<PageAudit>;

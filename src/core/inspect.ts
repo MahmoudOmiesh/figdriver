@@ -4,12 +4,19 @@ import type {
   ColorProfile,
   CompactInspect,
   CompactStyleValue,
+  InspectOptions,
   Layer,
   PaintSummary,
   SectionPlanEntry,
   StyleDiff,
   TextOverride,
 } from "./protocol";
+
+export const SNAPSHOT_OPTIONS: InspectOptions = {
+  expandInstances: true,
+  snapshot: true,
+  include: ["text-runs", "variables", "prototype", "grids", "vectors"],
+};
 
 const DEFAULT_COMPACT_BUDGET_BYTES = 48 * 1024;
 

@@ -26,7 +26,7 @@ import type {
 } from "../result";
 import { inspect, withFigma, type CommonFlags } from "../session";
 import { chosen, Problem, slug, swapIn, write } from "../shared";
-import { parseNodeId } from "../target";
+import { parseNodeId, readFileTarget } from "../target";
 
 export function screenFiles(dir: string, screens: { name: string; id: string }[], ext = "png") {
   const bases = screens.map((s) => slug(s.name) || "screen");
@@ -285,6 +285,7 @@ export async function runExport(
   if (flags.node?.length && id)
     throw new Problem("Pass either a positional node id or repeatable --node flags, not both.");
 
+  const source = readFileTarget(flags, id ? [id] : (flags.node ?? []));
   const hasExportExt = EXTENSIONS.has(extname(out).toLowerCase());
 
   if (flags.images) {
@@ -312,7 +313,7 @@ export async function runExport(
           ? { kind: "selection" }
           : { kind: "nodes", ids };
 
-    const [file, page, exported] = await withFigma(flags, "export", async (s, file, current) => {
+    const [file, page, exported] = await withFigma(source, "export", async (s, file, current) => {
       const raw = await inspect(s, "imageFills", target);
 
       return [file, raw.page ?? current, raw] as const;
@@ -344,7 +345,7 @@ export async function runExport(
   if (singleNodeId) {
     const options = exportOptions(flags, out);
 
-    const [file, page, shot] = await withFigma(flags, "export", async (s, file, current) => {
+    const [file, page, shot] = await withFigma(source, "export", async (s, file, current) => {
       const { shots } = await inspect(s, "exportNodes", { kind: "nodes", ids: [singleNodeId] }, options);
       const [item] = shots;
 
@@ -378,7 +379,7 @@ export async function runExport(
   const options = exportOptions(flags);
   const ids = (flags.node ?? []).map(parseNodeId);
 
-  const [file, page, screens] = await withFigma(flags, "export", async (s, file, current) => {
+  const [file, page, screens] = await withFigma(source, "export", async (s, file, current) => {
     if (flags.screens) {
       const built = await exportScreens(s, out, null, options, false, say);
 
@@ -434,6 +435,7 @@ export async function runNodeParityCommand(
     throw new Problem("Pass both a node id and a reference PNG: figdriver parity <node-id> <reference.png>");
 
   const id = parseNodeId(nodeId);
+  const source = readFileTarget(flags, [nodeId]);
   const options: ExportOptions = { bounds: boundsOf(flags.bounds, "layout") };
 
   return runNodeParity(
@@ -442,7 +444,7 @@ export async function runNodeParityCommand(
     flags.out ?? "out/parity",
     parityLimits(flags),
     () =>
-      withFigma(flags, "parity", async (s, file, page) => {
+      withFigma(source, "parity", async (s, file, page) => {
         const { shots } = await inspect(s, "exportNodes", { kind: "nodes", ids: [id] }, options);
         const [shot] = shots;
 

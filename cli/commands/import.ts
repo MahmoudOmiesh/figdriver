@@ -17,7 +17,7 @@ import type {
 } from "../result";
 import { inspect, pageSourceLabel, pageSourceOf, target, withFigma, withWrite, type CommonFlags } from "../session";
 import { Problem, usersAre, write } from "../shared";
-import { fileKeyOf, parseNodeId } from "../target";
+import { fileKeyOf, parseNodeId, readFileTarget } from "../target";
 import { auditReport, exportScreens, reportAudit } from "./verify";
 
 const DEFAULT_RUN_TIMEOUT = 900;
@@ -63,7 +63,7 @@ export function runImportCapture(
     source,
     flags.viewport ?? "1440x900",
     flags.embed === undefined ? undefined : parseNodeId(flags.embed),
-    () => target(flags, "import capture", false),
+    () => target(readFileTarget(flags, flags.embed ? [flags.embed] : []), "import capture", false),
     say,
   );
 }

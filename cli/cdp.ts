@@ -31,6 +31,7 @@ export const inProgress = (w: Write, now = Date.now()) =>
 const stillRunning = (command: string, seconds: number) =>
   new Problem(
     `${command} did not finish within ${seconds}s and may still be writing to the file. Run figdriver doctor before you retry: it shows a write still in progress.`,
+    { code: "WRITE_UNCERTAIN", next: "figdriver doctor --json", applied: null },
   );
 
 function formatConsole(event: ConsoleEvent): string | null {
@@ -264,6 +265,7 @@ export async function connect<T extends Pick<Target, "url" | "webSocketDebuggerU
     const lockBusy = (held: Write) =>
       new Problem(
         `${inProgress(held)}, is still writing to this file. Pass --wait to wait for it, or retry once figdriver doctor no longer lists it. Two writes at once can undo each other. If no figdriver command is running, reload the Figma tab to clear it.`,
+        { code: "WRITE_BUSY", next: "figdriver doctor --json" },
       );
 
     let lastHeld: Write | undefined;
