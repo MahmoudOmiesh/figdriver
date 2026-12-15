@@ -1,11 +1,12 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { SNAPSHOT_OPTIONS } from "../../src/core/inspect";
 import type { Layer, NodeTarget } from "../../src/core/protocol";
 import { compareLayers, indexLayers } from "../changes";
 import type { ComparisonResult, SnapshotResult } from "../result";
 import { inspect, withFigma, type CommonFlags } from "../session";
 import { Problem } from "../shared";
-import { nodeInFile } from "../target";
+import { nodeInFile, readFileTarget } from "../target";
 import type { Session } from "../cdp";
 
 type Baseline = { format: "figdriver/1"; file: string; page: string; root: Layer };
@@ -13,11 +14,7 @@ type Baseline = { format: "figdriver/1"; file: string; page: string; root: Layer
 type Say = (line: string) => void;
 
 async function capture(s: Session, target: NodeTarget) {
-  const { page, layers } = await inspect(s, "layers", target, Number.MAX_SAFE_INTEGER, {
-    expandInstances: true,
-    snapshot: true,
-    include: ["text-runs", "variables", "prototype", "grids", "vectors"],
-  });
+  const { page, layers } = await inspect(s, "layers", target, Number.MAX_SAFE_INTEGER, SNAPSHOT_OPTIONS);
 
   if (!page || layers.length !== 1) throw new Problem("Expected one snapshot root on a page.");
 
@@ -36,7 +33,7 @@ export async function runSnapshot(
   if (flags.node && (flags.node.length !== 1 || flags.page !== undefined))
     throw new Problem("Pass one --node or --page, or omit both for the current page.");
 
-  return withFigma(flags, "snapshot", async (s, file, current) => {
+  return withFigma(readFileTarget(flags, flags.node ?? []), "snapshot", async (s, file, current) => {
     const id = flags.node && nodeInFile(flags.node[0], file.key);
 
     const { page, root } = await capture(
@@ -83,7 +80,11 @@ export async function runComparison(
   const limit = Number(flags.limit ?? 50);
 
   return withFigma(flags, command, async (s, file) => {
-    if (file.key !== saved.file) throw new Problem(`Snapshot belongs to file ${saved.file}, not ${file.key}.`);
+    if (file.key !== saved.file)
+      throw new Problem(`Snapshot belongs to file ${saved.file}, not ${file.key}.`, {
+        code: "FILE_MISMATCH",
+        next: "figdriver doctor --json",
+      });
 
     const target: NodeTarget =
       saved.root.type === "PAGE" ? { kind: "page", page: saved.page } : { kind: "nodes", ids: [saved.root.id] };

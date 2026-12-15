@@ -1,4 +1,4 @@
-import { Problem } from "./shared";
+import { InvalidArgument, Problem } from "./shared";
 
 export type Target = {
   id: string;
@@ -38,7 +38,7 @@ export function parseFile(typed: string) {
   const key = keyOf(typed);
 
   if (!key)
-    throw new Problem(
+    throw new InvalidArgument(
       `"${typed}" is neither a Figma file URL nor a file key. Pass the file's link, such as https://www.figma.com/design/<key>/<name>.`,
     );
 
@@ -53,18 +53,20 @@ export function parseNodeId(input: string): string {
     const param = URL.parse(trimmed)?.searchParams.get("node-id")?.trim();
 
     if (!param)
-      throw new Problem(
+      throw new InvalidArgument(
         `Figma URL "${trimmed}" has no node-id query parameter. Copy a layer link or pass a node id such as 1:23.`,
       );
     raw = param;
   } else if (/^https?:\/\//i.test(trimmed)) {
-    throw new Problem(`"${trimmed}" is not a Figma file URL. Pass a Figma layer link or a node id such as 1:23.`);
+    throw new InvalidArgument(
+      `"${trimmed}" is not a Figma file URL. Pass a Figma layer link or a node id such as 1:23.`,
+    );
   }
 
   const normalized = raw.replace(/(\d+)-(\d+)/g, "$1:$2");
 
   if (!NODE_ID.test(normalized))
-    throw new Problem(
+    throw new InvalidArgument(
       `"${trimmed}" is not a valid Figma node id or layer URL. Pass an id like 1:23, 1-23, or a Figma URL with ?node-id=...`,
     );
 
@@ -76,9 +78,26 @@ export function nodeInFile(input: string, file?: string) {
   const linked = fileKeyOf(input.trim());
 
   if (linked && (!file || parseFile(file) !== linked))
-    throw new Problem(`Layer URL belongs to file ${linked}. Use a layer and --file from the same file.`);
+    throw new Problem(`Layer URL belongs to file ${linked}. Use a layer and --file from the same file.`, {
+      code: "FILE_MISMATCH",
+      next: "figdriver doctor --json",
+    });
 
   return id;
+}
+
+export function readFileTarget(flags: { file?: string; wait?: boolean }, links: readonly string[]) {
+  let file = flags.file ?? process.env.FIGDRIVER_FILE;
+
+  for (const link of links) {
+    const key = fileKeyOf(link.trim());
+
+    if (!key) continue;
+    file ??= key;
+    nodeInFile(link, file);
+  }
+
+  return { ...flags, file };
 }
 
 export function pickFile<T extends Pick<Target, "title" | "url">>(
@@ -101,16 +120,21 @@ export function pickFile<T extends Pick<Target, "title" | "url">>(
       throw new Problem(
         `The file ${key} is open in ${matches.length} tabs, and ${command} writes through one tab only, so a write through another would not see it. ` +
           `Close all but one of these tabs, then retry:\n${matches.map((t) => `  ${t.title}  ${t.url}`).join("\n")}`,
+        { code: "DUPLICATE_TABS", next: "figdriver browser tabs --json" },
       );
     }
 
     if (matches.length) return matches[0];
-    throw new Problem(`No open Figma file has the key ${key}. ${open}`);
+    throw new Problem(`No open Figma file has the key ${key}. ${open}`, {
+      code: "FILE_NOT_OPEN",
+      next: "figdriver browser tabs --json",
+    });
   }
 
   if (writes)
     throw new Problem(
       `${command} writes to a Figma file, so name it with --file <URL or key>, or set FIGDRIVER_FILE. ${open}`,
+      { code: "FILE_REQUIRED", next: "figdriver browser tabs --json" },
     );
 
   if (files.length === 1) return files[0];

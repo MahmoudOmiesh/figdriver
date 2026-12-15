@@ -10,7 +10,7 @@ import type {
   TabInfo,
 } from "../result";
 import { DEFAULT_WAIT_SECONDS, fileOf, inspect, target, waitLog, type CommonFlags } from "../session";
-import { Problem, usersAre, write } from "../shared";
+import { InvalidArgument, Problem, usersAre, write } from "../shared";
 import { fileKeyOf, isFigmaFile } from "../target";
 
 async function pageTabs(): Promise<TabInfo[]> {
@@ -47,7 +47,10 @@ export async function runBrowserOpen(
   newWindow: boolean,
   say: (line: string) => void,
 ): Promise<BrowserOpenResult> {
-  if (newWindow && !arg) throw new Problem("--new-window opens a URL. Pass the one to open.");
+  if (newWindow && !arg) throw new InvalidArgument("--new-window opens a URL. Pass the one to open.");
+
+  if (arg !== undefined && !URL.canParse(arg))
+    throw new InvalidArgument("Pass a full URL to browser open. File keys work with --file after the file is open.");
 
   if (await running()) {
     if (arg) {

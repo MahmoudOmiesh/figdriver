@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.9.0
+
+- Check text, instance properties and solid fills with `edit … --verify`. The check compares the target page with the requested result and reports unexpected changes, including changes inside the same instance. Use `--stable-layout` for strict geometry and `--out <new-dir>` for before and after PNGs.
+- Update several unique labels under one frame with `edit batch edits.json`. Preview with `--dry-run`. All targets are checked before the first write. Text edits refuse replacements that would flatten mixed formatting.
+- Discover public commands offline with `schema` or inspect one command with `schema edit text`. JSON errors include codes and recovery hints. Ambiguous label edits return candidate paths and IDs.
+- Layer links now select the matching open file for reads. Inspection, search, exports, parity and Make embed capture reject links that conflict with the chosen file.
+- Repeating a single-value flag such as `--file`, `--under` or `--value` now fails before connecting to Figma. The command schema marks repeatable flags with `multiple: true`.
+- `browser open` rejects bare file keys and other invalid URLs before launching Chromium or opening a blank tab.
+
 ## 0.8.0
 
 - Update labels, instance properties and solid fills with `edit text`, `edit props` and `edit fill`. Preview with `--dry-run`. Bound labels update their instance property and return the same verification target on retry.

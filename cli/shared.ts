@@ -1,7 +1,21 @@
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import type { ErrorResult } from "./result";
 
-export class Problem extends Error {}
+export class Problem extends Error {
+  constructor(
+    message: string,
+    readonly details: Partial<Omit<ErrorResult, "ok" | "command" | "error">> = {},
+  ) {
+    super(message);
+  }
+}
+
+export class InvalidArgument extends Problem {
+  constructor(message: string) {
+    super(message, { code: "INVALID_ARGUMENT" });
+  }
+}
 
 export const chosen = (...on: boolean[]) => on.filter(Boolean).length;
 

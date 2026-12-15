@@ -34,6 +34,8 @@ Run `FIGDRIVER_FILE=<scratch> bun run trials:edits` on an open, empty scratch pa
 
 [.github/workflows/release.yml](.github/workflows/release.yml) publishes to npm with Trusted Publishing (OIDC) and SLSA provenance when a `v*` tag is pushed.
 
-1. Move entries in [CHANGELOG.md](CHANGELOG.md) from `## Unreleased` under `## X.Y.Z` and commit on `main`.
-2. Preview: `bun run release patch --dry-run` (also accepts `minor`, `major`, or explicit semver like `0.2.0-beta.1`).
-3. Cut commit and tag: `bun run release patch` (pass `--push` to push immediately, or review `git show HEAD` and run `git push origin main --follow-tags`). Prereleases publish under their matching npm dist-tag (e.g., `beta`) and as GitHub prereleases.
+1. On a release branch, move the notes in [CHANGELOG.md](CHANGELOG.md) from `## Unreleased` to `## X.Y.Z`. Leave the empty `## Unreleased` heading in place.
+2. Before changing the package version, run `bun run release X.Y.Z --dry-run` to check the notes, tests and package contents.
+3. Set `version` in `package.json` to `X.Y.Z`, run `bun run check` and `bun run smoke`, then open a pull request to `main`.
+4. After the required checks pass and the pull request merges, fetch `origin/main`. Confirm the merged commit contains the expected version and release notes. Tag that commit with `git tag -a vX.Y.Z <merge-sha> -m "Release X.Y.Z"` and push only the tag with `git push origin refs/tags/vX.Y.Z`.
+5. Check the release workflow, npm version and GitHub release. Prereleases use the matching npm dist-tag (such as `beta`) and publish as GitHub prereleases.

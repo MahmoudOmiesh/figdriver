@@ -239,7 +239,10 @@ async function verifiedBrowserUrl(): Promise<string> {
 
   if (!(await running())) {
     if (verified?.port === port) verified = undefined;
-    throw new Problem(`No debugging browser on port ${port}. Start it with: figdriver browser open`);
+    throw new Problem(`No debugging browser on port ${port}. Start it with: figdriver browser open`, {
+      code: "BROWSER_UNAVAILABLE",
+      next: "figdriver browser open",
+    });
   }
 
   if (verified?.port !== port) {

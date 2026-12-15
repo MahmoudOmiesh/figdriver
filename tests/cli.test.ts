@@ -1133,6 +1133,7 @@ describe("Grouped CLI flags", () => {
         ],
         ["import capture", ["import", "capture", "tests/.never", "--embed", "bad"], /not a valid/],
         ["browser open", ["browser", "open", "--new-window"], /--new-window opens a URL/],
+        ["browser open", ["browser", "open", "BareFileKey"], /full URL/],
         ["browser tabs", ["browser", "tabs", "--new-window"], /browser tabs takes no --new-window/],
         ["browser screenshot", ["browser", "screenshot"], /Name the PNG file/],
       ] as const) {

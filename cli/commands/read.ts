@@ -2,8 +2,8 @@ import { sectionPlanOf } from "../../src/core/inspect";
 import type { FindQuery, InspectInclude, Layer, NodeTarget } from "../../src/core/protocol";
 import type { FindResult, InspectResult } from "../result";
 import { inspect, withFigma, type CommonFlags } from "../session";
-import { chosen, Problem } from "../shared";
-import { parseNodeId } from "../target";
+import { chosen, InvalidArgument } from "../shared";
+import { parseNodeId, readFileTarget } from "../target";
 
 const INSPECT_OVERFLOW_CHARS = 16_000;
 const COMPACT_DEFAULT_DEPTH = 64;
@@ -15,7 +15,7 @@ function includesOf(typed: string) {
   const bad = parts.filter((x) => !INCLUDES.some((i) => i === x));
 
   if (bad.length)
-    throw new Problem(
+    throw new InvalidArgument(
       `--include takes a comma-separated list of ${INCLUDES.join(", ")}, not ${bad.map((x) => `"${x}"`).join(", ")}.`,
     );
 
@@ -67,19 +67,19 @@ export async function runInspect(
     (flags.depth !== undefined || flags.include !== undefined || flags["expand-instances"] || flags.compact) &&
     !layered
   )
-    throw new Problem(
+    throw new InvalidArgument(
       "--depth, --include, --expand-instances, and --compact describe layers. Pass them with --node, --page, or --selection.",
     );
 
   if (flags.offset !== undefined && !flags.compact)
-    throw new Problem("--offset requires --compact. Use the nextOffset from a section plan.");
+    throw new InvalidArgument("--offset requires --compact. Use the nextOffset from a section plan.");
 
   if (flags.compact && flags["expand-instances"])
-    throw new Problem(
+    throw new InvalidArgument(
       "Pass either --compact (expands each component's first instance and deduplicates repeats) or --expand-instances, not both.",
     );
 
-  if (targets > 1) throw new Problem("Pass at most one of --node, --page, or --selection.");
+  if (targets > 1) throw new InvalidArgument("Pass at most one of --node, --page, or --selection.");
 
   const nodeIds = flags.node?.map(parseNodeId) ?? [];
   const depth = flags.depth === undefined ? (flags.compact ? COMPACT_DEFAULT_DEPTH : 3) : Number(flags.depth);
@@ -98,22 +98,26 @@ export async function runInspect(
           ? { kind: "nodes", ids: nodeIds }
           : null;
 
-  const [file, page, result] = await withFigma(flags, "inspect", async (s, file, current) => {
-    if (!target) return [file, current, await inspect(s, "inventory")] as const;
+  const [file, page, result] = await withFigma(
+    readFileTarget(flags, flags.node ?? []),
+    "inspect",
+    async (s, file, current) => {
+      if (!target) return [file, current, await inspect(s, "inventory")] as const;
 
-    if (flags.compact) {
-      const resolved = await inspect(s, "compactLayers", target, depth, {
-        ...options,
-        offset: Number(flags.offset ?? 0),
-      });
+      if (flags.compact) {
+        const resolved = await inspect(s, "compactLayers", target, depth, {
+          ...options,
+          offset: Number(flags.offset ?? 0),
+        });
 
-      return [file, resolved.page ?? current, resolved.compact] as const;
-    }
+        return [file, resolved.page ?? current, resolved.compact] as const;
+      }
 
-    const resolved = await inspect(s, "layers", target, depth, options);
+      const resolved = await inspect(s, "layers", target, depth, options);
 
-    return [file, resolved.page ?? current, resolved.layers] as const;
-  });
+      return [file, resolved.page ?? current, resolved.layers] as const;
+    },
+  );
 
   if (!flags.json) {
     if (flags.compact) return say(JSON.stringify(result));
@@ -143,10 +147,10 @@ export async function runFind(
   say: (line: string) => void,
 ): Promise<FindResult> {
   if ([flags.name, flags.type, flags.text, flags.component].every((x) => x === undefined))
-    throw new Problem("Pass at least one of --name, --type, --text, or --component to find layers by.");
+    throw new InvalidArgument("Pass at least one of --name, --type, --text, or --component to find layers by.");
 
   if (chosen(flags.under !== undefined, flags.page !== undefined, !!flags["all-pages"]) > 1)
-    throw new Problem("Pass at most one scope: --page, --all-pages, or --under.");
+    throw new InvalidArgument("Pass at most one scope: --page, --all-pages, or --under.");
 
   const query: FindQuery = {
     page: flags["all-pages"] ? "all" : flags.page,
@@ -159,7 +163,7 @@ export async function runFind(
   };
 
   const [file, page, found] = await withFigma(
-    flags,
+    readFileTarget(flags, flags.under ? [flags.under] : []),
     "find",
     async (s, file, page) => [file, page, await inspect(s, "find", query)] as const,
   );

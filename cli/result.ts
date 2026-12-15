@@ -3,6 +3,7 @@ import type {
   ColorProfile,
   CompactInspect,
   EditorCapabilities,
+  EditFailure,
   EditedLayer,
   ExportBounds,
   ExportFormat,
@@ -183,9 +184,33 @@ export type ParityResult = Common &
     sections: ParitySection[];
   };
 
-export type EditResult = Common &
-  InFile &
-  EditedLayer & { command: "edit text" | "edit props" | "edit fill"; dryRun: boolean; applied: boolean };
+/** `changes` compares the original page to the result. `unexpected` compares the expected page to the result.
+ * Each list contains up to 50 layers. Counts cover the whole page. */
+export type EditVerification = {
+  page: string;
+  checked: number;
+  changes: LayerChange[];
+  total: number;
+  unexpected: LayerChange[];
+  unexpectedCount: number;
+  truncated: boolean;
+};
+
+type EditStatus = Common &
+  InFile & {
+    dryRun: boolean;
+    /** A write occurred, even if the subsequent check failed. */
+    applied: boolean;
+    /** Present only with --verify. A false result does not roll back the write. */
+    verified?: boolean;
+    verification?: EditVerification;
+    imageNode?: string;
+    code?: "VERIFICATION_FAILED";
+  };
+
+export type EditResult = EditStatus & EditedLayer & { command: "edit text" | "edit props" | "edit fill" };
+
+export type BatchResult = EditStatus & { command: "edit batch"; edits: EditedLayer[] };
 
 type PreviewValue = string | [number, number] | null;
 
@@ -267,9 +292,47 @@ export type BrowserScreenshotResult = Common & {
 
 export type VersionResult = Common & { command: "version"; version: string };
 
-export type ErrorResult = { command: string; ok: false; error: string };
+export type ErrorCode =
+  | "INVALID_ARGUMENT"
+  | "COMMAND_FAILED"
+  | "FILE_MISMATCH"
+  | "BROWSER_UNAVAILABLE"
+  | "FILE_NOT_OPEN"
+  | "DUPLICATE_TABS"
+  | "FILE_REQUIRED"
+  | "WRITE_BUSY"
+  | EditFailure["code"];
+
+export type ErrorResult = {
+  command: string;
+  ok: false;
+  error: string;
+  code: ErrorCode;
+  next?: string;
+  /** For edits, null means the write may have started. Inspect before retrying. */
+  applied?: boolean | null;
+  candidates?: EditFailure["candidates"];
+  completed?: EditedLayer[];
+};
+
+export type SchemaFlag = { type: "string" | "boolean"; multiple?: boolean; short?: string };
+
+export type SchemaResult = Common & {
+  command: "schema";
+  version: string;
+  commands: {
+    name: string;
+    summary: string;
+    usage: string;
+    details?: string;
+    writes?: string;
+    examples?: readonly string[];
+    flags?: Record<string, SchemaFlag>;
+  }[];
+};
 
 export type Result =
+  | SchemaResult
   | BrowserOpenResult
   | BrowserTabsResult
   | BrowserCloseResult
@@ -283,6 +346,7 @@ export type Result =
   | ParityResult
   | SnapshotResult
   | ComparisonResult
+  | BatchResult
   | EditResult
   | EvalResult
   | InspectResult

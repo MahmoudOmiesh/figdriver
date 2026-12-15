@@ -60,12 +60,23 @@ async function mainOf(ref: InstanceNode | string) {
 async function replaceText(ref: TextNode | string, next: string, target?: TextTarget) {
   const node = await nodeOfType(ref, "TEXT");
   const before = node.characters;
-  const length = before.length;
-  const fonts = length ? node.getRangeAllFontNames(0, length) : node.fontName === figma.mixed ? [] : [node.fontName];
-  await Promise.all(fonts.map((font) => figma.loadFontAsync(font)));
+  await loadTextFonts(node);
 
   if (node.characters !== before)
     throw new Error("Text changed while loading fonts. Inspect the layer before retrying.");
+
+  return replaceLoadedText(node, next, target);
+}
+
+export async function loadTextFonts(node: TextNode) {
+  const length = node.characters.length;
+  const fonts = length ? node.getRangeAllFontNames(0, length) : node.fontName === figma.mixed ? [] : [node.fontName];
+  await Promise.all(fonts.map((font) => figma.loadFontAsync(font)));
+}
+
+export function replaceLoadedText(node: TextNode, next: string, target?: TextTarget) {
+  const before = node.characters;
+  const length = before.length;
   const [start, end] = textSpan(before, target);
 
   if (!length) {

@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { textEdit, propertyEdits } from "../src/core/edit";
 
@@ -74,5 +77,111 @@ test("invalid edits and comparison requests fail as JSON before connecting", asy
     const run = await Bun.$`CDP_PORT=1 bun cli/main.ts ${args} --json`.nothrow().quiet();
     expect(run.exitCode).toBe(1);
     expect(run.json().error).toMatch(reason);
+  }
+});
+
+test("a foreign layer link cannot silently select a same-id layer in the configured file", async () => {
+  const url = "https://www.figma.com/design/OtherFile/name?node-id=1-2";
+
+  for (const args of [
+    ["inspect", "--node", "1:1", "--node", url],
+    ["find", "--under", url, "--type", "TEXT"],
+    ["export", "target.png", url],
+    ["export", "assets", "--node", url, "--images"],
+    ["parity", url, "missing.png"],
+    ["import", "capture", "unused", "--embed", url],
+    ["edit", "text", "--under", url, "--expect", "a", "--value", "b"],
+  ]) {
+    const run = await Bun.$`CDP_PORT=1 bun cli/main.ts ${args} --file TargetFile --json`.nothrow().quiet();
+    expect(run.exitCode).toBe(1);
+    expect(run.json()).toMatchObject({ ok: false, code: "FILE_MISMATCH", error: expect.stringContaining("OtherFile") });
+  }
+});
+
+test("discover the public API and the exact flags of a command offline", async () => {
+  const index = (await Bun.$`bun cli/main.ts schema`.quiet()).json();
+  expect(index.commands.some((c: { name: string }) => c.name === "tree")).toBe(false);
+  expect(index.commands).toContainEqual(expect.objectContaining({ name: "edit text" }));
+  const schema = (await Bun.$`bun cli/main.ts schema edit props --json`.quiet()).json();
+  expect(schema.commands).toHaveLength(1);
+  expect(schema.commands[0].flags.set).toMatchObject({ type: "string", multiple: true });
+  expect(schema.commands[0].flags.verify).toMatchObject({ type: "boolean" });
+  expect(schema.commands[0].flags.under).toBeUndefined();
+
+  for (const path of [["edit", "wrong"], ["tree"], ["find", "extra"]]) {
+    const run = await Bun.$`bun cli/main.ts schema ${path} --json`.quiet().nothrow();
+    expect(run.json()).toMatchObject({ ok: false, code: "INVALID_ARGUMENT" });
+  }
+});
+
+test("edit failures before connecting distinguish input errors from disconnected browsers", async () => {
+  const invalid = await Bun.$`bun cli/main.ts edit text --node 1:2 --json`.quiet().nothrow();
+  expect(invalid.json()).toMatchObject({
+    code: "INVALID_ARGUMENT",
+    applied: false,
+    next: "figdriver edit text --help",
+  });
+  const offline = await Bun.$`CDP_PORT=1 bun cli/main.ts edit text --node 1:2 --value new --json`.quiet().nothrow();
+  expect(offline.json()).toMatchObject({ code: "BROWSER_UNAVAILABLE", applied: false, next: "figdriver browser open" });
+});
+
+test("schema distinguishes a single edit target from repeatable inspection targets", async () => {
+  const flags = async (...path: string[]) =>
+    (await Bun.$`bun cli/main.ts schema ${path}`.quiet()).json().commands[0].flags;
+
+  expect((await flags("edit", "text")).node.multiple).toBeFalsy();
+  expect((await flags("snapshot")).node.multiple).toBeFalsy();
+  expect((await flags("inspect")).node.multiple).toBe(true);
+});
+
+test("protect review folders and reject incompatible verification flags offline", async () => {
+  for (const extra of [
+    ["--dry-run", "--verify"],
+    ["--out", "review"],
+    ["--stable-layout"],
+    ["--verify", "--out", "."],
+  ]) {
+    const run = await Bun.$`CDP_PORT=1 bun cli/main.ts edit text --node 1:2 --value new ${extra} --json`
+      .nothrow()
+      .quiet();
+
+    expect(run.exitCode).toBe(1);
+    expect(run.json()).toMatchObject({ applied: false, code: "INVALID_ARGUMENT" });
+  }
+});
+
+test("batch input rejects ambiguous instructions and unrecognized fields before connecting", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "fd-edit-test-"));
+  const path = join(dir, "edits.json");
+  const label = { type: "text", expect: "Buy", value: "Join" };
+
+  try {
+    for (const edits of [
+      [],
+      [label, label],
+      [label, { ...label, expect: "Join", value: "Leave" }],
+      [{ ...label, node: "1:2" }],
+      [{ ...label, value: 4 }],
+      [{ ...label, value: { toString: null } }],
+      [{ ...label, type: "fill" }],
+      [null],
+    ]) {
+      writeFileSync(path, JSON.stringify({ under: "1:20", edits }));
+      const run = await Bun.$`CDP_PORT=1 bun cli/main.ts edit batch ${path} --json`.quiet().nothrow();
+      expect(run.json()).toMatchObject({ ok: false, code: "INVALID_ARGUMENT", applied: false });
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("repeating a scope, file or value cannot silently redirect a write", async () => {
+  for (const args of [
+    ["--under", "1:2", "--under=1:3", "--expect", "old"],
+    ["--node", "1:2", "--file", "First", "--file", "Second"],
+    ["--node", "1:2", "--value", "conflicting"],
+  ]) {
+    const run = await Bun.$`CDP_PORT=1 bun cli/main.ts edit text ${args} --value new --json`.nothrow().quiet();
+    expect(run.json()).toMatchObject({ command: "edit text", code: "INVALID_ARGUMENT", applied: false });
   }
 });

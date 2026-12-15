@@ -13,7 +13,6 @@ import {
   runDoctor,
 } from "./commands/browser";
 import { runSnapshot, runComparison } from "./commands/changes";
-import { runEdit } from "./commands/layer";
 import { runEval } from "./commands/edit";
 import {
   runDesign,
@@ -23,10 +22,12 @@ import {
   runImportParityCommand,
   runImportPlugin,
 } from "./commands/import";
+import { runEdit } from "./commands/layer";
 import { runFind, runInspect, runTree } from "./commands/read";
+import { runSchema } from "./commands/schema";
 import { runTokensExport, runTokensImport } from "./commands/tokens";
 import { runAuditPage, runExport, runNodeParityCommand } from "./commands/verify";
-import type { ErrorResult, Result, VersionResult } from "./result";
+import type { ErrorResult, Result, SchemaResult, VersionResult } from "./result";
 import { Problem } from "./shared";
 
 const VERSION: string = JSON.parse(readFileSync(resolve(import.meta.dirname, "../package.json"), "utf8")).version;
@@ -65,6 +66,7 @@ const OPTIONS = {
   strict: { type: "boolean" },
   format: { type: "string" },
   "dry-run": { type: "boolean" },
+  verify: { type: "boolean" },
   name: { type: "string" },
   type: { type: "string" },
   text: { type: "string" },
@@ -131,6 +133,7 @@ type LeafCommand = {
   args: string;
   most: number;
   flags: readonly (keyof Flags)[];
+  repeatable?: readonly ("node" | "only" | "set")[];
   summary: string;
   details: string;
   writes?: string;
@@ -148,8 +151,26 @@ type GroupCommand = {
 export type CommandEntry = LeafCommand | GroupCommand;
 
 const FILE = "[--file <url|key>]";
+const EDIT_OPTIONS = `[--dry-run | --verify [--stable-layout] [--out <new-dir>]] ${FILE} [--wait] [--json]`;
+const EDIT_FLAGS = ["dry-run", "verify", "stable-layout", "out", "file", "wait", "json"] as const;
+
+const EDIT_HELP =
+  " Preview with --dry-run. --verify checks expected values and other inspected fields on the whole target page. --stable-layout also rejects label resizing and recentering. --out saves before.png and after.png in a new directory. A failed check does not undo the edit.";
+
+const EDIT_WRITE = "Writes to Figma unless --dry-run is set (requires --file or FIGDRIVER_FILE).";
 
 export const COMMANDS = {
+  schema: {
+    kind: "leaf",
+    args: "[command [subcommand]] [--json]",
+    most: 2,
+    flags: ["json"],
+    summary: "Discover commands and their flags as JSON",
+    details:
+      "Print a compact command index or the usage, flags and examples for a command or group. Works offline. Output is always JSON.",
+    examples: ["figdriver schema", "figdriver schema edit text"],
+    run: async (args): Promise<SchemaResult> => runSchema(args, COMMANDS, OPTIONS, VERSION),
+  },
   browser: {
     kind: "group",
     summary: "Manage the debugging Chromium browser, tabs, and window screenshots",
@@ -162,7 +183,7 @@ export const COMMANDS = {
         flags: ["new-window", "json"],
         summary: "Start the debugging browser if needed, or open/focus a URL",
         details:
-          "Starts the isolated debugging Chromium if it is not running, or opens/focuses the given URL if it is. " +
+          "Start the debugging browser or focus a tab. Supply a full URL to open a file. " +
           "Reuses an existing tab for the same Figma file key. --new-window opens the URL in its own window so parallel agents working on different files never throttle each other's tabs.",
         examples: [
           'figdriver browser open "https://www.figma.com/design/<key>/<name>"',
@@ -248,6 +269,7 @@ export const COMMANDS = {
     kind: "leaf",
     args: `[(--node <id>... | --page <name|id> | --selection) [--depth 3] [--include <sections>] [--expand-instances | --compact [--offset n]]] ${FILE} [--wait] [--json]`,
     most: 0,
+    repeatable: ["node"],
     flags: [
       "node",
       "page",
@@ -340,6 +362,7 @@ export const COMMANDS = {
     kind: "leaf",
     args: `<path> [--only <id>...] [--stable-layout] [--limit 50] ${FILE} [--wait] [--json]`,
     most: 1,
+    repeatable: ["only"],
     flags: ["only", "stable-layout", "limit", "file", "wait", "json"],
     summary: "Fail on unexpected or missing changes since a snapshot",
     details:
@@ -351,18 +374,36 @@ export const COMMANDS = {
     kind: "group",
     summary: "Edit text, instance properties or a solid fill with optional preview",
     details:
-      "Preview with --dry-run. Writes require FIGDRIVER_FILE or --file. Run snapshot before editing and verify afterward. Use eval for custom edits.",
+      "Preview with --dry-run. Writes require FIGDRIVER_FILE or --file. Add --verify for a full-page check after writing. Use eval for custom edits.",
     subcommands: {
+      batch: {
+        kind: "leaf",
+        args: `<file.json> ${EDIT_OPTIONS}`,
+        most: 1,
+        flags: EDIT_FLAGS,
+        summary: "Change several exact labels under one frame in a single undo step",
+        details:
+          'Use {"under":"1:20","edits":[{"type":"text","expect":"Join","value":"Sign up"}]}. Each old label must match once in the original frame. All targets are checked before writes. Partial writes are possible on failure.' +
+          EDIT_HELP,
+        writes: EDIT_WRITE,
+        examples: [
+          "figdriver edit batch edits.json --dry-run",
+          "figdriver edit batch edits.json --verify --out review --json",
+        ],
+        run: ([path], { flags, say }) => runEdit("batch", flags, say, path),
+      },
       text: {
         kind: "leaf",
-        args: `(--node <id> | --selection | --under <id>) --value <text> [--replace <substring>] [--expect <current-text>] [--dry-run] ${FILE} [--wait] [--json]`,
+        args: `(--node <id> | --selection | --under <id>) --value <text> [--replace <substring>] [--expect <current-text>] ${EDIT_OPTIONS}`,
         most: 0,
-        flags: ["node", "selection", "under", "value", "replace", "expect", "dry-run", "file", "wait", "json"],
+        flags: ["node", "selection", "under", "value", "replace", "expect", ...EDIT_FLAGS],
         summary: "Replace text or a unique substring, respecting instance bindings",
         details:
-          "--expect checks the full text. With --under, exactly one label must match. --replace changes a unique substring and keeps surrounding styles. Bound labels update the owning instance. Pass the quoted JSON target to verify --only.",
+          "--expect checks the full text. With --under, exactly one label must match. --replace changes a unique substring. Replacements must stay within one text style. Bound labels update the owning instance. --out exports the --under root or the edited target." +
+          EDIT_HELP,
+        writes: EDIT_WRITE,
         examples: [
-          'figdriver edit text --under 1:20 --expect "Join" --value "Join now"',
+          'figdriver edit text --under 1:20 --expect "Join" --value "Join now" --verify --out review --json',
           'figdriver edit text --node 1:23 --expect "Buy" --value "Buy now"',
           "figdriver edit text --selection --replace Monthly --value Annual --dry-run",
         ],
@@ -370,22 +411,27 @@ export const COMMANDS = {
       },
       props: {
         kind: "leaf",
-        args: `(--node <id> | --selection) --set <name=value>... [--dry-run] ${FILE} [--wait] [--json]`,
+        args: `(--node <id> | --selection) --set <name=value>... ${EDIT_OPTIONS}`,
         most: 0,
-        flags: ["node", "selection", "set", "dry-run", "file", "wait", "json"],
+        repeatable: ["set"],
+        flags: ["node", "selection", "set", ...EDIT_FLAGS],
         summary: "Set text, boolean or variant properties on one instance",
         details:
-          "Repeat --set for multiple properties. Use a unique name or the exact Name#id from find. Booleans take true or false. Use eval for swaps and slots.",
+          "Repeat --set for multiple properties. Use a unique name or the exact Name#id from find. Booleans take true or false. Use eval for swaps and slots. --verify refuses variant switches." +
+          EDIT_HELP,
+        writes: EDIT_WRITE,
         examples: ["figdriver edit props --node 1:23 --set 'Price=$59' --set 'Popular=true'"],
         run: (_, { flags, say }) => runEdit("props", flags, say),
       },
       fill: {
         kind: "leaf",
-        args: `(--node <id> | --selection) --color <hex> [--dry-run] ${FILE} [--wait] [--json]`,
+        args: `(--node <id> | --selection) --color <hex> ${EDIT_OPTIONS}`,
         most: 0,
-        flags: ["node", "selection", "color", "dry-run", "file", "wait", "json"],
+        flags: ["node", "selection", "color", ...EDIT_FLAGS],
         summary: "Recolor a single unbound solid fill, keeping its opacity",
-        details: "Quote the six-digit hex color. Styled, variable-bound, mixed and multiple fills are refused.",
+        details:
+          "Quote the six-digit hex color. Styled, variable-bound, mixed and multiple fills are refused." + EDIT_HELP,
+        writes: EDIT_WRITE,
         examples: ['figdriver edit fill --selection --color "#635bff" --dry-run'],
         run: (_, { flags, say }) => runEdit("fill", flags, say),
       },
@@ -424,6 +470,7 @@ export const COMMANDS = {
     kind: "leaf",
     args: `<out-file> <node-id> | <out-dir> (--node <id>... | --selection | --page <name|id> | --screens) [--format png|svg|pdf|jpg] [--bounds render|layout] [--scale 1] [--images] ${FILE} [--wait] [--json]`,
     most: 2,
+    repeatable: ["node"],
     flags: ["node", "selection", "page", "screens", "format", "bounds", "scale", "images", "file", "wait", "json"],
     summary: "Export rendered nodes/screens (PNG/SVG/PDF/JPG) or original image fills",
     details:
@@ -567,7 +614,7 @@ function resolveCommand([top = "", sub = ""]: readonly string[]) {
 }
 
 const ROOT_SECTIONS: readonly (readonly [string, readonly (keyof typeof COMMANDS)[]])[] = [
-  ["Connect", ["browser", "doctor"]],
+  ["Connect", ["browser", "doctor", "schema"]],
   ["Read & Tokens", ["find", "inspect", "tokens"]],
   ["Edit & Verify", ["edit", "snapshot", "diff", "verify", "eval", "export", "parity", "audit"]],
   ["Web-to-Figma", ["import"]],
@@ -623,7 +670,8 @@ export function usage(path: readonly string[] = []): string {
     ...sections,
     "Global flags (where supported): --file <url|key> (or FIGDRIVER_FILE), --wait, --json.",
     "Write commands (`eval` without --read-only, `edit` or `tokens import` without --dry-run, `import run`) require --file or FIGDRIVER_FILE.",
-    "Node ids accept 1:23, 1-23, or a Figma layer URL with ?node-id=... .",
+    "Only --node on inspect/export, --set on edit props and --only on verify take repeated values.",
+    "Node ids accept 1:23, 1-23, or a Figma layer URL with ?node-id=... . Layer links must match the chosen file.",
     "Environment: FIGDRIVER_FILE, CDP_PORT (default 9333), FIGDRIVER_BROWSER (Chromium path or 'playwright').",
     `--json prints one JSON object on stdout (typed in ${resolve(import.meta.dirname, "../cli/result.ts")}) and sends logs to stderr. Exit 0 means ok: true.`,
   ].join("\n");
@@ -631,9 +679,23 @@ export function usage(path: readonly string[] = []): string {
 
 const emit = process.stdout.write.bind(process.stdout);
 
-function fail(command: string, message: string): never {
-  if (process.argv.includes("--json"))
-    emit(`${JSON.stringify({ command, ok: false, error: message } satisfies ErrorResult)}\n`);
+function fail(command: string, message: string, details: Problem["details"] = { code: "INVALID_ARGUMENT" }): never {
+  const code = details.code ?? "COMMAND_FAILED";
+  const known = resolveCommand(command.split(" ")).leaf;
+
+  const next =
+    details.next ??
+    (code === "INVALID_ARGUMENT" ? (known ? `figdriver ${command} --help` : "figdriver --help") : undefined);
+
+  const applied =
+    details.applied === undefined && command.startsWith("edit ") && code === "INVALID_ARGUMENT"
+      ? false
+      : details.applied;
+
+  if (process.argv.includes("--json") || command === "schema")
+    emit(
+      `${JSON.stringify({ ...details, command, ok: false, error: message, code, next, applied } satisfies ErrorResult)}\n`,
+    );
   else console.error(`error: ${message}`);
   process.exit(1);
 }
@@ -643,6 +705,7 @@ function parse() {
     return parseArgs({
       args: process.argv.slice(2),
       allowPositionals: true,
+      tokens: true,
       options: OPTIONS,
     });
   } catch (e) {
@@ -653,10 +716,10 @@ function parse() {
 }
 
 async function main() {
-  const { values, positionals } = parse();
+  const { values, positionals, tokens } = parse();
   const [name, ...rest] = positionals;
 
-  if (values.json) process.on("uncaughtException", (e) => fail(name ?? "", e.message));
+  if (values.json) process.on("uncaughtException", (e) => fail(resolveCommand(positionals).name, e.message, {}));
 
   if (values.help && values.json) fail(name ?? "", "--help prints text for people. Run it without --json.");
 
@@ -699,6 +762,16 @@ async function main() {
 
   if (stray) fail(fullName, `${fullName} takes no --${stray}. Run \`figdriver ${fullName} --help\`.`);
 
+  const seen = new Set<string>();
+
+  for (const token of tokens) {
+    if (token.kind !== "option" || token.value === undefined || leaf.repeatable?.some((flag) => flag === token.name))
+      continue;
+
+    if (seen.has(token.name)) fail(fullName, `Pass exactly one --${token.name} value to ${fullName}.`);
+    seen.add(token.name);
+  }
+
   if (args.length > leaf.most) {
     fail(
       fullName,
@@ -720,12 +793,13 @@ async function main() {
   try {
     const result = await leaf.run(args, { flags: values, say });
 
-    if (result && values.json) emit(`${JSON.stringify(result, null, values.compact ? undefined : 2)}\n`);
+    if (result && (values.json || result.command === "schema"))
+      emit(`${JSON.stringify(result, null, values.compact ? undefined : 2)}\n`);
 
     if (result && !result.ok) process.exitCode = 1;
   } catch (e) {
     if (!(e instanceof Problem) && !values.json) throw e;
-    fail(fullName, messageOf(e));
+    fail(fullName, messageOf(e), e instanceof Problem ? e.details : {});
   }
 }
 
