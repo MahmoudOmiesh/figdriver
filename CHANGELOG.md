@@ -2,7 +2,7 @@
 
 ## 1.0.0
 
-1.0 commits to a stable CLI, `--json` results and error codes. See [Stability](README.md#stability). In one held-out session per model on a new fixture and wording, GPT-6 Luna, GPT-6.1 Terra, Claude Haiku 5.5 and Claude Sonnet 5.5 all completed eight tasks with an exact final page in 15 to 20 CLI calls.
+1.0 commits to a stable CLI, `--json` results and error codes. See [Stability](README.md#stability). On eight held-out tasks with a new fixture and wording, GPT-6 Luna and Claude Haiku 5.5 left an exact final page on this release, and GPT-6.1 Terra and Claude Sonnet 5.5 did on an earlier 1.0 candidate.
 
 ### Target layers
 
