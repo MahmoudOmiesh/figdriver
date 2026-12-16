@@ -160,7 +160,7 @@ const EDIT_OPTIONS = `[--dry-run | --verify [--stable-layout] [--out <new-dir>]]
 const EDIT_FLAGS = ["dry-run", "verify", "stable-layout", "out", "file", "wait", "json"] as const;
 
 const EDIT_HELP =
-  " Preview with --dry-run. --verify checks expected values and other inspected fields on the whole target page. --stable-layout also rejects label resizing and recentering. --out saves before.png and after.png in a new directory. A failed check does not undo the edit.";
+  " Preview with --dry-run. --verify checks expected values and other inspected fields on the whole target page. Auto layout reflow from a resized label passes and is listed under reflow. --stable-layout rejects any label resizing, recentering or reflow. --out saves before.png and after.png in a new directory. A failed check does not undo the edit.";
 
 const EDIT_WRITE = "Writes to Figma unless --dry-run is set (requires --file or FIGDRIVER_FILE).";
 
@@ -254,7 +254,7 @@ export const COMMANDS = {
   },
   find: {
     kind: "leaf",
-    args: `(--name <text> | --type <TYPE[,TYPE]> | --text <text> | --component <name>)... [--page <name|id> | --all-pages | --under <node-id>] [--limit 50] ${FILE} [--wait] [--json]`,
+    args: `(--name <text> | --type <TYPE[,TYPE]> | --text <text> | --component <name>)... [--page <name|id> | --all-pages | --under <layer>] [--limit 50] ${FILE} [--wait] [--json]`,
     most: 0,
     flags: ["name", "type", "text", "component", "page", "all-pages", "under", "limit", "file", "wait", "json"],
     summary: "Search layers compactly by name, type, text, or component",
@@ -262,7 +262,7 @@ export const COMMANDS = {
       "Lists matching layers one per line with id, type, path, main component, instance property keys (such as Label#1:23), and text content. " +
       "--name, --text (text, sticky, and shape content), and --component match case-insensitively by substring; --type matches exact Figma node types (comma-separated). " +
       "--component matches INSTANCE nodes by their main component or set name, never COMPONENT or COMPONENT_SET definitions (find those with --type COMPONENT,COMPONENT_SET --name). " +
-      "Searches the current page by default, or scope with --page, --all-pages, or --under <node-id>. Prefer `find` over `inspect --page` on large pages.",
+      "Searches the current page by default, or scope with --page, --all-pages, or --under <layer>. Prefer `find` over `inspect --page` on large pages.",
     examples: [
       "figdriver find --type INSTANCE --component Button --all-pages",
       'figdriver find --page "Pricing" --type TEXT,INSTANCE',
@@ -272,7 +272,7 @@ export const COMMANDS = {
   },
   inspect: {
     kind: "leaf",
-    args: `[(--node <id>... | --page <name|id> | --selection) [--depth 3] [--include <sections>] [--expand-instances | (--compact | --budget-kib n) [--offset n]]] ${FILE} [--wait] [--json]`,
+    args: `[(--node <layer>... | --page <name|id> | --selection) [--depth 3] [--include <sections>] [--expand-instances | (--compact | --budget-kib n) [--offset n]]] ${FILE} [--wait] [--json]`,
     most: 0,
     repeatable: ["node"],
     flags: [
@@ -343,7 +343,7 @@ export const COMMANDS = {
   },
   snapshot: {
     kind: "leaf",
-    args: `<path> [--node <id> | --page <name|id>] ${FILE} [--wait] [--json]`,
+    args: `<path> [--node <layer> | --page <name|id>] ${FILE} [--wait] [--json]`,
     most: 1,
     flags: ["node", "page", "file", "wait", "json"],
     summary: "Save a structural baseline of the current page or a subtree",
@@ -392,7 +392,7 @@ export const COMMANDS = {
           EDIT_HELP,
         writes: EDIT_WRITE,
         inputExample: {
-          under: "1:20",
+          under: "Checkout",
           edits: [
             { type: "text", expect: "Join", value: "Sign up" },
             { type: "text", expect: "Buy", value: "Order" },
@@ -407,16 +407,16 @@ export const COMMANDS = {
       },
       text: {
         kind: "leaf",
-        args: `(--node <id> | --selection | --under <id>) --value <text> [--replace <substring>] [--expect <current-text>] ${EDIT_OPTIONS}`,
+        args: `(--node <layer> | --selection | --under <layer>) --value <text> [--replace <substring>] [--expect <current-text>] ${EDIT_OPTIONS}`,
         most: 0,
         flags: ["node", "selection", "under", "value", "replace", "expect", ...EDIT_FLAGS],
         summary: "Replace text or a unique substring, respecting instance bindings",
         details:
-          "--expect checks the full text. With --under, exactly one label must match. --replace changes a unique substring. Replacements must stay within one text style. Bound labels update the owning instance. --out exports the --under root or the edited target." +
+          "--expect checks the full text. If the text already reads the requested result, nothing is written and outcome is unchanged. With --under, exactly one label must match. --replace changes a unique substring. Replacements must stay within one text style. Bound labels update the owning instance. --out exports the --under root or the edited target." +
           EDIT_HELP,
         writes: EDIT_WRITE,
         examples: [
-          'figdriver edit text --under 1:20 --expect "Join" --value "Join now" --verify --out review --json',
+          'figdriver edit text --under "Checkout" --expect "Join" --value "Join now" --verify --out review --json',
           'figdriver edit text --node 1:23 --expect "Buy" --value "Buy now"',
           "figdriver edit text --selection --replace Monthly --value Annual --dry-run",
         ],
@@ -424,7 +424,7 @@ export const COMMANDS = {
       },
       props: {
         kind: "leaf",
-        args: `(--node <id> | --selection) --set <name=value>... ${EDIT_OPTIONS}`,
+        args: `(--node <layer> | --selection) --set <name=value>... ${EDIT_OPTIONS}`,
         most: 0,
         repeatable: ["set"],
         flags: ["node", "selection", "set", ...EDIT_FLAGS],
@@ -438,7 +438,7 @@ export const COMMANDS = {
       },
       fill: {
         kind: "leaf",
-        args: `(--node <id> | --selection) --color <hex> ${EDIT_OPTIONS}`,
+        args: `(--node <layer> | --selection) --color <hex> ${EDIT_OPTIONS}`,
         most: 0,
         flags: ["node", "selection", "color", ...EDIT_FLAGS],
         summary: "Recolor a single unbound solid fill, keeping its opacity",
@@ -481,7 +481,7 @@ export const COMMANDS = {
   },
   export: {
     kind: "leaf",
-    args: `<out-file> <node-id> | <out-dir> (--node <id>... | --selection | --page <name|id> | --screens) [--format png|svg|pdf|jpg] [--bounds render|layout] [--scale 1] [--images] ${FILE} [--wait] [--json]`,
+    args: `<out-file> <layer> | <out-dir> (--node <layer>... | --selection | --page <name|id> | --screens) [--format png|svg|pdf|jpg] [--bounds render|layout] [--scale 1] [--images] ${FILE} [--wait] [--json]`,
     most: 2,
     repeatable: ["node"],
     flags: ["node", "selection", "page", "screens", "format", "bounds", "scale", "images", "file", "wait", "json"],
@@ -686,7 +686,7 @@ export function usage(path: readonly string[] = []): string {
     "Global flags (where supported): --file <url|key> (or FIGDRIVER_FILE), --wait, --json.",
     "Write commands (`eval` without --read-only, `edit` or `tokens import` without --dry-run, `import run`) require --file or FIGDRIVER_FILE.",
     "Only --node on inspect/export, --set on edit props and --only on verify take repeated values.",
-    "Node ids accept 1:23, 1-23, or a Figma layer URL with ?node-id=... . Layer links must match the chosen file.",
+    'A <layer> is an id (1:23), a layer link from this file, or a name path like "Settings / Team".',
     "Environment: FIGDRIVER_FILE, CDP_PORT (default 9333), FIGDRIVER_BROWSER (Chromium path or 'playwright').",
     `--json prints one JSON object on stdout (typed in ${resolve(import.meta.dirname, "../cli/result.ts")}) and sends logs to stderr. Exit 0 means ok: true.`,
   ].join("\n");

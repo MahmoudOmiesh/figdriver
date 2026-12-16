@@ -29,7 +29,7 @@ import type {
 } from "../core/protocol";
 import { round } from "../core/snapshot";
 import { reactionOf } from "./prototype";
-import { componentFullName, instanceProperties, nodePathOf, singleBoundVariables } from "./owned";
+import { componentFullName, instanceProperties, nodeOf, nodePathOf, singleBoundVariables } from "./owned";
 
 const some = <T>(list: T[]) => (list.length ? list : undefined);
 
@@ -498,7 +498,7 @@ function screensOf(page: PageNode): SceneNode[] {
 
 export async function resolveTarget(
   target: NodeTarget,
-  mode: "nodes" | "screens" = "nodes",
+  mode: "nodes" | "screens" | "scope" = "nodes",
 ): Promise<{ page?: PageSummary; roots: BaseNode[] }> {
   if (target.kind === "page") {
     const page = resolvePage(target.page);
@@ -520,15 +520,7 @@ export async function resolveTarget(
 
   const roots: BaseNode[] = [];
 
-  for (const id of target.ids) {
-    const n = await figma.getNodeByIdAsync(id);
-
-    if (!n)
-      throw new Error(
-        `No node with id ${id} in this file. \`figdriver inspect\` lists the pages and components with their ids.`,
-      );
-    roots.push(n);
-  }
+  for (const ref of target.refs) roots.push(await nodeOf(ref, mode === "scope"));
 
   if (!roots.length) throw new Error("Name a node with --node <id>, or pass --selection.");
 
@@ -854,15 +846,8 @@ export async function findNodes(query: FindQuery): Promise<FindResults> {
   const types = query.type?.split(",").flatMap((t) => (t.trim() ? [t.trim().toUpperCase()] : []));
   const roots: BaseNode[] = [];
 
-  if (query.node !== undefined) {
-    const n = await figma.getNodeByIdAsync(query.node);
-
-    if (!n)
-      throw new Error(
-        `No node with id ${query.node} in this file. \`figdriver inspect\` lists the pages and components with their ids.`,
-      );
-    roots.push(n);
-  } else if (query.page === "all") roots.push(...figma.root.children);
+  if (query.node !== undefined) roots.push(await nodeOf(query.node, true));
+  else if (query.page === "all") roots.push(...figma.root.children);
   else roots.push(query.page === undefined ? figma.currentPage : resolvePage(query.page));
 
   const matches = (n: BaseNode) =>

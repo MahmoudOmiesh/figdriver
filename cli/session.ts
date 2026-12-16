@@ -1,4 +1,4 @@
-import type { InspectApi, TabStatus } from "../src/core/protocol";
+import type { InspectApi, TabFailure, TabStatus } from "../src/core/protocol";
 import { figmaTarget } from "./browser";
 import { bundle, SRC } from "./bundle";
 import { figma, type Session } from "./cdp";
@@ -30,22 +30,30 @@ function inspectExpr<K extends keyof InspectApi>(name: K, ...args: Parameters<In
   return `figdriver.${name}(${args.map((a) => JSON.stringify(a)).join(", ")})`;
 }
 
+function unwrap<T extends object>(result: T | TabFailure): T {
+  if (!("tabFailure" in result)) return result;
+  const { error, code = "COMMAND_FAILED", ...details } = result.tabFailure;
+
+  throw new Problem(error, { code, ...details });
+}
+
 export async function inspect<K extends keyof InspectApi>(s: Session, name: K, ...args: Parameters<InspectApi[K]>) {
-  const call = inspectExpr(name, ...args);
+  const call = `${inspectExpr(name, ...args)}.catch(figdriverFailure)`;
+  const run = async () => unwrap(await s.evaluate<Awaited<ReturnType<InspectApi[K]>> | TabFailure>(call, 300));
 
   if (!injected.has(s)) {
     await ensureInspect(s);
 
-    return s.evaluate<Awaited<ReturnType<InspectApi[K]>>>(call, 300);
+    return run();
   }
 
   try {
-    return await s.evaluate<Awaited<ReturnType<InspectApi[K]>>>(call, 300);
+    return await run();
   } catch (e) {
-    if (!(e instanceof Problem) || !/figdriver is not defined/.test(e.message)) throw e;
+    if (!(e instanceof Problem) || !/figdriver(Failure)? is not defined/.test(e.message)) throw e;
     await ensureInspect(s);
 
-    return s.evaluate<Awaited<ReturnType<InspectApi[K]>>>(call, 300);
+    return run();
   }
 }
 

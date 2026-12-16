@@ -257,7 +257,7 @@ export type InspectOptions = {
   autoRename?: boolean;
 };
 
-export type NodeTarget = { kind: "nodes"; ids: string[] } | { kind: "selection" } | { kind: "page"; page: string };
+export type NodeTarget = { kind: "nodes"; refs: string[] } | { kind: "selection" } | { kind: "page"; page: string };
 
 export type CompactStyleValue = PaintSummary[] | EffectSummary[] | [string, string, number | "MIXED"];
 
@@ -447,8 +447,14 @@ export type EditFailure = {
   error: string;
   applied: boolean | null;
   next?: string;
-  candidates?: { id: string; path: string }[];
+  candidates?: Candidate[];
   completed?: EditedLayer[];
+};
+
+export type Candidate = { id: string; type?: string; path: string };
+
+export type TabFailure = {
+  tabFailure: { error: string; code?: EditFailure["code"]; next?: string; candidates?: Candidate[] };
 };
 
 export type EditOptions = { dryRun: boolean; verify: boolean; images: boolean };

@@ -3,7 +3,7 @@ import type { FindQuery, InspectInclude, Layer, NodeTarget } from "../../src/cor
 import type { FindResult, InspectResult } from "../result";
 import { inspect, withFigma, type CommonFlags } from "../session";
 import { chosen, InvalidArgument } from "../shared";
-import { parseNodeId, readFileTarget } from "../target";
+import { nodeRef, readFileTarget } from "../target";
 
 const INSPECT_OVERFLOW_CHARS = 16_000;
 const COMPACT_DEFAULT_DEPTH = 64;
@@ -83,7 +83,7 @@ export async function runInspect(
 
   if (targets > 1) throw new InvalidArgument("Pass at most one of --node, --page, or --selection.");
 
-  const nodeIds = flags.node?.map(parseNodeId) ?? [];
+  const nodeIds = flags.node?.map((n) => nodeRef(n)) ?? [];
   const depth = flags.depth === undefined ? (flags.compact ? COMPACT_DEFAULT_DEPTH : 3) : Number(flags.depth);
 
   const options = {
@@ -97,7 +97,7 @@ export async function runInspect(
       : flags.selection
         ? { kind: "selection" }
         : nodeIds.length
-          ? { kind: "nodes", ids: nodeIds }
+          ? { kind: "nodes", refs: nodeIds }
           : null;
 
   const [file, page, result] = await withFigma(
@@ -157,7 +157,7 @@ export async function runFind(
 
   const query: FindQuery = {
     page: flags["all-pages"] ? "all" : flags.page,
-    node: flags.under === undefined ? undefined : parseNodeId(flags.under),
+    node: flags.under === undefined ? undefined : nodeRef(flags.under),
     name: flags.name,
     type: flags.type,
     text: flags.text,

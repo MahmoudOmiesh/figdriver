@@ -155,6 +155,43 @@ async function run(b: Board) {
   await refuse("reject a foreign scope", /OtherTrialFile/, "verify", baseline, "--only", otherLink);
   await refuse("protect a previous baseline", /already exists/, "snapshot", baseline);
 
+  const forms = await refuse(
+    "list both forms for an ambiguous path",
+    /2 layers/,
+    "inspect",
+    "--node",
+    "Edit trial / Form",
+  );
+
+  assert.equal(forms.code, "AMBIGUOUS_TARGET");
+  assert.deepEqual(forms.candidates?.map((c) => c.id).sort(), [...b.forms].sort());
+  const team = await command("inspect", "--node", "Edit trial / Team / Form", "--compact");
+  assert(team.ok && team.command === "inspect" && "nodes" in team.result, JSON.stringify(team));
+  assert.equal(team.result.nodes?.[0].id, b.forms[1]);
+
+  const scopedPath = await command(
+    "edit",
+    "text",
+    "--under",
+    "Archive / Team",
+    "--expect",
+    "Save",
+    "--value",
+    "Saved",
+    "--dry-run",
+  );
+
+  assert(scopedPath.ok && scopedPath.command === "edit text" && scopedPath.outcome === "preview");
+  assert.equal((await command("inspect", "--node", scopedPath.node, "--compact")).ok, true);
+  pass("resolve layer paths for inspect and edit scopes");
+
+  for (const node of ["Edit trial / Teem", "999:999999"]) {
+    const missing = await refuse("report a missing layer without a stack trace", /No layer/, "inspect", "--node", node);
+    assert.equal(missing.code, "TARGET_NOT_FOUND");
+    assert.doesNotMatch(missing.error, /^Error:|\n\s+at /);
+    assert(missing.next);
+  }
+
   const preview = await command(...price, "--dry-run");
   assert(preview.ok && preview.command === "edit text" && preview.target === b.card && !preview.applied);
   pass("preview a nested label");
@@ -388,7 +425,20 @@ async function run(b: Board) {
   assert(values.ok && values.command === "eval");
   assert.deepEqual(values.result, ["$90", "New heading"]);
   pass("apply a bound and an unbound edit together and read both back");
-  await refuse("refuse to replay a stale batch", /0 exact matches/, "edit", "batch", batch, "--verify");
+  const replay = await command("edit", "batch", batch, "--verify");
+  assert(
+    replay.ok &&
+      replay.command === "edit batch" &&
+      replay.outcome === "unchanged" &&
+      !replay.applied &&
+      replay.verified,
+    JSON.stringify(replay),
+  );
+  assert.deepEqual(
+    replay.edits.map((e) => e.changes.length),
+    [0, 0],
+  );
+  pass("replay an applied batch as unchanged without writing");
   await check("clear an automatically named label", "edit", "text", "--node", b.note, "--value", "", "--verify");
   await check(
     "refill an empty label with a multiline value",

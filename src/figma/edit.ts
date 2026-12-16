@@ -4,19 +4,8 @@ import { propertyEdits, textEdit } from "../core/edit";
 import type { EditAction, EditFailure, EditOptions, EditReport, EditedLayer, NodeTarget } from "../core/protocol";
 import { messageOf, textSpan } from "../core/snapshot";
 import { loadTextFonts, replaceLoadedText } from "./helpers";
-import { hasAncestor, nodePathOf } from "./owned";
+import { hasAncestor, nodePathOf, Refusal } from "./owned";
 import { layers, pageOf, resolveTarget } from "./read";
-
-class Refusal extends Error {
-  constructor(
-    message: string,
-    readonly code: EditFailure["code"],
-    readonly candidates?: EditFailure["candidates"],
-    readonly next?: string,
-  ) {
-    super(message);
-  }
-}
 
 type Plan = {
   edit: EditedLayer;
@@ -74,21 +63,35 @@ function properties(
   };
 }
 
+type TextAction = Extract<EditAction, { kind: "text" }>;
+
+const resultOf = (action: TextAction) => (action.expect === undefined ? action.value : textEdit(action.expect, action));
+
 function plansFor(root: BaseNode, actions: EditAction[], verify: boolean) {
   const labels = new Map<string, TextNode[]>();
 
-  for (const action of actions) if (action.kind === "text" && action.under) labels.set(action.expect, []);
+  for (const action of actions)
+    if (action.kind === "text" && action.under) {
+      labels.set(action.expect, []);
+      labels.set(resultOf(action), []);
+    }
 
   if (labels.size) {
-    if (root.type === "DOCUMENT" || !("findAllWithCriteria" in root))
-      throw new Error("Choose a frame or page for --under.");
+    const texts =
+      root.type === "TEXT"
+        ? [root]
+        : "findAllWithCriteria" in root
+          ? root.findAllWithCriteria({ types: ["TEXT"] })
+          : [];
 
-    for (const node of root.findAllWithCriteria({ types: ["TEXT"] })) labels.get(node.characters)?.push(node);
+    for (const node of texts) labels.get(node.characters)?.push(node);
   }
 
   return actions.map((action, index) => {
     if (action.kind !== "text" || !action.under) return plan(root, action, verify);
-    const matches = labels.get(action.expect) ?? [];
+    const pending = labels.get(action.expect) ?? [];
+    const done = labels.get(resultOf(action)) ?? [];
+    const matches = pending.length || done.length !== 1 ? pending : done;
 
     if (matches.length !== 1) {
       const next = `figdriver find --under '${root.id}' --type TEXT`;
@@ -149,9 +152,16 @@ function plan(node: BaseNode, action: EditAction, verify: boolean, scope?: strin
     throw new Refusal("Text is variable-bound. Edit the variable instead.", "BOUND_VALUE");
   const before = node.characters;
 
-  if (action.expect !== undefined && before !== action.expect)
-    throw new Refusal("Text has changed. Inspect the layer before retrying.", "STALE_VALUE");
-  const after = textEdit(before, action);
+  const done = action.expect !== undefined && before !== action.expect && before === resultOf(action);
+
+  if (action.expect !== undefined && before !== action.expect && !done)
+    throw new Refusal(
+      `${node.id} reads ${JSON.stringify(before)}, not ${JSON.stringify(action.expect)}, so nothing changed. Someone may have edited it. Ask before overwriting.`,
+      "STALE_VALUE",
+      undefined,
+      `figdriver inspect --node '${node.id}' --json`,
+    );
+  const after = done ? before : textEdit(before, action);
 
   const key = node.componentPropertyReferences?.characters;
 
@@ -245,7 +255,8 @@ export async function edit(
   let applied = false;
 
   try {
-    const { roots } = await resolveTarget(target);
+    const scoped = actions.some((a) => a.kind === "text" && a.under);
+    const { roots } = await resolveTarget(target, scoped ? "scope" : "nodes");
 
     if (roots.length !== 1) throw new Error("Select exactly one layer.");
     const root = roots[0];

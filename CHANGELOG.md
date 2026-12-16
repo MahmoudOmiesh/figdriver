@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Name layers by path wherever a node id works, as in `edit text --under "Settings / Team"` or `inspect --node "Pricing / Pro"`. Paths match layer names on the current page from outer to inner and may skip levels. An ambiguous path returns `AMBIGUOUS_TARGET` with candidate ids and paths. A missing one returns `TARGET_NOT_FOUND` with layers whose names or text are similar. As a scope for `--under`, a path that matches nested layers uses the outermost.
+- Errors raised inside the Figma tab carry a code, a recovery hint and candidates instead of a JavaScript stack trace.
+- Retrying a text edit whose result is already in place succeeds without writing. Edit results report `outcome` as `applied`, `unchanged` or `preview`. A stale label error now names the current text.
+- `--verify` accepts auto layout reflow caused by a resized label. A parent may grow or shrink in the same direction by no more than its changed child, and auto layout may move children. These layers are listed under `verification.reflow`. `--stable-layout` still rejects them.
+- `--under` may name the label itself.
 - Limit compact inspection to 1–48 KiB of result data with `inspect --budget-kib 4`. Continue section lists with `--offset`. Existing raw and compact defaults are unchanged.
 - Pipe JSON to `edit batch -` or use a file. `schema edit batch` now includes an editable `inputExample`. Invalid batches identify the unsupported field and its edit number when applicable.
 

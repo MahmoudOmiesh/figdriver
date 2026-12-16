@@ -193,12 +193,16 @@ export type EditVerification = {
   total: number;
   unexpected: LayerChange[];
   unexpectedCount: number;
+  /** Auto layout moved or resized these layers because an edited label changed size. They count as expected. */
+  reflow: LayerChange[];
   truncated: boolean;
 };
 
 type EditStatus = Common &
   InFile & {
     dryRun: boolean;
+    /** `unchanged` means every target already had the requested value, so nothing was written. */
+    outcome: "applied" | "unchanged" | "preview";
     /** A write occurred, even if the subsequent check failed. */
     applied: boolean;
     /** Present only with --verify. A false result does not roll back the write. */

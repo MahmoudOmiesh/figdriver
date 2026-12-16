@@ -132,3 +132,61 @@ test("filling an empty label must not add a link to the inserted text", () => {
 
   expect(result.unexpected[0]?.fields).toContain("runs");
 });
+
+test("auto layout may grow and shift around a longer label, but only by what the label grew", () => {
+  const label: Layer = { id: "4:2", type: "TEXT", name: "Status", text: "On", at: [10, 0], size: [17, 15] };
+  const chip: Layer = { id: "4:1", type: "FRAME", name: "Chip", layout: { mode: "HORIZONTAL" }, size: [37, 15] };
+  const dot: Layer = { id: "4:3", type: "ELLIPSE", name: "Dot", at: [27, 0], size: [6, 6] };
+  const pin: Layer = { ...dot, id: "4:4", name: "Pin", positioning: "ABSOLUTE" };
+  const row: Layer = { id: "4:0", type: "FRAME", name: "Row", layout: { mode: "VERTICAL" }, size: [300, 15] };
+
+  const build = (text: string, width: number, chipWidth: number, dotAt: number, pinAt = 27): Layer => ({
+    ...row,
+    children: [
+      {
+        ...chip,
+        size: [chipWidth, 15],
+        children: [
+          { ...label, text, size: [width, 15] },
+          { ...dot, at: [dotAt, 0] },
+          { ...pin, at: [pinAt, 0] },
+        ],
+      },
+    ],
+  });
+
+  const verify = (after: Layer, stable = false) =>
+    verifyEdits(
+      tree(build("On", 17, 37, 27)),
+      tree(after),
+      [{ kind: "text", expect: "On", value: "Enabled" }],
+      [{ page, node: label.id, target: label.id, changes: [{ field: "text", before: "On", after: "Enabled" }] }],
+      stable,
+    );
+
+  const grown = verify(build("Enabled", 60, 80, 70));
+  expect(grown.unexpectedCount).toBe(0);
+  expect(grown.reflow.map((c) => c.id).sort()).toEqual([chip.id, dot.id]);
+  expect(
+    verify(build("Enabled", 60, 80, 70), true)
+      .unexpected.map((c) => c.id)
+      .sort(),
+  ).toEqual([chip.id, label.id, dot.id]);
+  expect(verify(build("Enabled", 60, 90, 70)).unexpected.map((c) => c.id)).toEqual([chip.id]);
+  expect(verify(build("Enabled", 60, 80, 70, 50)).unexpected.map((c) => c.id)).toEqual([pin.id]);
+  expect(verify({ ...build("Enabled", 60, 80, 70), size: [360, 15] }).unexpected.map((c) => c.id)).toEqual([row.id]);
+});
+
+test("a retried label edit that is already applied verifies with no changes", () => {
+  const done = { ...button, text: "Order" };
+
+  const result = verifyEdits(
+    tree({ ...card, children: [price, done] }),
+    tree({ ...card, children: [price, done] }),
+    [{ kind: "text", expect: "Buy", value: "Order" }],
+    [{ page, node: button.id, target: button.id, changes: [] }],
+  );
+
+  expect(result.unexpectedCount).toBe(0);
+  expect(result.total).toBe(0);
+});

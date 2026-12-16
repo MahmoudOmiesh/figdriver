@@ -73,6 +73,20 @@ export function parseNodeId(input: string): string {
   return normalized;
 }
 
+export function nodeRef(input: string, file?: string) {
+  const trimmed = input.trim();
+
+  if (/^https?:\/\//i.test(trimmed)) return nodeInFile(trimmed, file);
+  const id = trimmed.replace(/(\d+)-(\d+)/g, "$1:$2");
+
+  if (NODE_ID.test(id)) return id;
+
+  if (!trimmed)
+    throw new InvalidArgument('Pass a node id such as 1:23, a layer link, or a layer path such as "Settings / Team".');
+
+  return trimmed;
+}
+
 export function nodeInFile(input: string, file?: string) {
   const id = parseNodeId(input);
   const linked = fileKeyOf(input.trim());

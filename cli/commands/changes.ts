@@ -6,7 +6,7 @@ import { compareLayers, indexLayers } from "../changes";
 import type { ComparisonResult, SnapshotResult } from "../result";
 import { inspect, withFigma, type CommonFlags } from "../session";
 import { Problem } from "../shared";
-import { nodeInFile, readFileTarget } from "../target";
+import { nodeInFile, nodeRef, readFileTarget } from "../target";
 import type { Session } from "../cdp";
 
 type Baseline = { format: "figdriver/1"; file: string; page: string; root: Layer };
@@ -34,11 +34,11 @@ export async function runSnapshot(
     throw new Problem("Pass one --node or --page, or omit both for the current page.");
 
   return withFigma(readFileTarget(flags, flags.node ?? []), "snapshot", async (s, file, current) => {
-    const id = flags.node && nodeInFile(flags.node[0], file.key);
+    const id = flags.node && nodeRef(flags.node[0], file.key);
 
     const { page, root } = await capture(
       s,
-      id ? { kind: "nodes", ids: [id] } : { kind: "page", page: flags.page ?? current.id },
+      id ? { kind: "nodes", refs: [id] } : { kind: "page", page: flags.page ?? current.id },
     );
 
     const count = indexLayers(root).size;
@@ -87,7 +87,7 @@ export async function runComparison(
       });
 
     const target: NodeTarget =
-      saved.root.type === "PAGE" ? { kind: "page", page: saved.page } : { kind: "nodes", ids: [saved.root.id] };
+      saved.root.type === "PAGE" ? { kind: "page", page: saved.page } : { kind: "nodes", refs: [saved.root.id] };
 
     const { root, page } = await capture(s, target);
 

@@ -26,7 +26,7 @@ import type {
 } from "../result";
 import { inspect, withFigma, type CommonFlags } from "../session";
 import { chosen, Problem, slug, swapIn, write } from "../shared";
-import { parseNodeId, readFileTarget } from "../target";
+import { nodeRef, parseNodeId, readFileTarget } from "../target";
 
 export function screenFiles(dir: string, screens: { name: string; id: string }[], ext = "png") {
   const bases = screens.map((s) => slug(s.name) || "screen");
@@ -304,14 +304,14 @@ export async function runExport(
         `"${out}" looks like a single file path, but --images writes a folder of extracted images. Pass an output folder instead.`,
       );
 
-    const ids = id ? [parseNodeId(id)] : (flags.node ?? []).map(parseNodeId);
+    const ids = id ? [nodeRef(id)] : (flags.node ?? []).map((n) => nodeRef(n));
 
     const target: NodeTarget =
       flags.page !== undefined
         ? { kind: "page", page: flags.page }
         : flags.selection
           ? { kind: "selection" }
-          : { kind: "nodes", ids };
+          : { kind: "nodes", refs: ids };
 
     const [file, page, exported] = await withFigma(source, "export", async (s, file, current) => {
       const raw = await inspect(s, "imageFills", target);
@@ -336,17 +336,13 @@ export async function runExport(
     };
   }
 
-  const singleNodeId = id
-    ? parseNodeId(id)
-    : flags.node?.length === 1 && hasExportExt
-      ? parseNodeId(flags.node[0])
-      : null;
+  const singleNodeId = id ? nodeRef(id) : flags.node?.length === 1 && hasExportExt ? nodeRef(flags.node[0]) : null;
 
   if (singleNodeId) {
     const options = exportOptions(flags, out);
 
     const [file, page, shot] = await withFigma(source, "export", async (s, file, current) => {
-      const { shots } = await inspect(s, "exportNodes", { kind: "nodes", ids: [singleNodeId] }, options);
+      const { shots } = await inspect(s, "exportNodes", { kind: "nodes", refs: [singleNodeId] }, options);
       const [item] = shots;
 
       if (!item) throw new Problem(`No exportable node with id ${singleNodeId}`);
@@ -377,7 +373,7 @@ export async function runExport(
     );
 
   const options = exportOptions(flags);
-  const ids = (flags.node ?? []).map(parseNodeId);
+  const ids = (flags.node ?? []).map((n) => nodeRef(n));
 
   const [file, page, screens] = await withFigma(source, "export", async (s, file, current) => {
     if (flags.screens) {
@@ -396,7 +392,7 @@ export async function runExport(
         ? { kind: "page", page: flags.page }
         : flags.selection
           ? { kind: "selection" }
-          : { kind: "nodes", ids };
+          : { kind: "nodes", refs: ids };
 
     const { page: resolved, shots } = await inspect(s, "exportNodes", target, options);
 
@@ -445,7 +441,7 @@ export async function runNodeParityCommand(
     parityLimits(flags),
     () =>
       withFigma(source, "parity", async (s, file, page) => {
-        const { shots } = await inspect(s, "exportNodes", { kind: "nodes", ids: [id] }, options);
+        const { shots } = await inspect(s, "exportNodes", { kind: "nodes", refs: [id] }, options);
         const [shot] = shots;
 
         return [file, page, shot] as const;

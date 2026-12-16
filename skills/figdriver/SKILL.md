@@ -15,47 +15,49 @@ Run `npx figdriver` (or `pnpm exec`, `yarn`, `bunx`). Use `npx figdriver <comman
 
 ## Edit and verify
 
-After `doctor`, run `npx figdriver find --type FRAME --name "Landing Page" --json`. Check the page and path. If names repeat, narrow with `--page` or `--under`. Substitute the matching ID for `1:20`. Quote nested IDs containing semicolons. Run writes to a file one at a time.
+Name layers by id (`1:20`), layer link, or a path of layer names on the current page such as `"Checkout / Summary"`. Paths go from outer to inner and may skip levels. Quote ids containing semicolons. Run writes to a file one at a time.
 
-For several exact labels, use one batch. This also checks the page and saves both PNGs. Use a new output directory. In Bash, quote the delimiter to preserve dollar signs.
+Copy the requested wording exactly, including punctuation and case. For several labels in one frame, use one batch. It checks every target first, writes in one undo step, checks the whole page and saves before and after PNGs. Use a new output directory. In Bash, quote the delimiter to keep `$` literal.
 
 ```sh
 npx figdriver edit batch - --verify --out review --json <<'JSON'
 {
-  "under": "1:20",
+  "under": "Checkout",
   "edits": [
-    { "type": "text", "expect": "$29/mo", "value": "$59/mo" },
-    { "type": "text", "expect": "Contact sales", "value": "Contact us" }
+    { "type": "text", "expect": "Pay now", "value": "Place order" },
+    { "type": "text", "expect": "Ships in 3 days", "value": "Ships tomorrow" }
   ]
 }
 JSON
 ```
 
-Alternatively save the JSON and run `npx figdriver edit batch edits.json --verify --out review --json`. Each original label must be unique within the frame. A replacement cannot match another edit’s original label.
+For one label, run `npx figdriver edit text --under "Checkout" --expect 'Pay now' --value 'Place order' --verify --json`. `--expect` is the label's full current text. If it no longer matches, nothing is written (`STALE_VALUE`), so a label someone else changed is never overwritten. Preview with `--dry-run` instead of `--verify`.
 
-For one label, preserve the full requested wording. For example, to change “On” to “Enabled for everyone” in the target frame, run
+Read the JSON result.
 
-```sh
-npx figdriver edit text --under 1:20 --expect 'On' --value 'Enabled for everyone' --verify --out review --json
-```
+- `ok: true` and `verified: true` mean the page matches the request. `outcome` is `applied`, or `unchanged` when the text was already right. Re-running a finished edit is safe.
+- `verification.reflow` lists layers auto layout moved or resized because a label changed length, such as a parent chip growing. They pass. Report them when asked about movement.
+- `VERIFICATION_FAILED` (exit 1) means the edit stayed applied but something else changed. Read `verification.unexpected` and report it. Do not undo or retry.
+- `AMBIGUOUS_TARGET` or `TARGET_NOT_FOUND` lists `candidates` with ids and paths. Pick one and retry with its id or a longer path.
+- `BOUND_VALUE` means a fill or text uses a variable or style. Leave it and report the binding.
+- With `applied: true` or `null` on an error, check the affected layers before retrying. Retry only missing changes.
 
-For a preview, replace `--verify --out review` with `--dry-run`. If several labels match, choose a candidate by path and use `edit text --node '<id>'` with `--expect`. For mixed styles, use `--replace` within one style on an unbound label.
+When the user asks for screenshots, the `--out` directory holds `before.png` and `after.png` for that edit. Open both before starting the next edit.
 
-- **Check.** Compare the returned changes with the user’s exact wording. Require `verified: true` for a clean check and open both PNGs when requested. Check clipping and alignment. Verification covers inspected fields on the target page, including component links. Add `--stable-layout` to reject even label resizing or recentering.
-- **Recover.** A failed verification leaves edits in place. Read `verification.unexpected`. If `applied` is true or null on failure, check the affected layers before retrying. Consult `code`, `next` and any `completed` operations.
-- **Other workflows.** For variant switches and custom edits, save `snapshot before.json` first and run `diff before.json` afterward. `verify before.json --only '<id>'` allows any change inside that subtree and requires at least one. Review the fields yourself. Save separate private snapshots for other pages in scope.
+| Task                             | Command after `npx figdriver`                                     |
+| -------------------------------- | ----------------------------------------------------------------- |
+| Keep surrounding text styles     | `edit text --node 1:23 --replace Monthly --value Weekly --verify` |
+| Set instance properties together | `edit props --node 1:24 --set 'Label=Buy' --set 'Primary=true'`   |
+| Recolor an unbound solid fill    | `edit fill --node "Header / Logo" --color "#635bff" --verify`     |
+| Check before a fill edit         | `edit fill --node 1:25 --color "#635bff" --dry-run`               |
+| Preview variable changes         | `tokens import tokens.css --dry-run`                              |
 
-| Task                             | Command after `npx figdriver`                                   |
-| -------------------------------- | --------------------------------------------------------------- |
-| Keep surrounding text styles     | `edit text --node 1:23 --replace Monthly --value Annual`        |
-| Set instance properties together | `edit props --node 1:24 --set 'Price=$59' --set 'Popular=true'` |
-| Recolor an unbound solid fill    | `edit fill --selection --color "#635bff"`                       |
-| Preview variable changes         | `tokens import tokens.css --dry-run`                            |
+For variant switches and custom edits, save `snapshot before.json` first and run `diff before.json` afterward. `verify before.json --only '<id>'` allows any change inside that subtree. Save separate snapshots for other pages in scope.
 
 ## Find and inspect layers
 
-- For known text or names, use `find --under <id> --type TEXT --limit 10` or filter by `--text`, `--name` or `--component`. Choose one scope at most (`--page`, `--all-pages` or `--under`). For definitions use `find --type COMPONENT,COMPONENT_SET --name <name>`.
-- For unfamiliar trees, start with `inspect --node <id> --budget-kib 4 --json`. The budget limits `result` to 1–48 KiB and implies `--compact`. For a `section-plan`, inspect relevant IDs or repeat the same query with `--offset <nextOffset>`. Plain `--compact` allows 48 KiB. Use raw `inspect --node <id>` only for narrow targets. Use `inspect` alone for inventory.
+- For known text or names, use `find --under <layer> --type TEXT --limit 10` or filter by `--text`, `--name` or `--component`. Choose one scope at most (`--page`, `--all-pages` or `--under`). For definitions use `find --type COMPONENT,COMPONENT_SET --name <name>`.
+- For unfamiliar trees, start with `inspect --node <layer> --budget-kib 4 --json`. The budget limits `result` to 1–48 KiB and implies `--compact`. For a `section-plan`, inspect relevant IDs or repeat the same query with `--offset <nextOffset>`. Plain `--compact` allows 48 KiB. Use raw `inspect --node <id>` only for narrow targets. Use `inspect` alone for inventory.
 - When generating code, reuse the repo's tokens, components and icons. Extract original fills with `export <out-dir> <id> --images`. For `filtersApplied: true`, export the composited node to preserve color grading.
 
 Use the exact `Name#id` from `find` if property names collide. For custom edits with `eval`, read [recipes](references/recipes.md) and [Figma API notes](references/figma-api.md). Before large edits, save a restore point with `npx figdriver eval -e 'figma.saveVersionHistoryAsync("Before figdriver")'`.

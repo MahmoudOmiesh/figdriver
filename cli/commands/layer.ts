@@ -5,7 +5,7 @@ import { messageOf } from "../../src/core/snapshot";
 import type { BatchInput, BatchResult, EditResult } from "../result";
 import { withWriteInspect, type CommonFlags } from "../session";
 import { chosen, InvalidArgument, Problem } from "../shared";
-import { nodeInFile, readFileTarget } from "../target";
+import { nodeRef, readFileTarget } from "../target";
 import { verifyEdits } from "../verify-edit";
 
 type Flags = CommonFlags & {
@@ -175,7 +175,7 @@ export async function runEdit(
     const target: NodeTarget =
       node === undefined
         ? { kind: "selection" }
-        : { kind: "nodes", ids: [nodeInFile(node, source.file ?? process.env.FIGDRIVER_FILE)] };
+        : { kind: "nodes", refs: [nodeRef(node, source.file ?? process.env.FIGDRIVER_FILE)] };
 
     return await withWriteInspect(
       source,
@@ -224,6 +224,8 @@ export async function runEdit(
             `Checked ${verification.checked} layers on page ${verification.page}. ${verification.total} changed, ${verification.unexpectedCount} differ from the expected result.`,
           );
 
+          for (const c of verification.reflow) say(`  auto layout ${c.kind} ${c.id} ${c.name} ${c.fields.join(", ")}`);
+
           if (!verified) {
             warnings.push(
               "Verification failed. Inspect the differences before retrying. Changes have not been rolled back.",
@@ -236,6 +238,8 @@ export async function runEdit(
 
         const code: EditResult["code"] = verified === false ? "VERIFICATION_FAILED" : undefined;
 
+        const outcome: EditResult["outcome"] = dryRun ? "preview" : applied ? "applied" : "unchanged";
+
         const common = {
           code,
           ok: verified !== false,
@@ -243,6 +247,7 @@ export async function runEdit(
           page: edits[0].page,
           applied,
           dryRun,
+          outcome,
           files,
           warnings,
           verified,

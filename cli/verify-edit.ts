@@ -84,6 +84,54 @@ function updateLabel(label: Layer, actual: Layer | undefined, value: string, sta
   label.size = size;
 }
 
+type Index = ReturnType<typeof indexLayers>;
+
+const delta = (from?: [number, number], to?: [number, number]) =>
+  from && to ? [to[0] - from[0], to[1] - from[1]] : [0, 0];
+
+function allowReflow(original: Index, expected: Index, actual: Index) {
+  const moved = new Set<string>();
+
+  for (const [id, { layer }] of expected) {
+    const was = original.get(id)?.layer;
+
+    if (layer.text === was?.text || isDeepStrictEqual(layer.size, was?.size)) continue;
+    let child = id;
+
+    for (let up = expected.get(child)?.parent; up; child = up, up = expected.get(up)?.parent) {
+      const parent = expected.get(up)!.layer;
+
+      if (!parent.layout) break;
+
+      for (const c of parent.children ?? []) {
+        const at = actual.get(c.id)?.layer.at;
+
+        if (c.positioning !== "ABSOLUTE" && at && !isDeepStrictEqual(c.at, at)) {
+          c.at = at;
+          moved.add(c.id);
+        }
+      }
+
+      const grown = delta(original.get(child)?.layer.size, expected.get(child)?.layer.size);
+      const size = actual.get(up)?.layer.size;
+      const change = delta(parent.size, size);
+
+      if (!change.some(Boolean)) break;
+
+      if (
+        !change.every(
+          (d, i) => d === 0 || (Math.sign(d) === Math.sign(grown[i]) && Math.abs(d) <= Math.abs(grown[i]) + 0.02),
+        )
+      )
+        break;
+      parent.size = size;
+      moved.add(up);
+    }
+  }
+
+  return moved;
+}
+
 export function verifyEdits(
   before: Layer,
   after: Layer,
@@ -114,6 +162,9 @@ export function verifyEdits(
 
     if (action.kind === "text") {
       if (node.text === undefined) throw new Problem("Missing text in the original snapshot.");
+
+      if (action.expect !== undefined && node.text !== action.expect && node.text === textEdit(action.expect, action))
+        continue;
       const value = textEdit(node.text, action);
 
       if (target !== node) {
@@ -157,9 +208,11 @@ export function verifyEdits(
     }
   }
 
+  const reflowed = stable ? new Set<string>() : allowReflow(indexLayers(before), nodes, actual);
   const { changes } = compareLayers(before, after);
   const { changes: unexpected } = compareLayers(expected, after);
   const limit = 50;
+  const reflow = changes.filter((c) => reflowed.has(c.id) && !unexpected.some((u) => u.id === c.id));
 
   return {
     page: before.id,
@@ -168,6 +221,7 @@ export function verifyEdits(
     total: changes.length,
     unexpected: unexpected.slice(0, limit),
     unexpectedCount: unexpected.length,
-    truncated: changes.length > limit || unexpected.length > limit,
+    reflow: reflow.slice(0, limit),
+    truncated: changes.length > limit || unexpected.length > limit || reflow.length > limit,
   };
 }

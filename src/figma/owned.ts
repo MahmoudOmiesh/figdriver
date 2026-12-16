@@ -1,4 +1,88 @@
+import type { Candidate, EditFailure } from "../core/protocol";
+
 export const NS = "figdriver";
+
+export class Refusal extends Error {
+  constructor(
+    message: string,
+    readonly code: EditFailure["code"],
+    readonly candidates?: Candidate[],
+    readonly next?: string,
+  ) {
+    super(message);
+  }
+}
+
+const NODE_ID = /^I?\d+:\d+(?:;I?\d+:\d+)*$/;
+
+const candidatesOf = (nodes: BaseNode[]) =>
+  nodes.slice(0, 10).map((n) => ({ id: n.id, type: n.type, path: nodePathOf(n) }));
+
+function insideNamed(n: BaseNode, names: string[]) {
+  let i = names.length - 1;
+
+  for (let at = n.parent; at && i >= 0 && at.type !== "PAGE"; at = at.parent) if (at.name === names[i]) i--;
+
+  return i < 0;
+}
+
+function layerAt(path: string, scope: boolean): SceneNode {
+  const page = figma.currentPage;
+  const readings = [path.split(" / ")];
+
+  if (/\S\/|\/\S/.test(path)) readings.push(path.split("/"));
+  const matches = new Set<SceneNode>();
+
+  for (const names of readings.map((r) => r.map((s) => s.trim()).filter(Boolean))) {
+    const last = names.pop();
+
+    for (const n of last ? page.findAll((n) => n.name === last) : []) if (insideNamed(n, names)) matches.add(n);
+  }
+
+  const found = [...matches];
+
+  if (found.length === 1) return found[0];
+  const outer = found.find((n) => found.every((m) => hasAncestor(m, (a) => a === n)));
+
+  if (scope && outer) return outer;
+  const where = `on the current page "${page.name}"`;
+
+  if (found.length)
+    throw new Refusal(
+      `${found.length} layers ${where} match "${path}". Pass a candidate's id or a longer path.`,
+      "AMBIGUOUS_TARGET",
+      candidatesOf(found),
+    );
+  const names = readings[0].map((s) => s.trim()).filter(Boolean);
+  const word = (names.pop() ?? "").toLowerCase();
+  const named = (n: SceneNode) => n.name.toLowerCase().includes(word);
+
+  const similar = page
+    .findAll((n) => named(n) || (n.type === "TEXT" && n.characters.toLowerCase().includes(word)))
+    .sort((a, b) => Number(insideNamed(b, names)) - Number(insideNamed(a, names)));
+
+  throw new Refusal(
+    `No layer ${where} matches "${path}".${similar.length ? " Layers with similar names or text are listed as candidates." : ""} Paths name layers from outer to inner, separated by " / ", and may skip levels.`,
+    "TARGET_NOT_FOUND",
+    candidatesOf(similar),
+    `figdriver find --${similar.some(named) ? "name" : "text"} ${JSON.stringify(word)} --json`,
+  );
+}
+
+export async function nodeOf(ref: string, scope = false): Promise<BaseNode> {
+  if (!NODE_ID.test(ref)) return layerAt(ref, scope);
+  const n = await figma.getNodeByIdAsync(ref);
+
+  if (!n)
+    throw new Refusal(
+      `No layer has id ${ref} in this file.`,
+      "TARGET_NOT_FOUND",
+      undefined,
+      "figdriver find --name '<layer name>' --json",
+    );
+
+  return n;
+}
 
 export const KEYS = {
   owner: "owner",

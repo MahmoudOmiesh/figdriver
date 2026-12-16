@@ -16,6 +16,7 @@ import {
   isFigmaFile,
   isMakePreview,
   parseFile,
+  nodeRef,
   parseNodeId,
   pickCloseTargets,
   pickFile,
@@ -276,6 +277,18 @@ describe("browser and target security", () => {
       expect(() => parseNodeId(bad)).toThrow();
     }
   });
+
+  test("node arguments accept ids, layer links from the chosen file, and layer paths", () => {
+    expect(nodeRef(" 1-23 ")).toBe("1:23");
+    expect(nodeRef("https://www.figma.com/design/AbC123/Scratch?node-id=1-23", "AbC123")).toBe("1:23");
+    expect(nodeRef("  Settings / Team  ")).toBe("Settings / Team");
+    expect(nodeRef("Pricing/Pro")).toBe("Pricing/Pro");
+    expect(() => nodeRef("https://www.figma.com/design/AbC123/Scratch?node-id=1-23", "Other9")).toThrow(
+      /belongs to file/,
+    );
+    expect(() => nodeRef("https://example.com/Settings")).toThrow(/not a Figma file URL/);
+    expect(() => nodeRef("   ")).toThrow(/layer path/);
+  });
 });
 
 describe("CLI contract", () => {
@@ -349,7 +362,6 @@ describe("CLI contract", () => {
       [["inspect", "--node", "1:23", "--page", "Cover", "--json"], /at most one/],
       [["inspect", "--page", "Cover", "--selection", "--json"], /at most one/],
       [["inspect", "--depth", "2", "--json"], /--node, --page, or --selection/],
-      [["inspect", "--node", "not-a-node", "--json"], /not a valid/],
       [["inspect", "--node", "https://www.figma.com/design/AbC123/File", "--json"], /node-id/],
       [["export", "out", "--json"], /Name what to export/],
       [["export", "out", "--selection", "--node", "1:23", "--json"], /--selection/],
@@ -357,8 +369,6 @@ describe("CLI contract", () => {
       [["export", "out", "1:23", "--node", "1:24", "--json"], /not both/],
       [["export", "out.png", "--page", "Cover", "--json"], /looks like a single file path/],
       [["export", "out.png", "--node", "1:23", "--node", "1:24", "--json"], /looks like a single file path/],
-      [["export", "out.png", "bad-id", "--json"], /not a valid/],
-      [["export", "out", "--node", "bad-id", "--json"], /not a valid/],
     ] as const) {
       const { stdout, status } = figdriver(...args);
       expect(status).toBe(1);
@@ -413,7 +423,6 @@ describe("CLI contract", () => {
         [["find", "--name", "Card", "--under", "1:2", "--page", "Cover", "--json"], /at most one scope/],
         [["find", "--name", "Card", "--all-pages", "--page", "Cover", "--json"], /at most one scope/],
         [["find", "--name", "Card", "--all-pages", "--under", "1:2", "--json"], /at most one scope/],
-        [["find", "--name", "Card", "--under", "bad", "--json"], /not a valid/],
         [["find", "--name", "Card", "--limit", "0", "--json"], /--limit takes a whole number above 0/],
         [["find", "--name", "Card", "--node", "1:2", "--json"], /find takes no --node/],
         [["inspect", "--node", "1:2", "--include", "prototype,bogus", "--json"], /--include takes .*"bogus"/],
