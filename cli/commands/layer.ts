@@ -33,9 +33,14 @@ function actionOf(kind: EditAction["kind"], flags: Flags): EditAction {
 
     if (flags.under === undefined) return { ...text, expect: flags.expect };
 
-    if (!flags.expect) throw new InvalidArgument("With --under, pass --expect with the exact current label.");
+    if (flags.expect) return { ...text, under: true, expect: flags.expect };
 
-    return { ...text, under: true, expect: flags.expect };
+    if (flags.replace === undefined)
+      throw new InvalidArgument(
+        "With --under, pass --expect with the exact current label, or --replace with a unique substring.",
+      );
+
+    return { ...text, under: true, replace: flags.replace };
   }
 
   if (kind === "fill") {
@@ -61,7 +66,7 @@ function actionOf(kind: EditAction["kind"], flags: Flags): EditAction {
   };
 }
 
-function readBatch(path?: string) {
+function readBatch(path: string | undefined, file: string | undefined) {
   if (!path) throw new InvalidArgument("Pass a JSON file with under and edits, or - to read stdin.");
   let batch: BatchInput;
 
@@ -76,43 +81,55 @@ function readBatch(path?: string) {
   if (extra !== undefined)
     throw new InvalidArgument(`Batch has unsupported field ${JSON.stringify(extra)}. Use only under and edits.`);
 
-  if (!batch?.under || batch.under.constructor !== String || !Array.isArray(batch.edits) || !batch.edits.length)
-    throw new InvalidArgument("Expected under and a nonempty edits array.");
+  if (!Array.isArray(batch?.edits) || !batch.edits.length)
+    throw new InvalidArgument("Expected a nonempty edits array.");
+
+  if (batch.under !== undefined && (!batch.under || batch.under.constructor !== String))
+    throw new InvalidArgument("under must be a nonempty layer id or path.");
   const seen = new Set<string>();
 
   const actions = batch.edits.map((item, index): EditAction => {
-    const field = Object.keys(item ?? {}).find((key) => !["type", "expect", "value"].includes(key));
+    const field = Object.keys(item ?? {}).find((key) => !["type", "expect", "value", "node"].includes(key));
 
     if (field !== undefined)
       throw new InvalidArgument(
-        `Edit ${index + 1} has unsupported field ${JSON.stringify(field)}. Use only type, expect and value.`,
+        `Edit ${index + 1} has unsupported field ${JSON.stringify(field)}. Use only type, expect, value and node.`,
       );
 
     if (
       item?.type !== "text" ||
       !item.expect ||
       item.expect.constructor !== String ||
-      item.value?.constructor !== String
+      item.value?.constructor !== String ||
+      (item.node !== undefined && (!item.node || item.node.constructor !== String))
     )
-      throw new InvalidArgument(`Edit ${index + 1} needs type "text", a nonempty expect and a string value.`);
+      throw new InvalidArgument(
+        `Edit ${index + 1} needs type "text", a nonempty expect, a string value and, if present, a nonempty node.`,
+      );
+
+    if (item.node !== undefined)
+      return { kind: "text", node: nodeRef(item.node, file), expect: item.expect, value: item.value };
+
+    if (batch.under === undefined)
+      throw new InvalidArgument(`Edit ${index + 1} has no node. Add under to the batch or node to the edit.`);
 
     if (seen.has(item.expect))
-      throw new InvalidArgument(`Edit ${index + 1} repeats a label. Use distinct expect values.`);
+      throw new InvalidArgument(`Edit ${index + 1} repeats a label. Use distinct expect values or a node per edit.`);
     seen.add(item.expect);
 
     return { kind: "text", under: true, expect: item.expect, value: item.value };
   });
 
-  if (batch.edits.some((e) => e.expect !== e.value && seen.has(e.value)))
+  if (batch.edits.some((e) => e.node === undefined && e.expect !== e.value && seen.has(e.value)))
     throw new InvalidArgument(
       "A replacement must not match another edit's expect value. Use separate edits for chained changes.",
     );
 
-  return { node: batch.under, actions };
+  return { node: batch.under ?? batch.edits[0].node, actions };
 }
 
 function request(kind: EditAction["kind"] | "batch", flags: Flags, path?: string) {
-  if (kind === "batch") return readBatch(path);
+  if (kind === "batch") return readBatch(path, flags.file ?? process.env.FIGDRIVER_FILE);
 
   if (chosen(!!flags.node?.length, !!flags.selection, flags.under !== undefined) !== 1)
     throw new InvalidArgument(

@@ -185,6 +185,35 @@ async function run(b: Board) {
   assert.equal((await command("inspect", "--node", scopedPath.node, "--compact")).ok, true);
   pass("resolve layer paths for inspect and edit scopes");
 
+  const twin = join(temp, "twin.json");
+  const twinIds = await command("find", "--under", "Archive", "--type", "TEXT", "--text", "Save");
+  assert(twinIds.ok && twinIds.command === "find" && twinIds.matches.length === 2);
+
+  await Bun.write(
+    twin,
+    JSON.stringify({
+      edits: twinIds.matches.map((m, i) => ({ type: "text", node: m.id, expect: "Save", value: `Save ${i}` })),
+    }),
+  );
+  const both = await command("edit", "batch", twin, "--dry-run");
+  assert(both.ok && both.command === "edit batch" && both.edits.length === 2, JSON.stringify(both));
+  assert.deepEqual(both.edits.map((e) => e.node).sort(), twinIds.matches.map((m) => m.id).sort());
+
+  const part = await command(
+    "edit",
+    "text",
+    "--under",
+    "Archive / Team",
+    "--replace",
+    "Dra",
+    "--value",
+    "Pre",
+    "--dry-run",
+  );
+
+  assert(part.ok && part.command === "edit text" && part.changes[0].after === "Preft", JSON.stringify(part));
+  pass("edit repeated labels by node in one batch and replace a substring by scope");
+
   for (const node of ["Edit trial / Teem", "999:999999"]) {
     const missing = await refuse("report a missing layer without a stack trace", /No layer/, "inspect", "--node", node);
     assert.equal(missing.code, "TARGET_NOT_FOUND");

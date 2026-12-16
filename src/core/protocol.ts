@@ -416,8 +416,9 @@ type DesignTree = {
 };
 
 export type EditAction =
-  | ({ kind: "text"; value: string; replace?: string } & (
+  | ({ kind: "text"; value: string; replace?: string; node?: string } & (
       | { under: true; expect: string }
+      | { under: true; expect?: undefined; replace: string }
       | { under?: false; expect?: string }
     ))
   | { kind: "props"; assignments: [string, string][] }

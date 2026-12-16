@@ -100,7 +100,7 @@ npx figdriver edit batch edits.json --dry-run
 npx figdriver edit batch edits.json --verify --out review-batch --json
 ```
 
-Each `expect` must match exactly one label in the original scope. Use distinct nonempty labels. A replacement cannot match another edit’s original label. The batch checks every target before writing and uses one undo step. If Figma interrupts a write, some changes may remain.
+Each `expect` must match exactly one label in the original scope. Use distinct nonempty labels. To change labels that repeat, give an edit its own `"node"` (an id or path such as `"Profile / Shipping / Link"`). Its `expect` must then equal that layer's text, and `under` becomes optional. A replacement cannot match another edit’s original label. The batch checks every target before writing and uses one undo step. If Figma interrupts a write, some changes may remain.
 
 ### Read the result
 

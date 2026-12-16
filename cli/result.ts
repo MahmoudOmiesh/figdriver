@@ -216,8 +216,9 @@ type EditStatus = Common &
 
 export type EditResult = EditStatus & EditedLayer & { command: "edit text" | "edit props" | "edit fill" };
 
-/** Input for edit batch, from a JSON file or stdin. Each expect must match one label in the original scope. */
-export type BatchInput = { under: string; edits: { type: "text"; expect: string; value: string }[] };
+/** Input for edit batch, from a JSON file or stdin. An edit with node changes that layer. Any other edit's expect
+ * must match one label under `under`. Layers are ids, links or paths. */
+export type BatchInput = { under?: string; edits: { type: "text"; expect: string; value: string; node?: string }[] };
 
 export type BatchResult = EditStatus & { command: "edit batch"; edits: EditedLayer[] };
 

@@ -164,7 +164,7 @@ test("batch input rejects ambiguous instructions and unrecognized fields before 
       [],
       [label, label],
       [label, { ...label, expect: "Join", value: "Leave" }],
-      [{ ...label, node: "1:2" }],
+      [{ ...label, node: "" }],
       [{ ...label, value: 4 }],
       [{ ...label, value: { toString: null } }],
       [{ ...label, type: "fill" }],
@@ -198,7 +198,8 @@ test("batch validation identifies unsupported keys in files and on stdin", async
   try {
     for (const [input, reason] of [
       [{ under: "1:2", edits: [edit], frame: "Settings" }, /batch.*"frame"/i],
-      [{ under: "1:2", edits: [edit, { ...edit, expect: "OK", node: "1:3" }] }, /edit 2.*"node"/i],
+      [{ under: "1:2", edits: [edit, { ...edit, expect: "OK", id: "1:3" }] }, /edit 2.*"id"/i],
+      [{ edits: [{ ...edit, node: "1:3" }, edit] }, /edit 2 has no node/i],
     ] as const) {
       const source = JSON.stringify(input);
       writeFileSync(path, source);
@@ -211,6 +212,29 @@ test("batch validation identifies unsupported keys in files and on stdin", async
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a batch may name each edit's layer instead of a shared scope", async () => {
+  const edits = [
+    { type: "text", expect: "Edit", value: "Change address", node: "Profile / Shipping / Link" },
+    { type: "text", expect: "Edit", value: "Update card", node: "1:3" },
+  ];
+
+  const run = await Bun.$`printf %s ${JSON.stringify({ edits })} | CDP_PORT=1 bun cli/main.ts edit batch - --json`
+    .quiet()
+    .nothrow();
+
+  expect(run.json()).toMatchObject({ code: "BROWSER_UNAVAILABLE", applied: false });
+
+  const foreign = JSON.stringify({
+    edits: [{ ...edits[1], node: "https://www.figma.com/design/OtherFile/x?node-id=1-3" }],
+  });
+
+  const mismatch = await Bun.$`printf %s ${foreign} | CDP_PORT=1 bun cli/main.ts edit batch - --file TargetFile --json`
+    .quiet()
+    .nothrow();
+
+  expect(mismatch.json()).toMatchObject({ code: "FILE_MISMATCH", applied: false });
 });
 
 test("piped batches check the linked file before connecting", async () => {

@@ -272,7 +272,7 @@ export const COMMANDS = {
   },
   inspect: {
     kind: "leaf",
-    args: `[(--node <layer>... | --page <name|id> | --selection) [--depth 3] [--include <sections>] [--expand-instances | (--compact | --budget-kib n) [--offset n]]] ${FILE} [--wait] [--json]`,
+    args: `[--node <layer>... | --page <name|id> | --selection] [--depth 3] [--include <sections>] [--expand-instances | (--compact | --budget-kib n) [--offset n]] ${FILE} [--wait] [--json]`,
     most: 0,
     repeatable: ["node"],
     flags: [
@@ -291,12 +291,13 @@ export const COMMANDS = {
     ],
     summary: "Read inventory or layers (use --compact)",
     details:
-      "Without a target, list pages, variables, styles and components. Use find --text to locate a label.\n" +
+      "With no flags, list pages, variables, styles and components. Layer flags without a target read the current page. Use find --text to locate a label.\n" +
       "For unfamiliar trees start with --compact (48 KiB) or --budget-kib 4. The budget takes 1–48 KiB, implies --compact and applies to result before the JSON envelope. Compact mode expands the first instance per component, uses a shared styles table and preserves textOverrides and styleDiffs. Large trees return layout-only or a section-plan. Follow section IDs or repeat the query with --offset <nextOffset>.\n" +
       "Raw trees default to depth 3. Compact trees default to 64. Raw --json has no size limit. Terminal dumps over 16 KB show a summary. Use --expand-instances for every instance. --include accepts prototype, handoff, variables, text-runs, grids, vectors or all (comma-separated).",
     examples: [
       "figdriver inspect --node 1:23 --compact --json",
-      "figdriver inspect --node 1:23 --budget-kib 4 --json",
+      "figdriver inspect --budget-kib 4 --json",
+      'figdriver inspect --node "Checkout / Summary" --budget-kib 4 --json',
       "figdriver inspect --json",
       "figdriver inspect --node 1:23 --include prototype,handoff --expand-instances",
     ],
@@ -386,9 +387,9 @@ export const COMMANDS = {
         args: `(<file.json> | -) ${EDIT_OPTIONS}`,
         most: 1,
         flags: EDIT_FLAGS,
-        summary: "Change several exact labels under one frame in a single undo step",
+        summary: "Change several exact labels in a single undo step",
         details:
-          "Read a JSON file or pass - for stdin. Each expect must match one label under the frame. Use distinct labels. All targets are checked before writes. Partial writes are possible on failure." +
+          "Read a JSON file or pass - for stdin. An edit with node changes that layer if its text equals expect. Every other expect must match one label under the batch's under. Use distinct labels. All targets are checked before writes. Partial writes are possible on failure." +
           EDIT_HELP,
         writes: EDIT_WRITE,
         inputExample: {
@@ -412,7 +413,7 @@ export const COMMANDS = {
         flags: ["node", "selection", "under", "value", "replace", "expect", ...EDIT_FLAGS],
         summary: "Replace text or a unique substring, respecting instance bindings",
         details:
-          "--expect checks the full text. If the text already reads the requested result, nothing is written and outcome is unchanged. With --under, exactly one label must match. --replace changes a unique substring. Replacements must stay within one text style. Bound labels update the owning instance. --out exports the --under root or the edited target." +
+          "--expect checks the full text. If the text already reads the requested result, nothing is written and outcome is unchanged. With --under, exactly one label must match --expect, or contain --replace when --expect is omitted. --replace changes a unique substring. Replacements must stay within one text style. Bound labels update the owning instance. --out exports the --under root or the edited target." +
           EDIT_HELP,
         writes: EDIT_WRITE,
         examples: [
@@ -702,10 +703,7 @@ function fail(command: string, message: string, details: Problem["details"] = { 
     details.next ??
     (code === "INVALID_ARGUMENT" ? (known ? `figdriver ${command} --help` : "figdriver --help") : undefined);
 
-  const applied =
-    details.applied === undefined && command.startsWith("edit ") && code === "INVALID_ARGUMENT"
-      ? false
-      : details.applied;
+  const applied = details.applied === undefined && command.startsWith("edit ") ? false : details.applied;
 
   if (process.argv.includes("--json") || command === "schema")
     emit(

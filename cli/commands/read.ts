@@ -62,18 +62,13 @@ export async function runInspect(
   say: (line: string) => void,
 ): Promise<InspectResult | void> {
   const targets = chosen(!!flags.node?.length, !!flags.selection, flags.page !== undefined);
-  const layered = targets > 0;
 
-  if (flags["budget-kib"] !== undefined && !layered)
-    throw new InvalidArgument("--budget-kib needs a layer target. Pass --node, --page, or --selection.");
-
-  if (
-    (flags.depth !== undefined || flags.include !== undefined || flags["expand-instances"] || flags.compact) &&
-    !layered
-  )
-    throw new InvalidArgument(
-      "--depth, --include, --expand-instances, and --compact describe layers. Pass them with --node, --page, or --selection.",
-    );
+  const layered =
+    targets > 0 ||
+    flags.depth !== undefined ||
+    flags.include !== undefined ||
+    !!flags["expand-instances"] ||
+    !!flags.compact;
 
   if (flags.offset !== undefined && !flags.compact)
     throw new InvalidArgument("--offset requires --compact. Use the nextOffset from a section plan.");
@@ -91,7 +86,7 @@ export async function runInspect(
     expandInstances: flags["expand-instances"] || undefined,
   };
 
-  const target: NodeTarget | null =
+  const chosenTarget: NodeTarget | null =
     flags.page !== undefined
       ? { kind: "page", page: flags.page }
       : flags.selection
@@ -104,7 +99,8 @@ export async function runInspect(
     readFileTarget(flags, flags.node ?? []),
     "inspect",
     async (s, file, current) => {
-      if (!target) return [file, current, await inspect(s, "inventory")] as const;
+      if (!layered) return [file, current, await inspect(s, "inventory")] as const;
+      const target: NodeTarget = chosenTarget ?? { kind: "page", page: current.id };
 
       if (flags.compact) {
         const resolved = await inspect(s, "compactLayers", target, depth, {

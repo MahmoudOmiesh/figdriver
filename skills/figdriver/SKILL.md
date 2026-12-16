@@ -31,6 +31,8 @@ npx figdriver edit batch - --verify --out review --json <<'JSON'
 JSON
 ```
 
+When a label repeats, give that edit `"node": "<id or path>"`, as in `{ "type": "text", "node": "Profile / Shipping / Link", "expect": "Edit", "value": "Change address" }`. `under` is optional when every edit has a node.
+
 For one label, run `npx figdriver edit text --under "Checkout" --expect 'Pay now' --value 'Place order' --verify --json`. `--expect` is the label's full current text. If it no longer matches, nothing is written (`STALE_VALUE`), so a label someone else changed is never overwritten. Preview with `--dry-run` instead of `--verify`.
 
 Read the JSON result.
@@ -44,13 +46,13 @@ Read the JSON result.
 
 When the user asks for screenshots, the `--out` directory holds `before.png` and `after.png` for that edit. Open both before starting the next edit.
 
-| Task                             | Command after `npx figdriver`                                     |
-| -------------------------------- | ----------------------------------------------------------------- |
-| Keep surrounding text styles     | `edit text --node 1:23 --replace Monthly --value Weekly --verify` |
-| Set instance properties together | `edit props --node 1:24 --set 'Label=Buy' --set 'Primary=true'`   |
-| Recolor an unbound solid fill    | `edit fill --node "Header / Logo" --color "#635bff" --verify`     |
-| Check before a fill edit         | `edit fill --node 1:25 --color "#635bff" --dry-run`               |
-| Preview variable changes         | `tokens import tokens.css --dry-run`                              |
+| Task                             | Command after `npx figdriver`                                       |
+| -------------------------------- | ------------------------------------------------------------------- |
+| Keep surrounding text styles     | `edit text --under Plans --replace Monthly --value Weekly --verify` |
+| Set instance properties together | `edit props --node 1:24 --set 'Label=Buy' --set 'Primary=true'`     |
+| Recolor an unbound solid fill    | `edit fill --node "Header / Logo" --color "#635bff" --verify`       |
+| Check before a fill edit         | `edit fill --node 1:25 --color "#635bff" --dry-run`                 |
+| Preview variable changes         | `tokens import tokens.css --dry-run`                                |
 
 For variant switches and custom edits, save `snapshot before.json` first and run `diff before.json` afterward. `verify before.json --only '<id>'` allows any change inside that subtree. Save separate snapshots for other pages in scope.
 
