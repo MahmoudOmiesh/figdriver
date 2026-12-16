@@ -13,38 +13,35 @@ Run `npx figdriver` (or `pnpm exec`, `yarn`, `bunx`). Use `npx figdriver <comman
 2. Run `export FIGDRIVER_FILE="<file URL>"` or pass `--file` to each command. Use layer URLs from the same file.
 3. Run `npx figdriver doctor --json`. Ready when `ok` is `true`, `warnings` is empty, and `capabilities.write` is `true`. Ask the user before editing if `users` is non-empty. Pass `--wait` if `writing` is non-null.
 
-## Find and inspect layers
-
-- Use `inspect` for the file inventory. To find layers, pass at least one filter to `find` (`--name`, `--type`, `--text` or `--component`). Choose at most one scope (`--page`, `--all-pages` or `--under`).
-- `find --component <name>` matches instances. For definitions, use `find --type COMPONENT,COMPONENT_SET --name <name>`.
-- Use `inspect --node <id>` for raw layers. Add `--compact` for deduplicated context within 48 KiB. If you get a `section-plan`, inspect the relevant IDs. To list more sections, repeat the original query with `--offset <nextOffset>`.
-- When generating code, reuse the repo's tokens, components and icons. Extract original fills with `export <out-dir> <id> --images`. For `filtersApplied: true`, export the composited node to preserve color grading.
-
 ## Edit and verify
 
-Find the screen with `find --type FRAME --name "Landing Page"`. Substitute its frame ID for `1:20`. Run writes to the same file **one at a time**. Quote IDs containing semicolons. Layer links must match the chosen file.
+After `doctor`, run `npx figdriver find --type FRAME --name "Landing Page" --json`. Check the page and path. If names repeat, narrow with `--page` or `--under`. Substitute the matching ID for `1:20`. Quote nested IDs containing semicolons. Run writes to a file one at a time.
+
+For several exact labels, use one batch. This also checks the page and saves both PNGs. Use a new output directory. In Bash, quote the delimiter to preserve dollar signs.
 
 ```sh
-npx figdriver edit text --under 1:20 --expect '$29/mo' --value '$59/mo' --verify --out review --json
-```
-
-For a preview, replace `--verify --out review` with `--dry-run`. Each `--expect` must match one label under the frame. If several match, choose a candidate by path and use `--node '<id>'` with `--expect`. For mixed styles, use `--replace` within one style on an unbound label.
-
-To edit several labels, save a file like this as `edits.json`. Each original label must be unique within the frame. A replacement cannot match another edit’s original label.
-
-```json
+npx figdriver edit batch - --verify --out review --json <<'JSON'
 {
   "under": "1:20",
   "edits": [
-    { "type": "text", "expect": "Join", "value": "Sign up" },
-    { "type": "text", "expect": "Buy", "value": "Order" }
+    { "type": "text", "expect": "$29/mo", "value": "$59/mo" },
+    { "type": "text", "expect": "Contact sales", "value": "Contact us" }
   ]
 }
+JSON
 ```
 
-Run `npx figdriver edit batch edits.json --verify --out review-batch --json`. Use a fresh output directory each time.
+Alternatively save the JSON and run `npx figdriver edit batch edits.json --verify --out review --json`. Each original label must be unique within the frame. A replacement cannot match another edit’s original label.
 
-- **Check.** Require `verified: true` and open both PNGs in `files`. Check clipping and alignment. Verification covers inspected fields on the target page, including component links. Add `--stable-layout` to reject even label resizing or recentering.
+For one label, preserve the full requested wording. For example, to change “On” to “Enabled for everyone” in the target frame, run
+
+```sh
+npx figdriver edit text --under 1:20 --expect 'On' --value 'Enabled for everyone' --verify --out review --json
+```
+
+For a preview, replace `--verify --out review` with `--dry-run`. If several labels match, choose a candidate by path and use `edit text --node '<id>'` with `--expect`. For mixed styles, use `--replace` within one style on an unbound label.
+
+- **Check.** Compare the returned changes with the user’s exact wording. Require `verified: true` for a clean check and open both PNGs when requested. Check clipping and alignment. Verification covers inspected fields on the target page, including component links. Add `--stable-layout` to reject even label resizing or recentering.
 - **Recover.** A failed verification leaves edits in place. Read `verification.unexpected`. If `applied` is true or null on failure, check the affected layers before retrying. Consult `code`, `next` and any `completed` operations.
 - **Other workflows.** For variant switches and custom edits, save `snapshot before.json` first and run `diff before.json` afterward. `verify before.json --only '<id>'` allows any change inside that subtree and requires at least one. Review the fields yourself. Save separate private snapshots for other pages in scope.
 
@@ -54,6 +51,12 @@ Run `npx figdriver edit batch edits.json --verify --out review-batch --json`. Us
 | Set instance properties together | `edit props --node 1:24 --set 'Price=$59' --set 'Popular=true'` |
 | Recolor an unbound solid fill    | `edit fill --selection --color "#635bff"`                       |
 | Preview variable changes         | `tokens import tokens.css --dry-run`                            |
+
+## Find and inspect layers
+
+- For known text or names, use `find --under <id> --type TEXT --limit 10` or filter by `--text`, `--name` or `--component`. Choose one scope at most (`--page`, `--all-pages` or `--under`). For definitions use `find --type COMPONENT,COMPONENT_SET --name <name>`.
+- For unfamiliar trees, start with `inspect --node <id> --budget-kib 4 --json`. The budget limits `result` to 1–48 KiB and implies `--compact`. For a `section-plan`, inspect relevant IDs or repeat the same query with `--offset <nextOffset>`. Plain `--compact` allows 48 KiB. Use raw `inspect --node <id>` only for narrow targets. Use `inspect` alone for inventory.
+- When generating code, reuse the repo's tokens, components and icons. Extract original fills with `export <out-dir> <id> --images`. For `filtersApplied: true`, export the composited node to preserve color grading.
 
 Use the exact `Name#id` from `find` if property names collide. For custom edits with `eval`, read [recipes](references/recipes.md) and [Figma API notes](references/figma-api.md). Before large edits, save a restore point with `npx figdriver eval -e 'figma.saveVersionHistoryAsync("Before figdriver")'`.
 

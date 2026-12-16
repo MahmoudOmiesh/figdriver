@@ -210,6 +210,9 @@ type EditStatus = Common &
 
 export type EditResult = EditStatus & EditedLayer & { command: "edit text" | "edit props" | "edit fill" };
 
+/** Input for edit batch, from a JSON file or stdin. Each expect must match one label in the original scope. */
+export type BatchInput = { under: string; edits: { type: "text"; expect: string; value: string }[] };
+
 export type BatchResult = EditStatus & { command: "edit batch"; edits: EditedLayer[] };
 
 type PreviewValue = string | [number, number] | null;
@@ -242,7 +245,7 @@ export type ComparisonResult = Common &
 
 export type EvalResult = Common & InFile & { command: "eval"; pageSource: "flag" | "current"; result: unknown };
 
-/** `result` is the file's inventory, the layers named with `--node`/`--page`/`--selection`, or a `CompactInspect` with `--compact`. */
+/** `result` is the file's inventory, the layers named with `--node`/`--page`/`--selection`, or a `CompactInspect` with `--compact` or `--budget-kib`. The budget applies to the serialized result before the envelope. */
 export type InspectResult = Common & InFile & { command: "inspect"; result: Inventory | Layer[] | CompactInspect };
 
 /** `total` counts every match; `matches` holds the first `--limit` of them, and `truncated` says whether that left any out. */
@@ -327,6 +330,7 @@ export type SchemaResult = Common & {
     details?: string;
     writes?: string;
     examples?: readonly string[];
+    inputExample?: BatchInput;
     flags?: Record<string, SchemaFlag>;
   }[];
 };

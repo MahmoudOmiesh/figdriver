@@ -55,6 +55,7 @@ export async function runInspect(
     include?: string;
     "expand-instances"?: boolean;
     compact?: boolean;
+    "budget-kib"?: string;
     offset?: string;
     json?: boolean;
   },
@@ -62,6 +63,9 @@ export async function runInspect(
 ): Promise<InspectResult | void> {
   const targets = chosen(!!flags.node?.length, !!flags.selection, flags.page !== undefined);
   const layered = targets > 0;
+
+  if (flags["budget-kib"] !== undefined && !layered)
+    throw new InvalidArgument("--budget-kib needs a layer target. Pass --node, --page, or --selection.");
 
   if (
     (flags.depth !== undefined || flags.include !== undefined || flags["expand-instances"] || flags.compact) &&
@@ -75,9 +79,7 @@ export async function runInspect(
     throw new InvalidArgument("--offset requires --compact. Use the nextOffset from a section plan.");
 
   if (flags.compact && flags["expand-instances"])
-    throw new InvalidArgument(
-      "Pass either --compact (expands each component's first instance and deduplicates repeats) or --expand-instances, not both.",
-    );
+    throw new InvalidArgument("Pass either --compact (also implied by --budget-kib) or --expand-instances, not both.");
 
   if (targets > 1) throw new InvalidArgument("Pass at most one of --node, --page, or --selection.");
 
@@ -107,6 +109,7 @@ export async function runInspect(
       if (flags.compact) {
         const resolved = await inspect(s, "compactLayers", target, depth, {
           ...options,
+          budgetBytes: flags["budget-kib"] === undefined ? undefined : Number(flags["budget-kib"]) * 1024,
           offset: Number(flags.offset ?? 0),
         });
 

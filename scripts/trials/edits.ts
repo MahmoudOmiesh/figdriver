@@ -46,6 +46,91 @@ async function refuse(name: string, reason: RegExp, ...args: string[]) {
   return result;
 }
 
+async function inspectArchive(b: Board) {
+  const query = ["inspect", "--node", b.archive];
+  const full = await command(...query, "--compact");
+  assert(full.ok && full.command === "inspect" && "nodes" in full.result);
+  const ids: string[] = [];
+  let offset = 0;
+
+  do {
+    const page = await command(...query, "--budget-kib", "1", "--offset", String(offset));
+    assert(page.ok && page.command === "inspect" && "sections" in page.result && page.result.sections?.length);
+    assert(Buffer.byteLength(JSON.stringify(page.result)) <= 1024);
+    ids.push(...page.result.sections.map((s) => s.id));
+
+    if (page.result.nextOffset === undefined) break;
+    assert(page.result.nextOffset > offset);
+    offset = page.result.nextOffset;
+  } while (offset < b.folders.length);
+
+  assert(offset > 0);
+  assert.deepEqual(ids, b.folders);
+  pass("page through multilingual sections at 1 KiB without dropping or duplicating ids");
+}
+
+async function recoverBatch(b: Board) {
+  const forms = await command("find", "--type", "FRAME", "--name", "Form", "--under", b.archive);
+  assert(forms.ok && forms.command === "find");
+  assert.deepEqual(
+    forms.matches.map((m) => m.id),
+    b.forms,
+  );
+  const team = forms.matches.find((m) => m.path.endsWith("Team / Form"));
+  assert(team);
+
+  const request = {
+    under: team.id,
+    edits: [
+      { type: "text", expect: "Save", value: "Done" },
+      { type: "text", expect: "Draft", value: "Published" },
+    ],
+  };
+
+  const batch = JSON.stringify(request);
+
+  const preview = await Bun.$`printf %s ${batch} | bun cli/main.ts edit batch - --dry-run --json`.quiet();
+  const plan: Result = preview.json();
+  assert(plan.ok && plan.command === "edit batch" && !plan.applied && plan.edits.length === 2);
+
+  const interrupted = await command(
+    "eval",
+    "-e",
+    `
+    const label = await figma.getNodeByIdAsync("${plan.edits[1].node}");
+    await figma.loadFontAsync(label.fontName);
+    label.characters = "Edited by Sam";
+    throw new Error("trial interruption");
+  `,
+  );
+
+  assert(!interrupted.ok && "error" in interrupted && interrupted.error.includes("trial interruption"));
+  const doctor = await command("doctor");
+  assert(doctor.ok && doctor.command === "doctor" && !doctor.writing);
+  const stale = await Bun.$`printf %s ${batch} | bun cli/main.ts edit batch - --verify --json`.quiet().nothrow();
+  const failure: ErrorResult = stale.json();
+  assert(stale.exitCode === 1 && failure.code === "TARGET_NOT_FOUND" && failure.applied === false);
+  const labels = await command("find", "--under", b.archive, "--type", "TEXT");
+  assert(labels.ok && labels.command === "find");
+  assert.deepEqual(
+    labels.matches.map((m) => m.text),
+    ["Save", "Draft", "Save", "Edited by Sam"],
+  );
+  pass("reject a stale piped batch after an interrupted write, preserving both same-named forms");
+
+  const remaining = JSON.stringify({ under: team.id, edits: request.edits.slice(0, 1) });
+  const applied = await Bun.$`printf %s ${remaining} | bun cli/main.ts edit batch - --verify --json`.quiet();
+  const result: Result = applied.json();
+  assert(result.ok && result.command === "edit batch" && result.verified && result.applied);
+  const after = await command("find", "--under", b.archive, "--type", "TEXT");
+  assert(after.ok && after.command === "find");
+  assert.deepEqual(
+    after.matches.map((m) => m.text),
+    ["Save", "Draft", "Done", "Edited by Sam"],
+  );
+  pass("apply just the remaining safe edit to the intended form via stdin");
+}
+
 async function run(b: Board) {
   const text = ["edit", "text", "--node", b.label];
   const price = [...text, "--value", "$59"];
@@ -325,7 +410,9 @@ try {
   const b = result.result as Board;
 
   try {
+    await inspectArchive(b);
     await run(b);
+    await recoverBatch(b);
   } finally {
     const cleanup = await command(
       "eval",

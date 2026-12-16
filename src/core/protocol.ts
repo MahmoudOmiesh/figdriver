@@ -390,6 +390,8 @@ export type ExportedNodes = { page?: PageSummary; shots: ScreenShot[] };
 
 export type TargetedLayers = { page?: PageSummary; layers: Layer[] };
 
+export type CompactOptions = InspectOptions & { offset?: number; budgetBytes?: number };
+
 export type TargetedCompact = { page?: PageSummary; compact: CompactInspect };
 
 export type SectionShot = {
@@ -470,11 +472,7 @@ export type InspectApi = {
   collections(): Promise<Collection[]>;
   inventory(): Promise<Inventory>;
   layers(target: NodeTarget, depth: number, options?: InspectOptions): Promise<TargetedLayers>;
-  compactLayers(
-    target: NodeTarget,
-    depth: number,
-    options?: InspectOptions & { offset?: number },
-  ): Promise<TargetedCompact>;
+  compactLayers(target: NodeTarget, depth: number, options?: CompactOptions): Promise<TargetedCompact>;
   find(query: FindQuery): Promise<FindResults>;
   importTokens(plan: TokenImportPlan): Promise<TokenImportSummary>;
 };

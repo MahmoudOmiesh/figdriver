@@ -1404,3 +1404,21 @@ describe("parity verdicts", () => {
     expect(screenFiles("out", [{ name: "Cover", id: "1:2" }], "svg")).toEqual(["out/cover.svg"]);
   });
 });
+
+test("a custom inspection budget selects compact output and validates the range before connecting", async () => {
+  for (const budget of ["0", "1.5", "49", "2KiB"]) {
+    const run = await Bun.$`CDP_PORT=1 bun cli/main.ts inspect --node 1:2 --budget-kib ${budget} --json`
+      .quiet()
+      .nothrow();
+
+    expect(run.json()).toMatchObject({ code: "INVALID_ARGUMENT", error: expect.stringMatching(/1.*48/) });
+  }
+
+  for (const args of [["--expand-instances"], ["--offset", "1"]]) {
+    const run = await Bun.$`CDP_PORT=1 bun cli/main.ts inspect --node 1:2 --budget-kib 1 ${args} --json`
+      .quiet()
+      .nothrow();
+
+    expect(run.json().code).toBe(args[0] === "--offset" ? "BROWSER_UNAVAILABLE" : "INVALID_ARGUMENT");
+  }
+});

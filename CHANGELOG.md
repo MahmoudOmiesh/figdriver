@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Limit compact inspection to 1–48 KiB of result data with `inspect --budget-kib 4`. Continue section lists with `--offset`. Existing raw and compact defaults are unchanged.
+- Pipe JSON to `edit batch -` or use a file. `schema edit batch` now includes an editable `inputExample`. Invalid batches identify the unsupported field and its edit number when applicable.
+
 ## 0.9.0
 
 - Check text, instance properties and solid fills with `edit … --verify`. The check compares the target page with the requested result and reports unexpected changes, including changes inside the same instance. Use `--stable-layout` for strict geometry and `--out <new-dir>` for before and after PNGs.

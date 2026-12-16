@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, rmdirSync, writeFileSync } from "n
 import { dirname, join } from "node:path";
 import type { EditAction, EditedLayer, EditReport, NodeTarget } from "../../src/core/protocol";
 import { messageOf } from "../../src/core/snapshot";
-import type { BatchResult, EditResult } from "../result";
+import type { BatchInput, BatchResult, EditResult } from "../result";
 import { withWriteInspect, type CommonFlags } from "../session";
 import { chosen, InvalidArgument, Problem } from "../shared";
 import { nodeInFile, readFileTarget } from "../target";
@@ -62,32 +62,37 @@ function actionOf(kind: EditAction["kind"], flags: Flags): EditAction {
 }
 
 function readBatch(path?: string) {
-  if (!path) throw new InvalidArgument("Pass a JSON file with under and edits.");
-  let batch: { under: string; edits: { type: string; expect: string; value: string }[] };
+  if (!path) throw new InvalidArgument("Pass a JSON file with under and edits, or - to read stdin.");
+  let batch: BatchInput;
 
   try {
-    batch = JSON.parse(readFileSync(path, "utf8"));
+    batch = JSON.parse(readFileSync(path === "-" ? 0 : path, "utf8"));
   } catch (e) {
-    throw new InvalidArgument(`Cannot read batch ${path}. ${messageOf(e)}`);
+    throw new InvalidArgument(`Cannot read batch from ${path === "-" ? "stdin" : path}. ${messageOf(e)}`);
   }
 
-  if (
-    !batch?.under ||
-    batch.under?.constructor !== String ||
-    !Array.isArray(batch.edits) ||
-    !batch.edits.length ||
-    Object.keys(batch).some((k) => !["under", "edits"].includes(k))
-  )
+  const extra = Object.keys(batch ?? {}).find((key) => key !== "under" && key !== "edits");
+
+  if (extra !== undefined)
+    throw new InvalidArgument(`Batch has unsupported field ${JSON.stringify(extra)}. Use only under and edits.`);
+
+  if (!batch?.under || batch.under.constructor !== String || !Array.isArray(batch.edits) || !batch.edits.length)
     throw new InvalidArgument("Expected under and a nonempty edits array.");
   const seen = new Set<string>();
 
   const actions = batch.edits.map((item, index): EditAction => {
+    const field = Object.keys(item ?? {}).find((key) => !["type", "expect", "value"].includes(key));
+
+    if (field !== undefined)
+      throw new InvalidArgument(
+        `Edit ${index + 1} has unsupported field ${JSON.stringify(field)}. Use only type, expect and value.`,
+      );
+
     if (
       item?.type !== "text" ||
       !item.expect ||
-      item.expect?.constructor !== String ||
-      item.value?.constructor !== String ||
-      Object.keys(item).some((k) => !["type", "expect", "value"].includes(k))
+      item.expect.constructor !== String ||
+      item.value?.constructor !== String
     )
       throw new InvalidArgument(`Edit ${index + 1} needs type "text", a nonempty expect and a string value.`);
 

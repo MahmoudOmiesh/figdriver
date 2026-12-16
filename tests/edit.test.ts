@@ -185,3 +185,51 @@ test("repeating a scope, file or value cannot silently redirect a write", async 
     expect(run.json()).toMatchObject({ command: "edit text", code: "INVALID_ARGUMENT", applied: false });
   }
 });
+
+test("batch validation identifies unsupported keys in files and on stdin", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "fd-edit-invalid-"));
+  const path = join(dir, "edits.json");
+  const edit = { type: "text", expect: "Save", value: "Done" };
+
+  try {
+    for (const [input, reason] of [
+      [{ under: "1:2", edits: [edit], frame: "Settings" }, /batch.*"frame"/i],
+      [{ under: "1:2", edits: [edit, { ...edit, expect: "OK", node: "1:3" }] }, /edit 2.*"node"/i],
+    ] as const) {
+      const source = JSON.stringify(input);
+      writeFileSync(path, source);
+      const file = await Bun.$`CDP_PORT=1 bun cli/main.ts edit batch ${path} --json`.quiet().nothrow();
+      const piped = await Bun.$`printf %s ${source} | CDP_PORT=1 bun cli/main.ts edit batch - --json`.quiet().nothrow();
+      expect(file.json().error).toMatch(reason);
+      expect(piped.json()).toEqual(file.json());
+      expect(piped.json()).toMatchObject({ applied: false, code: "INVALID_ARGUMENT" });
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("piped batches check the linked file before connecting", async () => {
+  const input = JSON.stringify({
+    under: "https://www.figma.com/design/OtherFile/name?node-id=1-2",
+    edits: [{ type: "text", expect: "$29/mo", value: "$59/mo" }],
+  });
+
+  const run = await Bun.$`printf %s ${input} | CDP_PORT=1 bun cli/main.ts edit batch - --file TargetFile --json`
+    .quiet()
+    .nothrow();
+
+  expect(run.json()).toMatchObject({ code: "FILE_MISMATCH", applied: false });
+});
+
+test("the batch schema supplies an editable example that passes input validation offline", async () => {
+  const schema = (await Bun.$`bun cli/main.ts schema edit batch`.quiet()).json();
+  const input = JSON.stringify(schema.commands[0].inputExample);
+  expect(input).toBeDefined();
+
+  const run = await Bun.$`printf %s ${input} | CDP_PORT=1 bun cli/main.ts edit batch - --dry-run --json`
+    .quiet()
+    .nothrow();
+
+  expect(run.json()).toMatchObject({ code: "BROWSER_UNAVAILABLE", applied: false });
+});

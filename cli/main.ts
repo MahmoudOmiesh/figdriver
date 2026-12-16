@@ -27,7 +27,7 @@ import { runFind, runInspect, runTree } from "./commands/read";
 import { runSchema } from "./commands/schema";
 import { runTokensExport, runTokensImport } from "./commands/tokens";
 import { runAuditPage, runExport, runNodeParityCommand } from "./commands/verify";
-import type { ErrorResult, Result, SchemaResult, VersionResult } from "./result";
+import type { BatchInput, ErrorResult, Result, SchemaResult, VersionResult } from "./result";
 import { Problem } from "./shared";
 
 const VERSION: string = JSON.parse(readFileSync(resolve(import.meta.dirname, "../package.json"), "utf8")).version;
@@ -60,6 +60,7 @@ const OPTIONS = {
   include: { type: "string" },
   "expand-instances": { type: "boolean" },
   compact: { type: "boolean" },
+  "budget-kib": { type: "string" },
   offset: { type: "string" },
   images: { type: "boolean" },
   collection: { type: "string" },
@@ -94,6 +95,7 @@ const percentage: readonly [string, (v: string) => boolean] = [
 const VALUES: ReadonlyMap<
   | "depth"
   | "offset"
+  | "budget-kib"
   | "limit"
   | "scale"
   | "timeout"
@@ -105,6 +107,7 @@ const VALUES: ReadonlyMap<
   readonly [string, (value: string) => boolean]
 > = new Map([
   ["depth", ["a whole number, such as 3", (v) => /^\d+$/.test(v)]],
+  ["budget-kib", ["a whole number from 1 to 48", (v) => /^[1-9]\d*$/.test(v) && Number(v) <= 48]],
   ["offset", ["a whole number, such as 100", (v) => /^\d+$/.test(v) && Number.isSafeInteger(Number(v))]],
   ["limit", ["a whole number above 0, such as 50", (v) => /^[1-9]\d*$/.test(v)]],
   ["scale", ["a number above 0, such as 2", (v) => Number(v) > 0 && Number.isFinite(Number(v))]],
@@ -138,6 +141,7 @@ type LeafCommand = {
   details: string;
   writes?: string;
   examples?: readonly string[];
+  inputExample?: BatchInput;
   run(args: string[], ctx: Context): Promise<Result | void>;
 };
 
@@ -152,6 +156,7 @@ export type CommandEntry = LeafCommand | GroupCommand;
 
 const FILE = "[--file <url|key>]";
 const EDIT_OPTIONS = `[--dry-run | --verify [--stable-layout] [--out <new-dir>]] ${FILE} [--wait] [--json]`;
+
 const EDIT_FLAGS = ["dry-run", "verify", "stable-layout", "out", "file", "wait", "json"] as const;
 
 const EDIT_HELP =
@@ -167,8 +172,8 @@ export const COMMANDS = {
     flags: ["json"],
     summary: "Discover commands and their flags as JSON",
     details:
-      "Print a compact command index or the usage, flags and examples for a command or group. Works offline. Output is always JSON.",
-    examples: ["figdriver schema", "figdriver schema edit text"],
+      "Print a compact command index or the usage, flags and examples for a command or group. schema edit batch includes inputExample. Works offline. Output is always JSON.",
+    examples: ["figdriver schema", "figdriver schema edit text", "figdriver schema edit batch"],
     run: async (args): Promise<SchemaResult> => runSchema(args, COMMANDS, OPTIONS, VERSION),
   },
   browser: {
@@ -267,7 +272,7 @@ export const COMMANDS = {
   },
   inspect: {
     kind: "leaf",
-    args: `[(--node <id>... | --page <name|id> | --selection) [--depth 3] [--include <sections>] [--expand-instances | --compact [--offset n]]] ${FILE} [--wait] [--json]`,
+    args: `[(--node <id>... | --page <name|id> | --selection) [--depth 3] [--include <sections>] [--expand-instances | (--compact | --budget-kib n) [--offset n]]] ${FILE} [--wait] [--json]`,
     most: 0,
     repeatable: ["node"],
     flags: [
@@ -278,21 +283,21 @@ export const COMMANDS = {
       "include",
       "expand-instances",
       "compact",
+      "budget-kib",
       "offset",
       "file",
       "wait",
       "json",
     ],
-    summary: "Read file inventory or narrow layer subtree details",
+    summary: "Read inventory or layers (use --compact)",
     details:
-      "With no target flags: prints the file inventory (pages, prototype flows, variable collections with modes and codeSyntax, styles, and components with property definitions). " +
-      "With --node (repeatable), --page, or --selection: prints layer trees up to --depth levels deep, including gradient CSS angles, image scaleMode/crop transforms, component docs/propertyDefinitions, Display P3 profile, and visible text overrides on collapsed instances. " +
-      "--compact optimizes for Figma-to-code: it expands each component's first instance once and deduplicates later repeats (preserving textOverrides and styleDiffs), deduplicates repeated fills/strokes/effects/fonts into a content-hashed `styles` table, and degrades over-budget trees to `layout-only` or a drillable `section-plan`. Compact results fit 48 KiB. When nextOffset is present, repeat with --offset <nextOffset> for more sections. " +
-      "--expand-instances expands every instance, and --include adds prototype, handoff, variables, text-runs, grids, vectors, or all (comma-separated). " +
-      "Use `find` first to locate specific node ids on large pages; terminal tree dumps above 16 KB without --compact print a section summary unless --json is passed. To export variables as CSS/Tailwind/DTCG, use `figdriver tokens export`.",
+      "Without a target, list pages, variables, styles and components. Use find --text to locate a label.\n" +
+      "For unfamiliar trees start with --compact (48 KiB) or --budget-kib 4. The budget takes 1–48 KiB, implies --compact and applies to result before the JSON envelope. Compact mode expands the first instance per component, uses a shared styles table and preserves textOverrides and styleDiffs. Large trees return layout-only or a section-plan. Follow section IDs or repeat the query with --offset <nextOffset>.\n" +
+      "Raw trees default to depth 3. Compact trees default to 64. Raw --json has no size limit. Terminal dumps over 16 KB show a summary. Use --expand-instances for every instance. --include accepts prototype, handoff, variables, text-runs, grids, vectors or all (comma-separated).",
     examples: [
-      "figdriver inspect --json",
       "figdriver inspect --node 1:23 --compact --json",
+      "figdriver inspect --node 1:23 --budget-kib 4 --json",
+      "figdriver inspect --json",
       "figdriver inspect --node 1:23 --include prototype,handoff --expand-instances",
     ],
     run: (_, { flags, say }) => runInspect(flags, say),
@@ -378,16 +383,24 @@ export const COMMANDS = {
     subcommands: {
       batch: {
         kind: "leaf",
-        args: `<file.json> ${EDIT_OPTIONS}`,
+        args: `(<file.json> | -) ${EDIT_OPTIONS}`,
         most: 1,
         flags: EDIT_FLAGS,
         summary: "Change several exact labels under one frame in a single undo step",
         details:
-          'Use {"under":"1:20","edits":[{"type":"text","expect":"Join","value":"Sign up"}]}. Each old label must match once in the original frame. All targets are checked before writes. Partial writes are possible on failure.' +
+          "Read a JSON file or pass - for stdin. Each expect must match one label under the frame. Use distinct labels. All targets are checked before writes. Partial writes are possible on failure." +
           EDIT_HELP,
         writes: EDIT_WRITE,
+        inputExample: {
+          under: "1:20",
+          edits: [
+            { type: "text", expect: "Join", value: "Sign up" },
+            { type: "text", expect: "Buy", value: "Order" },
+          ],
+        },
         examples: [
           "figdriver edit batch edits.json --dry-run",
+          "figdriver edit batch - --verify --out review --json < edits.json",
           "figdriver edit batch edits.json --verify --out review --json",
         ],
         run: ([path], { flags, say }) => runEdit("batch", flags, say, path),
@@ -623,6 +636,8 @@ const ROOT_SECTIONS: readonly (readonly [string, readonly (keyof typeof COMMANDS
 function formatLeaf(fullName: string, leaf: LeafCommand) {
   const lines = [`Usage: figdriver ${fullName}${leaf.args ? ` ${leaf.args}` : ""}`, "", leaf.details];
 
+  if (leaf.inputExample) lines.push("", JSON.stringify(leaf.inputExample, null, 2));
+
   if (leaf.writes) lines.push("", leaf.writes);
 
   if (leaf.examples?.length) {
@@ -784,6 +799,8 @@ async function main() {
 
     if (value !== undefined && !valid(value)) fail(fullName, `--${flag} takes ${form}, not "${value}".`);
   }
+
+  if (values["budget-kib"] !== undefined) values.compact = true;
 
   const say = (line: string) => {
     if (values.json) console.error(line);

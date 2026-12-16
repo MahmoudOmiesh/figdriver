@@ -31,7 +31,14 @@ export function runSchema(
         flags[flag] = { type, short, multiple: leaf.repeatable?.some((f) => f === flag) || undefined };
       }
 
-      commands.push({ ...item, details: leaf.details, examples: leaf.examples, writes: leaf.writes, flags });
+      commands.push({
+        ...item,
+        details: leaf.details,
+        examples: leaf.examples,
+        inputExample: leaf.inputExample,
+        writes: leaf.writes,
+        flags,
+      });
     }
   }
 

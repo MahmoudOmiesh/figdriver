@@ -9,6 +9,7 @@ import {
 import type {
   Collection,
   ColorProfile,
+  CompactOptions,
   ComponentPropertyDef,
   EffectSummary,
   FindMatch,
@@ -811,11 +812,18 @@ export function layers(target: NodeTarget, depth: number, options: InspectOption
 export async function compactLayers(
   target: NodeTarget,
   depth: number,
-  options: InspectOptions & { offset?: number } = {},
+  options: CompactOptions = {},
 ): Promise<TargetedCompact> {
   const { page, layers: raw } = await walkLayers(target, depth, options, true);
 
-  return { page, compact: compactInspect(raw, { colorProfile: documentColorProfile(), offset: options.offset }) };
+  return {
+    page,
+    compact: compactInspect(raw, {
+      colorProfile: documentColorProfile(),
+      offset: options.offset,
+      budgetBytes: options.budgetBytes,
+    }),
+  };
 }
 
 const textOf = (n: BaseNode) =>

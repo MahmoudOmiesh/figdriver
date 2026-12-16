@@ -19,7 +19,7 @@ npx skills add MahmoudOmiesh/figdriver
 
 Then give your agent the file URL and a specific change.
 
-> Use figdriver on <file URL>. On the Landing Page screen, change the Pro price from $29/mo to $59/mo. Keep the card linked to its component. Verify the rest of the page stayed unchanged and check the exported screen.
+> Use figdriver on <file URL>. On the Landing Page screen, change the Pro price from “$29/mo” to “$59/mo”. Keep the card linked to its component. Verify the rest of the page stayed unchanged and check the exported screen.
 
 ## Quick start
 
@@ -32,7 +32,7 @@ npx figdriver doctor
 npx figdriver find --type FRAME --name "Landing Page"
 ```
 
-Use the frame ID from `find` in place of `1:20`. The first command previews the edit. The second applies it and checks the whole page.
+Check the page and path in `find` and use the matching frame ID in place of `1:20`. The first command previews the edit. The second applies it and checks the whole page.
 
 ```bash
 npx figdriver edit text --under 1:20 --expect '$29/mo' --value '$59/mo' --dry-run
@@ -43,7 +43,7 @@ Open `review/before.png` and `review/after.png` to check clipping and alignment.
 
 ## Commands
 
-Run `npx figdriver <command> --help` for examples. For machine-readable usage, run `npx figdriver schema` to list commands or `npx figdriver schema edit text` to see flags for one command.
+Run `npx figdriver <command> --help` for examples. For machine-readable usage, run `npx figdriver schema` to list commands or `npx figdriver schema edit text` to see flags for one command. `npx figdriver schema edit batch` includes a ready-to-edit JSON object in `commands[0].inputExample`.
 
 - Pass each value flag once unless the schema marks it `multiple`. Only `inspect` and `export` accept repeated `--node` flags.
 - Layer links must match `--file` or `FIGDRIVER_FILE`. A read can also select an open file from the layer link alone.
@@ -79,9 +79,10 @@ npx figdriver edit fill --selection --color "#635bff"
 
 ### Change several labels together
 
-This example starts from the original screen, before the price change above. Save it as `edits.json` with your frame ID in `under`.
+After `doctor` and `find`, one batch can edit the labels, check the whole page and save the before and after images. Start with the original screen and substitute your frame ID for `1:20`. The quoted delimiter keeps dollar signs literal in Bash.
 
-```json
+```bash
+npx figdriver edit batch - --verify --out review-batch --json <<'JSON'
 {
   "under": "1:20",
   "edits": [
@@ -89,7 +90,10 @@ This example starts from the original screen, before the price change above. Sav
     { "type": "text", "expect": "Contact sales", "value": "Contact us" }
   ]
 }
+JSON
 ```
+
+You can also save the JSON as `edits.json` and preview before applying. Both forms accept the same input and run the same checks. Use a new review directory each time.
 
 ```bash
 npx figdriver edit batch edits.json --dry-run
@@ -137,7 +141,14 @@ The importer uses the captured font family when available and falls back to Inte
 
 ## Inspect large files and compare images
 
-- `inspect --compact` returns up to 48 KiB before the JSON envelope. For a `section-plan`, inspect the relevant IDs or repeat the query with `--offset <nextOffset>`. Use `--include prototype` to see nested actions in `conditionalBlocks`.
+Use `find --under 1:20 --type TEXT --limit 10` for labels. For an unfamiliar tree, start with a compact inspection.
+
+```bash
+npx figdriver inspect --node 1:20 --budget-kib 4 --json
+```
+
+- `--budget-kib` implies `--compact` and takes an integer from 1 to 48. The cap applies to the UTF-8 JSON in `result`. File and page metadata add a little more. Plain `--compact` keeps its 48 KiB limit. Raw `--json` without either flag can return the entire requested tree.
+- A `layout-only` result omits appearance. For a `section-plan`, inspect an individual ID or repeat the same query and budget with `--offset <nextOffset>`. Use `--include prototype` to see nested actions in `conditionalBlocks`.
 - `parity` and `import parity` accept percentage limits. For example, `--max-mismatch 2 --max-local-mismatch 50` allows up to 2% overall and 50% in the worst 32×32 area. JSON mismatch values are fractions, so `0.02` means 2%. Without limits, success means the comparison ran. Open the PNGs listed in `files` to check the result.
 
 ## Contributing
