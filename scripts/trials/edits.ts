@@ -243,6 +243,16 @@ async function run(b: Board) {
     assert(missing.next);
   }
 
+  const compact = await refuse(
+    "suggest layers for a misspelled compact path",
+    /No layer/,
+    "inspect",
+    "--node",
+    "Archive/Tea",
+  );
+
+  assert(compact.candidates?.some((c) => c.path.endsWith("Team")) && compact.next?.includes('"tea"'));
+
   const preview = await command(...price, "--dry-run");
   assert(preview.ok && preview.command === "edit text" && preview.target === b.card && !preview.applied);
   pass("preview a nested label");
@@ -476,6 +486,27 @@ async function run(b: Board) {
   assert(values.ok && values.command === "eval");
   assert.deepEqual(values.result, ["$90", "New heading"]);
   pass("apply a bound and an unbound edit together and read both back");
+
+  const rescoped = await refuse(
+    "refuse a scoped replay and name the label that already reads the result",
+    /Edit 1: Found 0 exact matches.*reads "\$90"\. If you made this edit before, it is done/,
+    "edit",
+    "batch",
+    batch,
+    "--verify",
+  );
+
+  assert(rescoped.code === "TARGET_NOT_FOUND" && rescoped.candidates?.[0]?.id === b.label, JSON.stringify(rescoped));
+
+  await Bun.write(
+    batch,
+    JSON.stringify({
+      edits: [
+        { type: "text", node: b.label, expect: "A much longer price label than before", value: "$90" },
+        { type: "text", node: b.note, expect: "Details", value: "New heading" },
+      ],
+    }),
+  );
   const replay = await command("edit", "batch", batch, "--verify");
   assert(
     replay.ok &&
@@ -489,7 +520,7 @@ async function run(b: Board) {
     replay.edits.map((e) => e.changes.length),
     [0, 0],
   );
-  pass("replay an applied batch as unchanged without writing");
+  pass("replay a batch that names its layers as unchanged without writing");
   await check("clear an automatically named label", "edit", "text", "--node", b.note, "--value", "", "--verify");
   await check(
     "refill an empty label with a multiline value",

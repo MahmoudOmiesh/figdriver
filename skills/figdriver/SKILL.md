@@ -37,7 +37,7 @@ For one label, run `npx figdriver edit text --under "Checkout" --expect 'Pay now
 
 Read the JSON result.
 
-- `ok: true` and `verified: true` mean the page matches the request. `outcome` is `applied`, or `unchanged` when the text was already right. Re-running a finished edit is safe.
+- `ok: true` and `verified: true` mean the page matches the request. `outcome` is `applied`, or `unchanged` when the text was already right. Re-running a finished edit that names its layer (`--node` or batch `node`) is safe. A scoped retry returns `TARGET_NOT_FOUND` and names the label that already reads the result. If you made that edit, it is done.
 - `verification.reflow` lists layers auto layout moved or resized because a label changed length, such as a parent chip growing. They pass. Report them when asked about movement.
 - `VERIFICATION_FAILED` (exit 1) means the edit stayed applied but something else changed. Read `verification.unexpected` and report it. Do not undo or retry.
 - `AMBIGUOUS_TARGET` or `TARGET_NOT_FOUND` lists `candidates` with ids and paths. Pick one and retry with its id or a longer path.

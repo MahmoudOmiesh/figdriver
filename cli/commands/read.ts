@@ -78,7 +78,8 @@ export async function runInspect(
 
   if (targets > 1) throw new InvalidArgument("Pass at most one of --node, --page, or --selection.");
 
-  const nodeIds = flags.node?.map((n) => nodeRef(n)) ?? [];
+  const source = readFileTarget(flags, flags.node ?? []);
+  const nodeIds = flags.node?.map((n) => nodeRef(n, source.file)) ?? [];
   const depth = flags.depth === undefined ? (flags.compact ? COMPACT_DEFAULT_DEPTH : 3) : Number(flags.depth);
 
   const options = {
@@ -95,28 +96,24 @@ export async function runInspect(
           ? { kind: "nodes", refs: nodeIds }
           : null;
 
-  const [file, page, result] = await withFigma(
-    readFileTarget(flags, flags.node ?? []),
-    "inspect",
-    async (s, file, current) => {
-      if (!layered) return [file, current, await inspect(s, "inventory")] as const;
-      const target: NodeTarget = chosenTarget ?? { kind: "page", page: current.id };
+  const [file, page, result] = await withFigma(source, "inspect", async (s, file, current) => {
+    if (!layered) return [file, current, await inspect(s, "inventory")] as const;
+    const target: NodeTarget = chosenTarget ?? { kind: "page", page: current.id };
 
-      if (flags.compact) {
-        const resolved = await inspect(s, "compactLayers", target, depth, {
-          ...options,
-          budgetBytes: flags["budget-kib"] === undefined ? undefined : Number(flags["budget-kib"]) * 1024,
-          offset: Number(flags.offset ?? 0),
-        });
+    if (flags.compact) {
+      const resolved = await inspect(s, "compactLayers", target, depth, {
+        ...options,
+        budgetBytes: flags["budget-kib"] === undefined ? undefined : Number(flags["budget-kib"]) * 1024,
+        offset: Number(flags.offset ?? 0),
+      });
 
-        return [file, resolved.page ?? current, resolved.compact] as const;
-      }
+      return [file, resolved.page ?? current, resolved.compact] as const;
+    }
 
-      const resolved = await inspect(s, "layers", target, depth, options);
+    const resolved = await inspect(s, "layers", target, depth, options);
 
-      return [file, resolved.page ?? current, resolved.layers] as const;
-    },
-  );
+    return [file, resolved.page ?? current, resolved.layers] as const;
+  });
 
   if (!flags.json) {
     if (flags.compact) return say(JSON.stringify(result));
@@ -151,9 +148,11 @@ export async function runFind(
   if (chosen(flags.under !== undefined, flags.page !== undefined, !!flags["all-pages"]) > 1)
     throw new InvalidArgument("Pass at most one scope: --page, --all-pages, or --under.");
 
+  const source = readFileTarget(flags, flags.under ? [flags.under] : []);
+
   const query: FindQuery = {
     page: flags["all-pages"] ? "all" : flags.page,
-    node: flags.under === undefined ? undefined : nodeRef(flags.under),
+    node: flags.under === undefined ? undefined : nodeRef(flags.under, source.file),
     name: flags.name,
     type: flags.type,
     text: flags.text,
@@ -161,40 +160,36 @@ export async function runFind(
     limit: flags.limit === undefined ? undefined : Number(flags.limit),
   };
 
-  const [file, page, found, warnings] = await withFigma(
-    readFileTarget(flags, flags.under ? [flags.under] : []),
-    "find",
-    async (s, file, page) => {
-      const found = await inspect(s, "find", query);
-      const none: string[] = [];
+  const [file, page, found, warnings] = await withFigma(source, "find", async (s, file, page) => {
+    const found = await inspect(s, "find", query);
+    const none: string[] = [];
 
-      if (found.total || (query.name === undefined) === (query.text === undefined))
-        return [file, page, found, none] as const;
+    if (found.total || (query.name === undefined) === (query.text === undefined))
+      return [file, page, found, none] as const;
 
-      const [field, other, value] =
-        query.text === undefined ? (["name", "text", query.name] as const) : (["text", "name", query.text] as const);
+    const [field, other, value] =
+      query.text === undefined ? (["name", "text", query.name] as const) : (["text", "name", query.text] as const);
 
-      const { total } = await inspect(s, "find", { ...query, [field]: undefined, [other]: value, limit: 1 });
+    const { total } = await inspect(s, "find", { ...query, [field]: undefined, [other]: value, limit: 1 });
 
-      const scope = [
-        flags.under === undefined ? "" : ` --under ${JSON.stringify(flags.under)}`,
-        flags.page === undefined ? "" : ` --page ${JSON.stringify(flags.page)}`,
-        flags["all-pages"] ? " --all-pages" : "",
-        flags.type === undefined ? "" : ` --type ${flags.type}`,
-        flags.component === undefined ? "" : ` --component ${JSON.stringify(flags.component)}`,
-      ].join("");
+    const scope = [
+      flags.under === undefined ? "" : ` --under ${JSON.stringify(flags.under)}`,
+      flags.page === undefined ? "" : ` --page ${JSON.stringify(flags.page)}`,
+      flags["all-pages"] ? " --all-pages" : "",
+      flags.type === undefined ? "" : ` --type ${flags.type}`,
+      flags.component === undefined ? "" : ` --component ${JSON.stringify(flags.component)}`,
+    ].join("");
 
-      const layers = total === 1 ? "1 layer matches" : `${total} layers match`;
+    const layers = total === 1 ? "1 layer matches" : `${total} layers match`;
 
-      const warnings = total
-        ? [
-            `No layer's ${field} contains ${JSON.stringify(value)}, but ${layers} by ${other}. Run: figdriver find${scope} --${other} ${JSON.stringify(value)}`,
-          ]
-        : none;
+    const warnings = total
+      ? [
+          `No layer's ${field} contains ${JSON.stringify(value)}, but ${layers} by ${other}. Run: figdriver find${scope} --${other} ${JSON.stringify(value)}`,
+        ]
+      : none;
 
-      return [file, page, found, warnings] as const;
-    },
-  );
+    return [file, page, found, warnings] as const;
+  });
 
   for (const m of found.matches) {
     const where = query.page === "all" ? `${m.page} / ` : "";

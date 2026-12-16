@@ -304,7 +304,7 @@ export async function runExport(
         `"${out}" looks like a single file path, but --images writes a folder of extracted images. Pass an output folder instead.`,
       );
 
-    const ids = id ? [nodeRef(id)] : (flags.node ?? []).map((n) => nodeRef(n));
+    const ids = id ? [nodeRef(id, source.file)] : (flags.node ?? []).map((n) => nodeRef(n, source.file));
 
     const target: NodeTarget =
       flags.page !== undefined
@@ -326,7 +326,7 @@ export async function runExport(
       ok: true,
       file,
       page,
-      node: !flags.selection && flags.page === undefined && ids.length === 1 ? ids[0] : null,
+      node: !flags.selection && flags.page === undefined && ids.length === 1 ? exported.roots[0] : null,
       format: "images",
       bounds: "render",
       screens: [],
@@ -336,7 +336,11 @@ export async function runExport(
     };
   }
 
-  const singleNodeId = id ? nodeRef(id) : flags.node?.length === 1 && hasExportExt ? nodeRef(flags.node[0]) : null;
+  const singleNodeId = id
+    ? nodeRef(id, source.file)
+    : flags.node?.length === 1 && hasExportExt
+      ? nodeRef(flags.node[0], source.file)
+      : null;
 
   if (singleNodeId) {
     const options = exportOptions(flags, out);
@@ -358,7 +362,7 @@ export async function runExport(
       ok: true,
       file,
       page,
-      node: singleNodeId,
+      node: shot.id,
       format: options.format,
       bounds: options.bounds,
       screens: [{ name: shot.name, id: shot.id, file: out }],
@@ -373,7 +377,7 @@ export async function runExport(
     );
 
   const options = exportOptions(flags);
-  const ids = (flags.node ?? []).map((n) => nodeRef(n));
+  const ids = (flags.node ?? []).map((n) => nodeRef(n, source.file));
 
   const [file, page, screens] = await withFigma(source, "export", async (s, file, current) => {
     if (flags.screens) {
@@ -412,7 +416,7 @@ export async function runExport(
     ok: true,
     file,
     page,
-    node: !flags.selection && !flags.screens && flags.page === undefined && ids.length === 1 ? ids[0] : null,
+    node: !flags.selection && !flags.screens && flags.page === undefined && ids.length === 1 ? screens[0].id : null,
     format: options.format,
     bounds: options.bounds,
     screens,

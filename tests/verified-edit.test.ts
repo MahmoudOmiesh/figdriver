@@ -140,14 +140,21 @@ test("auto layout may grow and shift around a longer label, but only by what the
   const pin: Layer = { ...dot, id: "4:4", name: "Pin", positioning: "ABSOLUTE" };
   const row: Layer = { id: "4:0", type: "FRAME", name: "Row", layout: { mode: "VERTICAL" }, size: [300, 15] };
 
-  const build = (text: string, width: number, chipWidth: number, dotAt: number, pinAt = 27): Layer => ({
+  const build = (
+    text: string,
+    width: number,
+    chipWidth: number,
+    dotAt: number,
+    pinAt = 27,
+    positioning: Layer["positioning"] = "AUTO",
+  ): Layer => ({
     ...row,
     children: [
       {
         ...chip,
         size: [chipWidth, 15],
         children: [
-          { ...label, text, size: [width, 15] },
+          { ...label, text, size: [width, 15], positioning },
           { ...dot, at: [dotAt, 0] },
           { ...pin, at: [pinAt, 0] },
         ],
@@ -155,9 +162,9 @@ test("auto layout may grow and shift around a longer label, but only by what the
     ],
   });
 
-  const verify = (after: Layer, stable = false) =>
+  const verify = (after: Layer, stable = false, positioning: Layer["positioning"] = "AUTO") =>
     verifyEdits(
-      tree(build("On", 17, 37, 27)),
+      tree(build("On", 17, 37, 27, 27, positioning)),
       tree(after),
       [{ kind: "text", expect: "On", value: "Enabled" }],
       [{ page, node: label.id, target: label.id, changes: [{ field: "text", before: "On", after: "Enabled" }] }],
@@ -175,6 +182,11 @@ test("auto layout may grow and shift around a longer label, but only by what the
   expect(verify(build("Enabled", 60, 90, 70)).unexpected.map((c) => c.id)).toEqual([chip.id]);
   expect(verify(build("Enabled", 60, 80, 70, 50)).unexpected.map((c) => c.id)).toEqual([pin.id]);
   expect(verify({ ...build("Enabled", 60, 80, 70), size: [360, 15] }).unexpected.map((c) => c.id)).toEqual([row.id]);
+  expect(
+    verify(build("Enabled", 60, 80, 70, 27, "ABSOLUTE"), false, "ABSOLUTE")
+      .unexpected.map((c) => c.id)
+      .sort(),
+  ).toEqual([chip.id, dot.id]);
 });
 
 test("a retried label edit that is already applied verifies with no changes", () => {

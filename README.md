@@ -38,7 +38,7 @@ npx figdriver edit text --under "Landing Page" --expect '$29/mo' --value '$59/mo
 npx figdriver edit text --under "Landing Page" --expect '$29/mo' --value '$59/mo' --verify --out review --json
 ```
 
-Open `review/before.png` and `review/after.png` to check clipping and alignment. Use a new directory for each run. If several labels or frames match, the error lists candidates with ids and paths. Retry with a longer path or a quoted id. Keep `--expect` to protect against stale text. Running the same edit again is safe and reports `outcome: "unchanged"`.
+Open `review/before.png` and `review/after.png` to check clipping and alignment. Use a new directory for each run. If several labels or frames match, the error lists candidates with ids and paths. Retry with a longer path or a quoted id. Keep `--expect` to protect against stale text. Running an edit again with `--node` is safe and reports `outcome: "unchanged"`. A scoped retry is refused with `TARGET_NOT_FOUND` and names the label that already reads the result.
 
 ## Commands
 

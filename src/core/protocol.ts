@@ -304,6 +304,7 @@ export type ImageFillAsset = {
 
 export type ImageFillExport = {
   page?: { name: string; id: string };
+  roots: string[];
   nodes: NodeImageFills[];
   assets: ImageFillAsset[];
   missing: string[];

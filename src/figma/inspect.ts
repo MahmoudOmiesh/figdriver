@@ -257,7 +257,7 @@ async function imageFills(target: NodeTarget): Promise<ImageFillExport> {
     }
   }
 
-  return { page, nodes: nodesOut, assets, missing };
+  return { page, roots: roots.map((r) => r.id), nodes: nodesOut, assets, missing };
 }
 
 async function sections(ids: string[]): Promise<SectionShot[]> {

@@ -90,11 +90,14 @@ async function plansFor(root: BaseNode, actions: EditAction[], verify: boolean) 
 
   const having = (part: string) => texts.filter((n) => n.characters.includes(part));
 
+  const named = await Promise.all(actions.map((a) => (a.kind === "text" && a.node ? nodeOf(a.node) : undefined)));
   const plans: Plan[] = [];
 
   for (const [index, action] of actions.entries()) {
-    if (action.kind === "text" && action.node) {
-      plans.push(plan(await nodeOf(action.node), action, verify));
+    const own = named[index];
+
+    if (own) {
+      plans.push(plan(own, action, verify));
       continue;
     }
 
@@ -104,18 +107,23 @@ async function plansFor(root: BaseNode, actions: EditAction[], verify: boolean) 
     }
 
     const { expect, replace } = action;
-    const pending = expect === undefined ? having(replace) : texts.filter((n) => n.characters === expect);
-    const done = expect === undefined ? [] : texts.filter((n) => n.characters === resultOf(action));
-    const matches = pending.length || done.length !== 1 ? pending : done;
+    const matches = expect === undefined ? having(replace) : texts.filter((n) => n.characters === expect);
 
     if (matches.length !== 1) {
       const next = `figdriver find --under '${root.id}' --type TEXT`;
       const prefix = actions.length > 1 ? `Edit ${index + 1}: ` : "";
-      const already = expect === undefined && !matches.length ? having(action.value) : [];
+
+      const result = expect === undefined ? action.value : resultOf(action);
+      const reads = expect === undefined ? "contains" : "reads";
+
+      const already = matches.length
+        ? []
+        : texts.filter((n) => (expect === undefined ? n.characters.includes(result) : n.characters === result));
+
       const what = expect === undefined ? `labels containing ${JSON.stringify(replace)}` : "exact matches";
 
       throw new Refusal(
-        `${prefix}Found ${matches.length} ${what} under ${root.id}.${already.length === 1 ? ` ${already[0].id} contains ${JSON.stringify(action.value)}. If you made this edit before, it is done.` : ""} Use ${next} and pass --node for one label.`,
+        `${prefix}Found ${matches.length} ${what} under ${root.id}.${already.length === 1 ? ` ${already[0].id} ${reads} ${JSON.stringify(result)}. If you made this edit before, it is done.` : ""} Use ${next} and pass --node for one label.`,
         matches.length ? "AMBIGUOUS_TARGET" : "TARGET_NOT_FOUND",
         (matches.length ? matches : already).slice(0, 10).map((n) => ({ id: n.id, type: n.type, path: nodePathOf(n) })),
         next,
@@ -288,6 +296,9 @@ export async function edit(
 
     if (new Set(edits.map((e) => e.node)).size !== edits.length)
       throw new Error("Each batch edit must target a different label.");
+
+    if (new Set(edits.map((e) => e.page.id)).size > 1)
+      throw new Refusal("Batch edits must all be on one page. Split the batch by page.", "EDIT_REFUSED");
 
     for (const p of plans) if (p.edit.changes.length) await p.prepare?.();
 

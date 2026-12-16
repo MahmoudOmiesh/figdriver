@@ -1427,3 +1427,30 @@ test("a custom inspection budget selects compact output and validates the range 
     expect(run.json().code).toBe(args[0] === "--offset" ? "BROWSER_UNAVAILABLE" : "INVALID_ARGUMENT");
   }
 });
+
+test("read commands accept a layer link from the target file and refuse one from another", async () => {
+  const link = "https://www.figma.com/design/AbC123/Scratch?node-id=1-23";
+
+  for (const args of [
+    ["inspect", "--node", link],
+    ["find", "--under", link, "--type", "TEXT"],
+    ["export", "out.png", link],
+  ]) {
+    for (const [file, code] of [
+      ["AbC123", "BROWSER_UNAVAILABLE"],
+      ["Other9", "FILE_MISMATCH"],
+    ]) {
+      const run = await Bun.$`CDP_PORT=1 bun cli/main.ts ${args} --file ${file} --json`.quiet().nothrow();
+      expect([args[0], run.json().code]).toEqual([args[0], code]);
+    }
+
+    const { FIGDRIVER_FILE: _, ...env } = process.env;
+
+    const inferred = await Bun.$`bun cli/main.ts ${args} --json`
+      .env({ ...env, CDP_PORT: "1" })
+      .quiet()
+      .nothrow();
+
+    expect([args[0], inferred.json().code]).toEqual([args[0], "BROWSER_UNAVAILABLE"]);
+  }
+});

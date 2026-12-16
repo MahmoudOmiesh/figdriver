@@ -101,7 +101,7 @@ function allowReflow(original: Index, expected: Index, actual: Index) {
     for (let up = expected.get(child)?.parent; up; child = up, up = expected.get(up)?.parent) {
       const parent = expected.get(up)!.layer;
 
-      if (!parent.layout) break;
+      if (!parent.layout || expected.get(child)?.layer.positioning === "ABSOLUTE") break;
 
       for (const c of parent.children ?? []) {
         const at = actual.get(c.id)?.layer.at;

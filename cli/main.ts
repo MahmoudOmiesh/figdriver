@@ -414,7 +414,7 @@ export const COMMANDS = {
         flags: ["node", "selection", "under", "value", "replace", "expect", ...EDIT_FLAGS],
         summary: "Replace text or a unique substring, respecting instance bindings",
         details:
-          "--expect checks the full text. If the text already reads the requested result, nothing is written and outcome is unchanged. With --under, exactly one label must match --expect, or contain --replace when --expect is omitted. --replace changes a unique substring. Replacements must stay within one text style. Bound labels update the owning instance. --out exports the --under root, or the edited target and for a batch the layer holding all its targets." +
+          "--expect checks the full text. With --node, if the text already reads the requested result, nothing is written and outcome is unchanged. With --under, exactly one label must match --expect, or contain --replace when --expect is omitted. If --value contains --replace, pass --expect. --replace changes a unique substring. Replacements must stay within one text style. Bound labels update the owning instance. --out exports the --under root, or the edited target and for a batch the layer holding all its targets." +
           EDIT_HELP,
         writes: EDIT_WRITE,
         examples: [
@@ -704,7 +704,7 @@ function fail(command: string, message: string, details: Problem["details"] = { 
     details.next ??
     (code === "INVALID_ARGUMENT" ? (known ? `figdriver ${command} --help` : "figdriver --help") : undefined);
 
-  const applied = details.applied === undefined && command.startsWith("edit ") ? false : details.applied;
+  const applied = details.applied === undefined && command.split(" ")[0] === "edit" ? false : details.applied;
 
   if (process.argv.includes("--json") || command === "schema")
     emit(
@@ -723,7 +723,9 @@ function parse() {
       options: OPTIONS,
     });
   } catch (e) {
-    const { name } = resolveCommand(process.argv.slice(2).filter((a) => !a.startsWith("-")));
+    const args = process.argv.slice(2);
+    const valued = new Set(Object.entries(OPTIONS).flatMap(([key, o]) => (o.type === "string" ? [`--${key}`] : [])));
+    const { name } = resolveCommand(args.filter((a, i) => !a.startsWith("-") && !valued.has(args[i - 1])));
 
     fail(name, `${messageOf(e)}. Run \`figdriver ${name ? `${name} ` : ""}--help\`.`);
   }
@@ -735,7 +737,8 @@ async function main() {
 
   if (values.json) process.on("uncaughtException", (e) => fail(resolveCommand(positionals).name, e.message, {}));
 
-  if (values.help && values.json) fail(name ?? "", "--help prints text for people. Run it without --json.");
+  if (values.help && values.json)
+    fail(resolveCommand(positionals).name, "--help prints text for people. Run it without --json.");
 
   if (values.version && !name) {
     if (values.json)

@@ -346,6 +346,7 @@ describe("writeImageFills", () => {
     const expectedJpgSha = createHash("sha1").update(jpgBytes).digest("hex");
 
     const exported: ImageFillExport = {
+      roots: ["1:1"],
       nodes: [
         {
           id: "1:10",

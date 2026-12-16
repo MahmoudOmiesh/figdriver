@@ -53,7 +53,7 @@ function layerAt(path: string, scope: boolean): SceneNode {
       "AMBIGUOUS_TARGET",
       candidatesOf(found),
     );
-  const names = readings[0].map((s) => s.trim()).filter(Boolean);
+  const names = readings[readings.length - 1].map((s) => s.trim()).filter(Boolean);
   const word = (names.pop() ?? "").toLowerCase();
   const named = (n: SceneNode) => n.name.toLowerCase().includes(word);
 

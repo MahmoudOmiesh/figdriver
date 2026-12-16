@@ -190,6 +190,28 @@ test("repeating a scope, file or value cannot silently redirect a write", async 
   }
 });
 
+test("help and parse errors name the edit command and say nothing was applied", async () => {
+  for (const args of [
+    ["edit", "text", "--json", "--help"],
+    ["--file", "AbC123", "edit", "text", "--json", "--unknown"],
+  ]) {
+    const run = await Bun.$`bun cli/main.ts ${args}`.nothrow().quiet();
+    expect(run.json()).toMatchObject({ command: "edit text", code: "INVALID_ARGUMENT", applied: false });
+  }
+});
+
+test("a substring edit that would apply twice on retry needs --expect, and an empty --expect still guards", async () => {
+  for (const [args, code] of [
+    [["--under", "Checkout", "--replace", "Buy", "--value", "Buy now"], "INVALID_ARGUMENT"],
+    [["--node", "1:2", "--replace", "Buy", "--value", "Buy now"], "INVALID_ARGUMENT"],
+    [["--under", "Checkout", "--replace", "Buy", "--value", "Buy now", "--expect", "Buy"], "BROWSER_UNAVAILABLE"],
+    [["--under", "Checkout", "--expect", "", "--value", "Order"], "BROWSER_UNAVAILABLE"],
+  ]) {
+    const run = await Bun.$`CDP_PORT=1 bun cli/main.ts edit text ${args} --json`.nothrow().quiet();
+    expect([args, run.json().code, run.json().applied]).toEqual([args, code, false]);
+  }
+});
+
 test("batch validation identifies unsupported keys in files and on stdin", async () => {
   const dir = mkdtempSync(join(tmpdir(), "fd-edit-invalid-"));
   const path = join(dir, "edits.json");

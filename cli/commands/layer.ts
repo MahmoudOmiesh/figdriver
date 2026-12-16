@@ -31,9 +31,14 @@ function actionOf(kind: EditAction["kind"], flags: Flags): EditAction {
 
     const text = { kind, value: flags.value, replace: flags.replace } as const;
 
+    if (flags.replace !== undefined && flags.expect === undefined && flags.value.includes(flags.replace))
+      throw new InvalidArgument(
+        "--value contains --replace, so running this again would replace it again. Pass --expect with the label's full current text.",
+      );
+
     if (flags.under === undefined) return { ...text, expect: flags.expect };
 
-    if (flags.expect) return { ...text, under: true, expect: flags.expect };
+    if (flags.expect !== undefined) return { ...text, under: true, expect: flags.expect };
 
     if (flags.replace === undefined)
       throw new InvalidArgument(

@@ -8,15 +8,17 @@
 
 - Name layers by path wherever a node id works, as in `edit text --under "Settings / Team"` or `inspect --node "Pricing / Pro"`. Paths match layer names on the current page from outer to inner and may skip levels. An ambiguous path returns `AMBIGUOUS_TARGET` with candidate ids and paths. A missing one returns `TARGET_NOT_FOUND` with layers whose names or text are similar. As a scope for `--under`, a path that matches nested layers uses the outermost, and it may name the label itself.
 - `--out` images show the smallest layer that holds the `--under` scope and every edited layer, so a batch whose edits name their own layers shows the frame around them.
+- Read commands and `export` accept a layer link from the target file, and `export --json` reports the exported layer's id in `node` when you name it by path.
 - When `find --text` matches nothing but layer names match, or the reverse, a warning gives the command that finds them.
 - `inspect --budget-kib 4` limits compact inspection to 1–48 KiB of result data. Continue section lists with `--offset`. Layer flags without `--node`, `--page` or `--selection` read the current page.
 
 ### Edit safely
 
-- Retrying a text edit whose result is already in place succeeds without writing. Edit results report `outcome` as `applied`, `unchanged` or `preview`. A stale label error names the current text.
-- `edit text --under <layer> --replace <part> --value <new>` edits the one label under the scope that contains `<part>`, without `--expect`.
+- Retrying a text edit on a named layer (`--node` or a batch edit's `node`) whose result is already in place succeeds without writing. Edit results report `outcome` as `applied`, `unchanged` or `preview`. A scoped retry is refused with `TARGET_NOT_FOUND` and names the label that already reads the result, because figdriver cannot tell it from an unrelated label. A stale label error names the current text.
+- `edit text --under <layer> --replace <part> --value <new>` edits the one label under the scope that contains `<part>`, without `--expect`. When `<new>` contains `<part>`, a retry would replace it again, so `--expect` is required. An empty `--expect ''` still guards the edit.
+- A batch whose edits span pages is refused with `EDIT_REFUSED` before anything is written.
 - Pipe JSON to `edit batch -` or use a file. A batch edit may name its own layer with `"node"`, so one batch can change labels that repeat. `under` is optional when every edit has a node. `schema edit batch` includes an editable `inputExample`. Invalid batches name the unsupported field and edit number.
-- `--verify` accepts auto layout reflow caused by a resized label. A parent may grow or shrink in the same direction by no more than its changed child, and auto layout may move children. These layers are listed under `verification.reflow`. `--stable-layout` still rejects them.
+- `--verify` accepts auto layout reflow caused by a resized label. A parent may grow or shrink in the same direction by no more than its changed child, and auto layout may move children. These layers are listed under `verification.reflow`. `--stable-layout` still rejects them. An absolutely positioned label never authorizes reflow.
 
 ### Errors
 
