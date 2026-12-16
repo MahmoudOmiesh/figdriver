@@ -152,6 +152,17 @@ npx figdriver inspect --node "Landing Page" --budget-kib 4 --json
 - A `layout-only` result omits appearance. For a `section-plan`, inspect an individual ID or repeat the same query and budget with `--offset <nextOffset>`. Use `--include prototype` to see nested actions in `conditionalBlocks`.
 - `parity` and `import parity` accept percentage limits. For example, `--max-mismatch 2 --max-local-mismatch 50` allows up to 2% overall and 50% in the worst 32×32 area. JSON mismatch values are fractions, so `0.02` means 2%. Without limits, success means the comparison ran. Open the PNGs listed in `files` to check the result.
 
+## Stability
+
+From 1.0, figdriver follows semantic versioning for these surfaces. A breaking change to any of them needs a major version.
+
+- Command names, flags and arguments listed by `npx figdriver schema`.
+- `--json` results as typed in [cli/result.ts](https://github.com/MahmoudOmiesh/figdriver/blob/main/cli/result.ts). Minor versions may add fields and codes, but never remove or rename them or change their meaning.
+- Exit codes. Exit 0 means `"ok": true`. Exit 1 means `"ok": false` with a `code` listed by `schema`.
+- The import spec types exported from `figdriver` and the `figdriver/1` snapshot format.
+
+Human-readable output, `--help` wording, the layer IDs Figma assigns and the `fd` helpers inside `eval` may change in any release. Scripts should read `--json`.
+
 ## Contributing
 
 Pull requests must pass `bun run check`. See [CONTRIBUTING.md](https://github.com/MahmoudOmiesh/figdriver/blob/main/CONTRIBUTING.md), [AGENTS.md](https://github.com/MahmoudOmiesh/figdriver/blob/main/AGENTS.md), [CHANGELOG.md](https://github.com/MahmoudOmiesh/figdriver/blob/main/CHANGELOG.md), and [SECURITY.md](https://github.com/MahmoudOmiesh/figdriver/blob/main/SECURITY.md).
