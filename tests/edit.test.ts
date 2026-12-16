@@ -107,6 +107,10 @@ test("discover the public API and the exact flags of a command offline", async (
   expect(schema.commands[0].flags.set).toMatchObject({ type: "string", multiple: true });
   expect(schema.commands[0].flags.verify).toMatchObject({ type: "boolean" });
   expect(schema.commands[0].flags.under).toBeUndefined();
+  expect(schema.codes).toBeUndefined();
+
+  for (const code of ["INVALID_ARGUMENT", "BROWSER_UNAVAILABLE", "STALE_VALUE", "WRITE_UNCERTAIN", "PARITY_FAILED"])
+    expect(index.codes[code]).toMatch(/\w+\. /);
 
   for (const path of [["edit", "wrong"], ["tree"], ["find", "extra"]]) {
     const run = await Bun.$`bun cli/main.ts schema ${path} --json`.quiet().nothrow();

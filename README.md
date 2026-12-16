@@ -47,7 +47,7 @@ Run `npx figdriver <command> --help` for examples. For machine-readable usage, r
 - Pass each value flag once unless the schema marks it `multiple`. Only `inspect` and `export` accept repeated `--node` flags.
 - A layer argument is an id such as `1:23`, a layer link, or a path of layer names on the current page such as `"Settings / Team"`. Paths go from outer to inner and may skip levels.
 - Layer links must match `--file` or `FIGDRIVER_FILE`. A read can also select an open file from the layer link alone.
-- With `--json`, stdout contains one [typed result](https://github.com/MahmoudOmiesh/figdriver/blob/main/cli/result.ts) and stderr carries progress. Exit 0 means `"ok": true`.
+- With `--json`, stdout contains one [typed result](https://github.com/MahmoudOmiesh/figdriver/blob/main/cli/result.ts) and stderr carries progress. Exit 0 means `"ok": true`. Exit 1 always comes with a `code`. `npx figdriver schema` lists every code under `codes` with what to do next.
 
 | Command    | Use it to                                                                                                                                                |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |

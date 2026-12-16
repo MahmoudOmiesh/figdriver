@@ -124,6 +124,7 @@ export async function runComparison(
     return {
       command,
       ok: !warnings.length,
+      code: warnings.length ? "VERIFICATION_FAILED" : undefined,
       file,
       page,
       snapshot: path,

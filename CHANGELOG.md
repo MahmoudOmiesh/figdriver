@@ -7,6 +7,7 @@
 - Retrying a text edit whose result is already in place succeeds without writing. Edit results report `outcome` as `applied`, `unchanged` or `preview`. A stale label error now names the current text.
 - `--verify` accepts auto layout reflow caused by a resized label. A parent may grow or shrink in the same direction by no more than its changed child, and auto layout may move children. These layers are listed under `verification.reflow`. `--stable-layout` still rejects them.
 - `--under` may name the label itself.
+- Every result with `ok: false` has a `code`. `verify` reports `VERIFICATION_FAILED`, `parity` and `import parity` report `PARITY_FAILED`, `audit` and `import audit` report `AUDIT_FAILED`, and `import run` reports `IMPORT_INCOMPLETE`. `figdriver schema` lists every code under `codes` with what to do next.
 - Limit compact inspection to 1–48 KiB of result data with `inspect --budget-kib 4`. Continue section lists with `--offset`. Existing raw and compact defaults are unchanged.
 - Pipe JSON to `edit batch -` or use a file. `schema edit batch` now includes an editable `inputExample`. Invalid batches identify the unsupported field and its edit number when applicable.
 

@@ -181,6 +181,7 @@ export async function runDesign(
       return {
         command: "import run",
         ok: outcome === "replace" && !!screens,
+        code: outcome === "replace" && screens ? undefined : "IMPORT_INCOMPLETE",
         design: name,
         file,
         page,
@@ -223,6 +224,7 @@ export async function runImportAudit(
   return {
     command: "import audit",
     ok: audit.clean,
+    code: audit.clean ? undefined : "AUDIT_FAILED",
     design: build?.name ?? null,
     ruleset,
     file,

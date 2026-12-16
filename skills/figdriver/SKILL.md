@@ -5,7 +5,7 @@ description: Drive Figma, FigJam, and Slides files from the terminal with npx fi
 
 # figdriver
 
-Run `npx figdriver` (or `pnpm exec`, `yarn`, `bunx`). Use `npx figdriver <command> --help` or `npx figdriver schema edit text` for JSON usage and flags. Pass `--json` for one JSON object on stdout and progress on stderr. Exit 0 means `"ok": true`. Pass each value flag once unless the schema marks it `multiple`. Pipe large reports to a file before selecting fields.
+Run `npx figdriver` (or `pnpm exec`, `yarn`, `bunx`). Use `npx figdriver <command> --help` or `npx figdriver schema edit text` for JSON usage and flags. Pass `--json` for one JSON object on stdout and progress on stderr. Exit 0 means `"ok": true`. On exit 1, read `code`, `error` and `next`. `npx figdriver schema` explains every code. Pass each value flag once unless the schema marks it `multiple`. Pipe large reports to a file before selecting fields.
 
 ## Connect
 

@@ -466,5 +466,16 @@ export async function runAuditPage(
   const audit = auditReport(rest, null, layers > 0);
   reportAudit(audit, say, page);
 
-  return { command: "audit", ok: audit.clean, design: null, ruleset, file, page, audit, warnings: [], files: [] };
+  return {
+    command: "audit",
+    ok: audit.clean,
+    code: audit.clean ? undefined : "AUDIT_FAILED",
+    design: null,
+    ruleset,
+    file,
+    page,
+    audit,
+    warnings: [],
+    files: [],
+  };
 }

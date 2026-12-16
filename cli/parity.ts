@@ -264,6 +264,7 @@ export async function runParity(
   return {
     command: "import parity",
     ok,
+    code: ok ? undefined : "PARITY_FAILED",
     design: build.name,
     build,
     node: null,
@@ -304,6 +305,7 @@ export async function runNodeParity(
   return {
     command: "parity",
     ok,
+    code: ok ? undefined : "PARITY_FAILED",
     design: null,
     build: null,
     node,

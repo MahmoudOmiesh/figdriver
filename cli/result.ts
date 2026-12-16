@@ -42,7 +42,10 @@ export type FileRef = { name: string; key: string; url: string };
 
 export type PageRef = { name: string; id: string };
 
-type Common = { ok: boolean; warnings: string[]; files: string[] };
+/** A completed check that found problems. The command exits 1 with ok false. */
+export type CheckCode = "VERIFICATION_FAILED" | "PARITY_FAILED" | "AUDIT_FAILED" | "IMPORT_INCOMPLETE";
+
+type Common = { ok: boolean; code?: CheckCode; warnings: string[]; files: string[] };
 
 /**
  * The file and page a command acted on. For `import run` and `eval`, the page is `--page`'s or else the current one, as
@@ -209,7 +212,6 @@ type EditStatus = Common &
     verified?: boolean;
     verification?: EditVerification;
     imageNode?: string;
-    code?: "VERIFICATION_FAILED";
   };
 
 export type EditResult = EditStatus & EditedLayer & { command: "edit text" | "edit props" | "edit fill" };
@@ -327,6 +329,8 @@ export type SchemaFlag = { type: "string" | "boolean"; multiple?: boolean; short
 export type SchemaResult = Common & {
   command: "schema";
   version: string;
+  /** Every error and check code with what to do next. Listed by `figdriver schema` without a command. */
+  codes?: Record<ErrorCode | CheckCode, string>;
   commands: {
     name: string;
     summary: string;
