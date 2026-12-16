@@ -44,7 +44,7 @@ Read the JSON result.
 - `BOUND_VALUE` means a fill or text uses a variable or style. Leave it and report the binding.
 - With `applied: true` or `null` on an error, check the affected layers before retrying. Retry only missing changes.
 
-When the user asks for screenshots, the `--out` directory holds `before.png` and `after.png` for that edit. Open both before starting the next edit.
+When the user asks for screenshots, the `--out` directory holds `before.png` and `after.png` of the smallest layer that holds the batch scope and every edited layer. If the user asked about a larger frame, run `export` on that frame before and after the edit. Open both before starting the next edit.
 
 | Task                             | Command after `npx figdriver`                                       |
 | -------------------------------- | ------------------------------------------------------------------- |
@@ -58,7 +58,7 @@ For variant switches and custom edits, save `snapshot before.json` first and run
 
 ## Find and inspect layers
 
-- For known text or names, use `find --under <layer> --type TEXT --limit 10` or filter by `--text`, `--name` or `--component`. Choose one scope at most (`--page`, `--all-pages` or `--under`). For definitions use `find --type COMPONENT,COMPONENT_SET --name <name>`.
+- For known text or names, use `find --under <layer> --type TEXT --limit 10` or filter by `--text` (what it reads), `--name` (its layer name) or `--component`. An empty result may carry a warning with the command that finds it by the other field. Choose one scope at most (`--page`, `--all-pages` or `--under`). For definitions use `find --type COMPONENT,COMPONENT_SET --name <name>`.
 - For unfamiliar trees, start with `inspect --node <layer> --budget-kib 4 --json`. The budget limits `result` to 1–48 KiB and implies `--compact`. For a `section-plan`, inspect relevant IDs or repeat the same query with `--offset <nextOffset>`. Plain `--compact` allows 48 KiB. Use raw `inspect --node <id>` only for narrow targets. Use `inspect` alone for inventory.
 - When generating code, reuse the repo's tokens, components and icons. Extract original fills with `export <out-dir> <id> --images`. For `filtersApplied: true`, export the composited node to preserve color grading.
 

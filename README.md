@@ -116,7 +116,7 @@ Each `expect` must match exactly one label in the original scope. Use distinct n
 
 `verification.changes` compares the page before and after the write. `verification.unexpected` shows where the result differs from the request. Each list shows up to 50 layers. Counts cover the whole page.
 
-For visual review, add `--out <new-dir>` to `--verify`. It exports the `--under` frame or the direct target (the instance for a bound label). Check both PNGs for clipping and alignment.
+For visual review, add `--out <new-dir>` to `--verify`. It exports the smallest layer that holds the `--under` frame and every edited layer: the `--under` frame, the direct target (the instance for a bound label), or the layer that holds all of a batch's targets. Check both PNGs for clipping and alignment.
 
 ### Compare separate operations
 
@@ -142,7 +142,7 @@ The importer uses the captured font family when available and falls back to Inte
 
 ## Inspect large files and compare images
 
-Use `find --under "Landing Page" --type TEXT --limit 10` for labels. For an unfamiliar tree, start with a compact inspection.
+Use `find --under "Landing Page" --type TEXT --limit 10` for labels. `--text` matches what a layer reads and `--name` matches its layer name. When one finds nothing but the other would, a warning gives that command. For an unfamiliar tree, start with a compact inspection.
 
 ```bash
 npx figdriver inspect --node "Landing Page" --budget-kib 4 --json

@@ -7,6 +7,8 @@
 ### Target layers
 
 - Name layers by path wherever a node id works, as in `edit text --under "Settings / Team"` or `inspect --node "Pricing / Pro"`. Paths match layer names on the current page from outer to inner and may skip levels. An ambiguous path returns `AMBIGUOUS_TARGET` with candidate ids and paths. A missing one returns `TARGET_NOT_FOUND` with layers whose names or text are similar. As a scope for `--under`, a path that matches nested layers uses the outermost, and it may name the label itself.
+- `--out` images show the smallest layer that holds the `--under` scope and every edited layer, so a batch whose edits name their own layers shows the frame around them.
+- When `find --text` matches nothing but layer names match, or the reverse, a warning gives the command that finds them.
 - `inspect --budget-kib 4` limits compact inspection to 1–48 KiB of result data. Continue section lists with `--offset`. Layer flags without `--node`, `--page` or `--selection` read the current page.
 
 ### Edit safely

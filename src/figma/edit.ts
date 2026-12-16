@@ -67,6 +67,16 @@ type TextAction = Extract<EditAction, { kind: "text" }>;
 
 const resultOf = (action: TextAction) => (action.expect === undefined ? action.value : textEdit(action.expect, action));
 
+function containing(nodes: BaseNode[]): BaseNode {
+  for (let at: BaseNode | null = nodes[0]; at; at = at.parent) {
+    const id = at.id;
+
+    if (nodes.every((n) => hasAncestor(n, (a) => a.id === id))) return at;
+  }
+
+  return figma.root;
+}
+
 async function plansFor(root: BaseNode, actions: EditAction[], verify: boolean) {
   const scoped = actions.some((a) => a.kind === "text" && a.under);
 
@@ -283,7 +293,7 @@ export async function edit(
 
     if (options.dryRun) return { edits };
     const page = edits[0].page.id;
-    const imageNode = scoped ? root : plans[0].target;
+    const imageNode = containing([root, ...plans.map((p) => p.target)]);
 
     const png = async () => {
       if (imageNode.type === "PAGE" || !("exportAsync" in imageNode))

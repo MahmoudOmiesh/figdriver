@@ -161,10 +161,39 @@ export async function runFind(
     limit: flags.limit === undefined ? undefined : Number(flags.limit),
   };
 
-  const [file, page, found] = await withFigma(
+  const [file, page, found, warnings] = await withFigma(
     readFileTarget(flags, flags.under ? [flags.under] : []),
     "find",
-    async (s, file, page) => [file, page, await inspect(s, "find", query)] as const,
+    async (s, file, page) => {
+      const found = await inspect(s, "find", query);
+      const none: string[] = [];
+
+      if (found.total || (query.name === undefined) === (query.text === undefined))
+        return [file, page, found, none] as const;
+
+      const [field, other, value] =
+        query.text === undefined ? (["name", "text", query.name] as const) : (["text", "name", query.text] as const);
+
+      const { total } = await inspect(s, "find", { ...query, [field]: undefined, [other]: value, limit: 1 });
+
+      const scope = [
+        flags.under === undefined ? "" : ` --under ${JSON.stringify(flags.under)}`,
+        flags.page === undefined ? "" : ` --page ${JSON.stringify(flags.page)}`,
+        flags["all-pages"] ? " --all-pages" : "",
+        flags.type === undefined ? "" : ` --type ${flags.type}`,
+        flags.component === undefined ? "" : ` --component ${JSON.stringify(flags.component)}`,
+      ].join("");
+
+      const layers = total === 1 ? "1 layer matches" : `${total} layers match`;
+
+      const warnings = total
+        ? [
+            `No layer's ${field} contains ${JSON.stringify(value)}, but ${layers} by ${other}. Run: figdriver find${scope} --${other} ${JSON.stringify(value)}`,
+          ]
+        : none;
+
+      return [file, page, found, warnings] as const;
+    },
   );
 
   for (const m of found.matches) {
@@ -185,7 +214,9 @@ export async function runFind(
       : `${found.total} match${found.total === 1 ? "" : "es"}`,
   );
 
-  return { command: "find", ok: true, file, page, query, ...found, warnings: [], files: [] };
+  for (const w of warnings) say(w);
+
+  return { command: "find", ok: true, file, page, query, ...found, warnings, files: [] };
 }
 
 export async function runTree(flags: CommonFlags, say: (line: string) => void) {

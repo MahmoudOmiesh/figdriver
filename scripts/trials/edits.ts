@@ -189,6 +189,14 @@ async function run(b: Board) {
   const twinIds = await command("find", "--under", "Archive", "--type", "TEXT", "--text", "Save");
   assert(twinIds.ok && twinIds.command === "find" && twinIds.matches.length === 2);
 
+  const byText = await command("find", "--under", "Archive", "--type", "FRAME", "--text", "Form");
+  assert(byText.ok && byText.command === "find" && byText.total === 0);
+  assert.match(
+    byText.warnings.join(),
+    /match by name\. Run: figdriver find --under "Archive" --type FRAME --name "Form"/,
+  );
+  pass("point an empty text search at layers with that name");
+
   await Bun.write(
     twin,
     JSON.stringify({
@@ -198,6 +206,20 @@ async function run(b: Board) {
   const both = await command("edit", "batch", twin, "--dry-run");
   assert(both.ok && both.command === "edit batch" && both.edits.length === 2, JSON.stringify(both));
   assert.deepEqual(both.edits.map((e) => e.node).sort(), twinIds.matches.map((m) => m.id).sort());
+
+  const shown = await command("edit", "batch", twin, "--verify", "--out", join(temp, "twin"));
+  assert(shown.ok && shown.command === "edit batch" && shown.imageNode, JSON.stringify(shown));
+  assert(!twinIds.matches.some((m) => m.id === shown.imageNode));
+  const inside = await command("find", "--under", shown.imageNode, "--type", "TEXT", "--text", "Save");
+  assert(inside.ok && inside.command === "find" && inside.total === 2);
+  await Bun.write(
+    twin,
+    JSON.stringify({
+      edits: twinIds.matches.map((m, i) => ({ type: "text", node: m.id, expect: `Save ${i}`, value: "Save" })),
+    }),
+  );
+  assert((await command("edit", "batch", twin)).ok);
+  pass("export the layer that holds every edit of a batch without a scope");
 
   const part = await command(
     "edit",

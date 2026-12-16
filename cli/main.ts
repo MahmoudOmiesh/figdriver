@@ -160,7 +160,7 @@ const EDIT_OPTIONS = `[--dry-run | --verify [--stable-layout] [--out <new-dir>]]
 const EDIT_FLAGS = ["dry-run", "verify", "stable-layout", "out", "file", "wait", "json"] as const;
 
 const EDIT_HELP =
-  " Preview with --dry-run. --verify checks expected values and other inspected fields on the whole target page. Auto layout reflow from a resized label passes and is listed under reflow. --stable-layout rejects any label resizing, recentering or reflow. --out saves before.png and after.png in a new directory. A failed check does not undo the edit.";
+  " Preview with --dry-run. --verify checks expected values and other inspected fields on the whole target page. Auto layout reflow from a resized label passes and is listed under reflow. --stable-layout rejects any label resizing, recentering or reflow. --out saves before.png and after.png of the smallest layer that holds the scope and every edited layer in a new directory. A failed check does not undo the edit.";
 
 const EDIT_WRITE = "Writes to Figma unless --dry-run is set (requires --file or FIGDRIVER_FILE).";
 
@@ -262,7 +262,8 @@ export const COMMANDS = {
       "Lists matching layers one per line with id, type, path, main component, instance property keys (such as Label#1:23), and text content. " +
       "--name, --text (text, sticky, and shape content), and --component match case-insensitively by substring; --type matches exact Figma node types (comma-separated). " +
       "--component matches INSTANCE nodes by their main component or set name, never COMPONENT or COMPONENT_SET definitions (find those with --type COMPONENT,COMPONENT_SET --name). " +
-      "Searches the current page by default, or scope with --page, --all-pages, or --under <layer>. Prefer `find` over `inspect --page` on large pages.",
+      "Searches the current page by default, or scope with --page, --all-pages, or --under <layer>. " +
+      "When --text finds nothing but layer names match, or the reverse, a warning gives the command that finds them. Prefer `find` over `inspect --page` on large pages.",
     examples: [
       "figdriver find --type INSTANCE --component Button --all-pages",
       'figdriver find --page "Pricing" --type TEXT,INSTANCE',
@@ -413,7 +414,7 @@ export const COMMANDS = {
         flags: ["node", "selection", "under", "value", "replace", "expect", ...EDIT_FLAGS],
         summary: "Replace text or a unique substring, respecting instance bindings",
         details:
-          "--expect checks the full text. If the text already reads the requested result, nothing is written and outcome is unchanged. With --under, exactly one label must match --expect, or contain --replace when --expect is omitted. --replace changes a unique substring. Replacements must stay within one text style. Bound labels update the owning instance. --out exports the --under root or the edited target." +
+          "--expect checks the full text. If the text already reads the requested result, nothing is written and outcome is unchanged. With --under, exactly one label must match --expect, or contain --replace when --expect is omitted. --replace changes a unique substring. Replacements must stay within one text style. Bound labels update the owning instance. --out exports the --under root, or the edited target and for a batch the layer holding all its targets." +
           EDIT_HELP,
         writes: EDIT_WRITE,
         examples: [
