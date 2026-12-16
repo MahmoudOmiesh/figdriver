@@ -1,19 +1,25 @@
 # Changelog
 
-## Unreleased
+## 1.0.0
 
-- Name layers by path wherever a node id works, as in `edit text --under "Settings / Team"` or `inspect --node "Pricing / Pro"`. Paths match layer names on the current page from outer to inner and may skip levels. An ambiguous path returns `AMBIGUOUS_TARGET` with candidate ids and paths. A missing one returns `TARGET_NOT_FOUND` with layers whose names or text are similar. As a scope for `--under`, a path that matches nested layers uses the outermost.
-- Errors raised inside the Figma tab carry a code, a recovery hint and candidates instead of a JavaScript stack trace.
-- Retrying a text edit whose result is already in place succeeds without writing. Edit results report `outcome` as `applied`, `unchanged` or `preview`. A stale label error now names the current text.
-- `--verify` accepts auto layout reflow caused by a resized label. A parent may grow or shrink in the same direction by no more than its changed child, and auto layout may move children. These layers are listed under `verification.reflow`. `--stable-layout` still rejects them.
-- `--under` may name the label itself.
-- A batch edit may name its own layer with `"node"`, so one batch can change labels that repeat. `under` is optional when every edit has a node.
-- Edit errors raised before the write starts always report `applied: false`.
-- `inspect --budget-kib 4` and other layer flags without `--node`, `--page` or `--selection` read the current page instead of failing.
+1.0 commits to a stable CLI, `--json` results and error codes. See [Stability](README.md#stability). In one held-out session per model on a new fixture and wording, GPT-6 Luna, GPT-6.1 Terra, Claude Haiku 5.5 and Claude Sonnet 5.5 all completed eight tasks with an exact final page in 15 to 20 CLI calls.
+
+### Target layers
+
+- Name layers by path wherever a node id works, as in `edit text --under "Settings / Team"` or `inspect --node "Pricing / Pro"`. Paths match layer names on the current page from outer to inner and may skip levels. An ambiguous path returns `AMBIGUOUS_TARGET` with candidate ids and paths. A missing one returns `TARGET_NOT_FOUND` with layers whose names or text are similar. As a scope for `--under`, a path that matches nested layers uses the outermost, and it may name the label itself.
+- `inspect --budget-kib 4` limits compact inspection to 1–48 KiB of result data. Continue section lists with `--offset`. Layer flags without `--node`, `--page` or `--selection` read the current page.
+
+### Edit safely
+
+- Retrying a text edit whose result is already in place succeeds without writing. Edit results report `outcome` as `applied`, `unchanged` or `preview`. A stale label error names the current text.
 - `edit text --under <layer> --replace <part> --value <new>` edits the one label under the scope that contains `<part>`, without `--expect`.
+- Pipe JSON to `edit batch -` or use a file. A batch edit may name its own layer with `"node"`, so one batch can change labels that repeat. `under` is optional when every edit has a node. `schema edit batch` includes an editable `inputExample`. Invalid batches name the unsupported field and edit number.
+- `--verify` accepts auto layout reflow caused by a resized label. A parent may grow or shrink in the same direction by no more than its changed child, and auto layout may move children. These layers are listed under `verification.reflow`. `--stable-layout` still rejects them.
+
+### Errors
+
 - Every result with `ok: false` has a `code`. `verify` reports `VERIFICATION_FAILED`, `parity` and `import parity` report `PARITY_FAILED`, `audit` and `import audit` report `AUDIT_FAILED`, and `import run` reports `IMPORT_INCOMPLETE`. `figdriver schema` lists every code under `codes` with what to do next.
-- Limit compact inspection to 1–48 KiB of result data with `inspect --budget-kib 4`. Continue section lists with `--offset`. Existing raw and compact defaults are unchanged.
-- Pipe JSON to `edit batch -` or use a file. `schema edit batch` now includes an editable `inputExample`. Invalid batches identify the unsupported field and its edit number when applicable.
+- Errors raised inside the Figma tab carry a code, a recovery hint and candidates instead of a JavaScript stack trace. Edit errors raised before the write starts always report `applied: false`.
 
 ## 0.9.0
 
