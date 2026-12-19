@@ -15,7 +15,7 @@ Run `npx figdriver` (or `pnpm exec`, `yarn`, `bunx`). Use `npx figdriver <comman
 
 ## Edit and verify
 
-Name layers by id (`1:20`), layer link, or a path of layer names on the current page such as `"Checkout / Summary"`. Paths go from outer to inner and may skip levels. Quote ids containing semicolons. Run writes to a file one at a time.
+Name layers by id (`1:20`), layer link, or a path of layer names on the current page such as `"Checkout / Summary"`. Paths go from outer to inner and may skip levels. If a literal name and a path match different layers, use an id. After a preview, write with the returned `node` id and the original `--expect` so a page switch cannot redirect the edit. Quote ids containing semicolons. Run writes to a file one at a time.
 
 Copy the requested wording exactly, including punctuation and case. For several labels in one frame, use one batch. It checks every target first, writes in one undo step, checks the whole page and saves before and after PNGs. Use a new output directory. In Bash, quote the delimiter to keep `$` literal.
 
@@ -31,14 +31,14 @@ npx figdriver edit batch - --verify --out review --json <<'JSON'
 JSON
 ```
 
-When a label repeats, give that edit `"node": "<id or path>"`, as in `{ "type": "text", "node": "Profile / Shipping / Link", "expect": "Edit", "value": "Change address" }`. `under` is optional when every edit has a node.
+When a label repeats, give that edit `"node": "<id or path>"`, as in `{ "type": "text", "node": "Profile / Shipping / Link", "expect": "Edit", "value": "Change address" }`. An explicit `node` resolves independently of `under`. Omit `under` when every edit has a node. A preview can select the file from a layer link in the batch. Writes require an explicit file. If a replacement matches another scoped edit’s original label, give both edits ids.
 
-For one label, run `npx figdriver edit text --under "Checkout" --expect 'Pay now' --value 'Place order' --verify --json`. `--expect` is the label's full current text. If it no longer matches, nothing is written (`STALE_VALUE`), so a label someone else changed is never overwritten. Preview with `--dry-run` instead of `--verify`.
+For one label, run `npx figdriver edit text --under "Checkout" --expect 'Pay now' --value 'Place order' --verify --json`. `--expect` is the label's full current text. A missing scoped label returns `TARGET_NOT_FOUND`. A stale value on a specific node returns `STALE_VALUE`. For `--replace`, include `--expect` when the result would still contain the search text. Preview with `--dry-run` instead of `--verify`.
 
 Read the JSON result.
 
-- `ok: true` and `verified: true` mean the page matches the request. `outcome` is `applied`, or `unchanged` when the text was already right. Re-running a finished edit that names its layer (`--node` or batch `node`) is safe. A scoped retry returns `TARGET_NOT_FOUND` and names the label that already reads the result. If you made that edit, it is done.
-- `verification.reflow` lists layers auto layout moved or resized because a label changed length, such as a parent chip growing. They pass. Report them when asked about movement.
+- `ok: true` and `verified: true` mean the page matches the request. `outcome` is `applied`, or `unchanged` when the text was already right. Retry with the original id and full `--expect`. A path can change with the text. If a scoped retry returns `TARGET_NOT_FOUND`, inspect the candidate before assuming the edit succeeded.
+- `verification.reflow` lists layers auto layout moved or resized because a label changed length, such as a parent chip growing. Fixed text dimensions must stay unchanged. Accepted shifts are bounded by the size changes on each axis. Check unexpected shifts visually, especially for wrapping or grids. Report movement when asked. Use `reflowCount` for the full count.
 - `VERIFICATION_FAILED` (exit 1) means the edit stayed applied but something else changed. Read `verification.unexpected` and report it. Do not undo or retry.
 - `AMBIGUOUS_TARGET` or `TARGET_NOT_FOUND` lists `candidates` with ids and paths. Pick one and retry with its id or a longer path.
 - `BOUND_VALUE` means a fill or text uses a variable or style. Leave it and report the binding.
@@ -76,4 +76,4 @@ Follow [the import guide](references/import.md). Run `import run`, `import audit
 - Writes refuse duplicate tabs of one file. Close them with `browser close --duplicates`.
 - Use `browser open <url> --new-window` when parallel agents work on different files.
 - Use `browser screenshot <out.png>` to see a stuck or view-only tab.
-- A failed or timed-out write may have applied some edits. Wait for `doctor --json` to show no active write. Inspect affected nodes and their parent, then retry only missing changes. Remove only nodes you can identify as created by the failed run.
+- A failed or timed-out write may have applied some edits. Treat `WRITE_UNCERTAIN` on `eval` the same way. Wait for `doctor --json` to show no active write. Inspect affected nodes and their parent, then retry only missing changes. Remove only nodes you can identify as created by the failed run.

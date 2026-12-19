@@ -633,7 +633,8 @@ async function walkLayers(
       size: ownerSize ? [round(ownerSize[0]), round(ownerSize[1])] : undefined,
       at: "x" in n && (!placed || options.snapshot) ? [round(n.x), round(n.y)] : undefined,
       parentId: options.snapshot && level === 0 ? parent?.id : undefined,
-      autoRename: options.autoRename && n.type === "TEXT" && n.autoRename ? true : undefined,
+      autoRename: options.editVerification && n.type === "TEXT" && n.autoRename ? true : undefined,
+      textAutoResize: options.editVerification && n.type === "TEXT" ? n.textAutoResize : undefined,
       locked: options.snapshot && "locked" in n && n.locked ? true : undefined,
       positioning: options.snapshot && "layoutPositioning" in n ? n.layoutPositioning : undefined,
       sizing:

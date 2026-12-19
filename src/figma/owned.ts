@@ -1,3 +1,4 @@
+import { shellArgument } from "../core/inspect";
 import type { Candidate, EditFailure } from "../core/protocol";
 
 export const NS = "figdriver";
@@ -31,20 +32,24 @@ function layerAt(path: string, scope: boolean): SceneNode {
   const readings = [path.split(" / ")];
 
   if (/\S\/|\/\S/.test(path)) readings.push(path.split("/"));
-  const matches = new Set<SceneNode>();
+  const paths = readings.map((parts) => parts.map((part) => part.trim()));
 
-  for (const names of readings.map((r) => r.map((s) => s.trim()).filter(Boolean))) {
-    const last = names.pop();
-
-    for (const n of last ? page.findAll((n) => n.name === last) : []) if (insideNamed(n, names)) matches.add(n);
-  }
-
-  const found = [...matches];
+  const found = page.findAll(
+    (n) =>
+      n.name === path ||
+      paths.some(
+        (parts) => parts.length > 1 && n.name === parts[parts.length - 1] && insideNamed(n, parts.slice(0, -1)),
+      ),
+  );
 
   if (found.length === 1) return found[0];
-  const outer = found.find((n) => found.every((m) => hasAncestor(m, (a) => a === n)));
 
-  if (scope && outer) return outer;
+  if (scope && found.length) {
+    const outer = found.find((n) => found.every((m) => hasAncestor(m, (a) => a.id === n.id)));
+
+    if (outer) return outer;
+  }
+
   const where = `on the current page "${page.name}"`;
 
   if (found.length)
@@ -53,8 +58,8 @@ function layerAt(path: string, scope: boolean): SceneNode {
       "AMBIGUOUS_TARGET",
       candidatesOf(found),
     );
-  const names = readings[readings.length - 1].map((s) => s.trim()).filter(Boolean);
-  const word = (names.pop() ?? "").toLowerCase();
+  const names = paths[0].length > 1 ? paths[0] : paths[paths.length - 1];
+  const word = (names.pop() || path).toLowerCase();
   const named = (n: SceneNode) => n.name.toLowerCase().includes(word);
 
   const similar = page
@@ -65,7 +70,7 @@ function layerAt(path: string, scope: boolean): SceneNode {
     `No layer ${where} matches "${path}".${similar.length ? " Layers with similar names or text are listed as candidates." : ""} Paths name layers from outer to inner, separated by " / ", and may skip levels.`,
     "TARGET_NOT_FOUND",
     candidatesOf(similar),
-    `figdriver find --${similar.some(named) ? "name" : "text"} ${JSON.stringify(word)} --json`,
+    `figdriver find --${similar.length && !similar.some(named) ? "text" : "name"} ${shellArgument(word)} --json`,
   );
 }
 

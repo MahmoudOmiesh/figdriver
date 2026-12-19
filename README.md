@@ -38,15 +38,17 @@ npx figdriver edit text --under "Landing Page" --expect '$29/mo' --value '$59/mo
 npx figdriver edit text --under "Landing Page" --expect '$29/mo' --value '$59/mo' --verify --out review --json
 ```
 
-Open `review/before.png` and `review/after.png` to check clipping and alignment. Use a new directory for each run. If several labels or frames match, the error lists candidates with ids and paths. Retry with a longer path or a quoted id. Keep `--expect` to protect against stale text. Running an edit again with `--node` is safe and reports `outcome: "unchanged"`. A scoped retry is refused with `TARGET_NOT_FOUND` and names the label that already reads the result.
+Open `review/before.png` and `review/after.png` to check clipping and alignment. Use a new directory for each run. If several labels or frames match, the error lists candidates with ids and paths. Retry with a longer path or a quoted id. Keep `--expect` to protect against stale text. For a retry, use the original layer id and `--expect`. If the result is already there, the command reports `outcome: "unchanged"`. A path may stop matching if Figma renames the label. A scoped search with no matching original label returns `TARGET_NOT_FOUND`.
+
+For a substring edit, pass the full original label with `--expect` if the result would still contain the search text. For example, replacing `bil` with `bi` in `billing` leaves another `bil` in `biling`. Without the guard, figdriver refuses that edit before writing.
 
 ## Commands
 
 Run `npx figdriver <command> --help` for examples. For machine-readable usage, run `npx figdriver schema` to list commands or `npx figdriver schema edit text` to see flags for one command. `npx figdriver schema edit batch` includes a ready-to-edit JSON object in `commands[0].inputExample`.
 
 - Pass each value flag once unless the schema marks it `multiple`. Only `inspect` and `export` accept repeated `--node` flags.
-- A layer argument is an id such as `1:23`, a layer link, or a path of layer names on the current page such as `"Settings / Team"`. Paths go from outer to inner and may skip levels.
-- Layer links must match `--file` or `FIGDRIVER_FILE`. A read can also select an open file from the layer link alone.
+- A layer argument is an id such as `1:23`, a layer link, or a path of layer names on the current page such as `"Settings / Team"`. Paths go from outer to inner and may skip levels. If a literal name and a path match different layers, use an id. A name like `2024-12` is parsed as an id, so include its parent in the path. The `parity` argument, `verify --only` and `import capture --embed` take ids or links only.
+- Layer links must match `--file` or `FIGDRIVER_FILE`. Reads and edit previews can select an open file from a layer link, including a link in a batch. Writes always require an explicit file.
 - With `--json`, stdout contains one [typed result](https://github.com/MahmoudOmiesh/figdriver/blob/main/cli/result.ts) and stderr carries progress. Exit 0 means `"ok": true`. Exit 1 always comes with a `code`. `npx figdriver schema` lists every code under `codes` with what to do next.
 
 | Command    | Use it to                                                                                                                                                |
@@ -100,11 +102,11 @@ npx figdriver edit batch edits.json --dry-run
 npx figdriver edit batch edits.json --verify --out review-batch --json
 ```
 
-Each `expect` must match exactly one label in the original scope. Use distinct nonempty labels. To change labels that repeat, give an edit its own `"node"` (an id or path such as `"Profile / Shipping / Link"`). Its `expect` must then equal that layer's text, and `under` becomes optional. A replacement cannot match another edit’s original label. The batch checks every target before writing and uses one undo step. If Figma interrupts a write, some changes may remain.
+Each `expect` must match exactly one label in the original scope. Use distinct nonempty labels. To change labels that repeat, give an edit its own `"node"` (an id or path such as `"Profile / Shipping / Link"`). An explicit `node` is resolved independently of `under`. Omit `under` when every edit has a node. No replacement can match another scoped edit’s original label. To swap two labels, identify both by id. The batch checks every target before writing and uses one undo step. If Figma interrupts a write, some changes may remain.
 
 ### Read the result
 
-`--verify` checks inspected fields on every layer of the target page, including the requested text and bound property values. A changed label may resize and shift to maintain alignment. Auto layout may then resize a parent in the same direction, by no more than its changed child, and move its children. Those layers appear in `verification.reflow` and pass. Add `--stable-layout` to reject all of these. Use a separate snapshot and diff for variant switches.
+`--verify` checks inspected fields on every layer of the target page, including the requested text and bound property values. A changed label may resize on its auto-sizing axes and shift to maintain alignment. Verification allows auto layout to resize a parent in the same direction as its children. Along a row or column it adds up their size changes. Across that axis it uses the largest change. Child movement must also stay within these bounds. Allowed changes appear in `verification.reflow`. This is a geometry check. Review large shifts from wrapping or grids visually. Add `--stable-layout` to reject all of these. Use a separate snapshot and diff for variant switches.
 
 | JSON result                                   | What to do                                                                                         |
 | --------------------------------------------- | -------------------------------------------------------------------------------------------------- |
@@ -114,7 +116,7 @@ Each `expect` must match exactly one label in the original scope. Use distinct n
 | `STALE_VALUE`                                 | The label no longer reads `--expect`. Nothing changed. Ask before overwriting someone else's text. |
 | Error with `applied: true` or `applied: null` | Inspect the file before retrying. An interrupted batch may list `completed` operations.            |
 
-`verification.changes` compares the page before and after the write. `verification.unexpected` shows where the result differs from the request. Each list shows up to 50 layers. Counts cover the whole page.
+`verification.changes` compares the page before and after the write. `verification.unexpected` shows where the result differs from the request. Each list shows up to 50 layers. `total`, `unexpectedCount` and `reflowCount` cover the whole page.
 
 For visual review, add `--out <new-dir>` to `--verify`. It exports the smallest layer that holds the `--under` frame and every edited layer: the `--under` frame, the direct target (the instance for a bound label), or the layer that holds all of a batch's targets. Check both PNGs for clipping and alignment.
 
@@ -123,7 +125,7 @@ For visual review, add `--out <new-dir>` to `--verify`. It exports the smallest 
 - `snapshot` saves the current page by default. Choose `--page` or `--node` to change the scope. Use a new path and keep the file private. It contains design data and cannot restore the file.
 - `verify before.json` expects no changes. Repeat `--only` for each subtree that must change and remain present. Everything else in the snapshot must stay unchanged. Add `--stable-layout` to reject even a resized or recentered label. `--limit` affects only the listing.
 - Review the fields that changed inside each allowed subtree. Comparisons cover inspected layer data, including text runs, component links and positions rounded to 0.01 px. They cannot rule out changes to variable definitions, omitted fields or rendered pixels.
-- If a write fails, run `doctor --json`, wait for any active write to finish and inspect the affected layers before retrying.
+- An interrupted `eval` write reports `WRITE_UNCERTAIN` with `applied: null`. If a write fails, run `doctor --json`, wait for any active write to finish and inspect the affected layers before retrying.
 
 ## Rebuild a web page in Figma
 

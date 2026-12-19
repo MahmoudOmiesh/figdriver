@@ -4,7 +4,7 @@ import type { EditAction, EditedLayer, EditReport, NodeTarget } from "../../src/
 import { messageOf } from "../../src/core/snapshot";
 import type { BatchInput, BatchResult, EditResult } from "../result";
 import { withWriteInspect, type CommonFlags } from "../session";
-import { chosen, InvalidArgument, Problem } from "../shared";
+import { checkStatus, chosen, InvalidArgument, Problem } from "../shared";
 import { nodeRef, readFileTarget } from "../target";
 import { verifyEdits } from "../verify-edit";
 
@@ -71,8 +71,8 @@ function actionOf(kind: EditAction["kind"], flags: Flags): EditAction {
   };
 }
 
-function readBatch(path: string | undefined, file: string | undefined) {
-  if (!path) throw new InvalidArgument("Pass a JSON file with under and edits, or - to read stdin.");
+function readBatch(path: string | undefined) {
+  if (!path) throw new InvalidArgument("Pass a JSON file with edits, or - to read stdin.");
   let batch: BatchInput;
 
   try {
@@ -112,8 +112,7 @@ function readBatch(path: string | undefined, file: string | undefined) {
         `Edit ${index + 1} needs type "text", a nonempty expect, a string value and, if present, a nonempty node.`,
       );
 
-    if (item.node !== undefined)
-      return { kind: "text", node: nodeRef(item.node, file), expect: item.expect, value: item.value };
+    if (item.node !== undefined) return { kind: "text", node: item.node, expect: item.expect, value: item.value };
 
     if (batch.under === undefined)
       throw new InvalidArgument(`Edit ${index + 1} has no node. Add under to the batch or node to the edit.`);
@@ -125,16 +124,16 @@ function readBatch(path: string | undefined, file: string | undefined) {
     return { kind: "text", under: true, expect: item.expect, value: item.value };
   });
 
-  if (batch.edits.some((e) => e.node === undefined && e.expect !== e.value && seen.has(e.value)))
+  if (batch.edits.some((e) => e.expect !== e.value && seen.has(e.value)))
     throw new InvalidArgument(
-      "A replacement must not match another edit's expect value. Use separate edits for chained changes.",
+      "A replacement must not match a scoped edit's expect value. Use separate edits for chained changes.",
     );
 
   return { node: batch.under ?? batch.edits[0].node, actions };
 }
 
 function request(kind: EditAction["kind"] | "batch", flags: Flags, path?: string) {
-  if (kind === "batch") return readBatch(path, flags.file ?? process.env.FIGDRIVER_FILE);
+  if (kind === "batch") return readBatch(path);
 
   if (chosen(!!flags.node?.length, !!flags.selection, flags.under !== undefined) !== 1)
     throw new InvalidArgument(
@@ -192,12 +191,18 @@ export async function runEdit(
   let applied: boolean | null = false;
 
   try {
-    const source = dryRun && node ? readFileTarget(flags, [node]) : flags;
+    const links = actions.flatMap((a) => (a.kind === "text" && a.node ? [a.node] : []));
+
+    if (node !== undefined) links.push(node);
+    const source = dryRun ? readFileTarget(flags, links) : flags;
+    const file = source.file ?? process.env.FIGDRIVER_FILE;
+
+    for (const action of actions) {
+      if (action.kind === "text" && action.node !== undefined) action.node = nodeRef(action.node, file);
+    }
 
     const target: NodeTarget =
-      node === undefined
-        ? { kind: "selection" }
-        : { kind: "nodes", refs: [nodeRef(node, source.file ?? process.env.FIGDRIVER_FILE)] };
+      node === undefined ? { kind: "selection" } : { kind: "nodes", refs: [nodeRef(node, file)] };
 
     return await withWriteInspect(
       source,
@@ -258,13 +263,10 @@ export async function runEdit(
           }
         }
 
-        const code: EditResult["code"] = verified === false ? "VERIFICATION_FAILED" : undefined;
-
         const outcome: EditResult["outcome"] = dryRun ? "preview" : applied ? "applied" : "unchanged";
 
         const common = {
-          code,
-          ok: verified !== false,
+          ...checkStatus(verified !== false, "VERIFICATION_FAILED"),
           file,
           page: edits[0].page,
           applied,

@@ -283,3 +283,52 @@ test("the batch schema supplies an editable example that passes input validation
 
   expect(run.json()).toMatchObject({ code: "BROWSER_UNAVAILABLE", applied: false });
 });
+
+test("a replacement cannot recreate its own match across a boundary without a full-text guard", () => {
+  const action = { kind: "text", replace: "ab", value: "a" } as const;
+  expect(() => textEdit("abb", action)).toThrow(/--expect/);
+  expect(textEdit("abb", { ...action, expect: "abb" })).toBe("ab");
+});
+
+test("a batch preview infers one file from any linked edit while writes still require an explicit file", async () => {
+  const { FIGDRIVER_FILE: _, ...env } = process.env;
+
+  const preview = async (file: string, ...args: string[]) => {
+    const input = JSON.stringify({
+      under: "Settings",
+      edits: [
+        { type: "text", expect: "Save", value: "Done" },
+        { type: "text", node: "https://www.figma.com/design/First/x?node-id=1-2", expect: "X", value: "Y" },
+        { type: "text", node: `https://www.figma.com/design/${file}/x?node-id=1-3`, expect: "A", value: "B" },
+      ],
+    });
+
+    const run = await Bun.$`printf %s ${input} | bun cli/main.ts edit batch - ${args} --json`
+      .env({ ...env, CDP_PORT: "1" })
+      .quiet()
+      .nothrow();
+
+    return run.json();
+  };
+
+  expect(await preview("First", "--dry-run")).toMatchObject({ code: "BROWSER_UNAVAILABLE", applied: false });
+  expect(await preview("Second", "--dry-run")).toMatchObject({ code: "FILE_MISMATCH", applied: false });
+  expect(await preview("First")).toMatchObject({ code: "FILE_REQUIRED", applied: false });
+});
+
+test("a targeted batch edit cannot create a label another edit finds by scope", async () => {
+  const input = JSON.stringify({
+    under: "Card",
+    edits: [
+      { type: "text", node: "Card / Title", expect: "Old", value: "Join" },
+      { type: "text", expect: "Join", value: "Sign up" },
+    ],
+  });
+
+  const run = await Bun.$`printf %s ${input} | CDP_PORT=1 bun cli/main.ts edit batch - --json`.quiet().nothrow();
+  expect(run.json()).toMatchObject({
+    code: "INVALID_ARGUMENT",
+    applied: false,
+    error: expect.stringMatching(/chained/),
+  });
+});

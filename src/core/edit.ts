@@ -13,7 +13,12 @@ export function textEdit(text: string, action: Extract<EditAction, { kind: "text
 
   if (text.indexOf(replace, start + 1) !== -1) throw new Error("More than one match. Pass a longer --replace string.");
 
-  return text.slice(0, start) + value + text.slice(end);
+  const result = text.slice(0, start) + value + text.slice(end);
+
+  if (expect === undefined && result.includes(replace))
+    throw new Error("The edited label would still match --replace. Pass --expect with the full current text.");
+
+  return result;
 }
 
 type Property = { type: string; value: string | boolean; boundVariables?: object };

@@ -112,6 +112,7 @@ importDesign({
 
 type Result = {
   ok: boolean;
+  code?: string;
   error?: string;
   result?: unknown;
   outcome?: string;
@@ -444,7 +445,7 @@ try {
     const r = await run();
     const after = await state();
 
-    if (r.outcome !== "replace") return `outcome ${r.outcome}`;
+    if (r.outcome !== "replace") return `outcome ${r.outcome}: ${r.reason ?? r.error}`;
 
     if (after.roots.length !== before.roots.length || after.roots.some((id) => before.roots.includes(id)))
       return "the output was not rebuilt";
@@ -577,8 +578,8 @@ try {
       ["run", second],
       ["eval", other],
     ] as const) {
-      if (r.ok || !r.error?.includes("still writing"))
-        return `a second ${what} was not refused: ${r.error ?? r.outcome}`;
+      if (r.ok || r.code !== "WRITE_BUSY" || !r.error?.includes("still writing"))
+        return `expected WRITE_BUSY for a second ${what}, got ${r.code ?? r.outcome}: ${r.error}`;
     }
 
     if (done.outcome !== "replace") return `the first run ended ${done.outcome ?? done.error}`;

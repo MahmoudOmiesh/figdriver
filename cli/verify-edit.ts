@@ -70,6 +70,10 @@ function updateLabel(label: Layer, actual: Layer | undefined, value: string, sta
 
   if (stable || !size || !oldSize || isDeepStrictEqual(oldSize, size)) return;
 
+  if (label.textAutoResize === "NONE" || label.textAutoResize === "TRUNCATE") return;
+
+  if (label.textAutoResize === "HEIGHT" && oldSize[0] !== size[0]) return;
+
   if (label.at && at && label.positioning === "AUTO") {
     const aligned = label.at.every((original, i) => {
       const shift = at[i] - original;
@@ -86,46 +90,56 @@ function updateLabel(label: Layer, actual: Layer | undefined, value: string, sta
 
 type Index = ReturnType<typeof indexLayers>;
 
-const delta = (from?: [number, number], to?: [number, number]) =>
-  from && to ? [to[0] - from[0], to[1] - from[1]] : [0, 0];
-
 function allowReflow(original: Index, expected: Index, actual: Index) {
   const moved = new Set<string>();
+  const resized = new Set<string>();
 
-  for (const [id, { layer }] of expected) {
+  for (const { layer } of [...expected.values()].reverse()) {
+    const { id, layout, children, size } = layer;
     const was = original.get(id)?.layer;
 
-    if (layer.text === was?.text || isDeepStrictEqual(layer.size, was?.size)) continue;
-    let child = id;
+    if (layer.text !== was?.text && !isDeepStrictEqual(size, was?.size)) resized.add(id);
 
-    for (let up = expected.get(child)?.parent; up; child = up, up = expected.get(up)?.parent) {
-      const parent = expected.get(up)!.layer;
+    if (!layout || !children) continue;
 
-      if (!parent.layout || expected.get(child)?.layer.positioning === "ABSOLUTE") break;
+    const growth = [0, 0];
+    const shrink = [0, 0];
 
-      for (const c of parent.children ?? []) {
-        const at = actual.get(c.id)?.layer.at;
+    for (const child of children) {
+      if (!resized.has(child.id) || child.positioning === "ABSOLUTE" || !child.size) continue;
+      const before = original.get(child.id)?.layer.size;
 
-        if (c.positioning !== "ABSOLUTE" && at && !isDeepStrictEqual(c.at, at)) {
-          c.at = at;
-          moved.add(c.id);
-        }
+      if (!before) continue;
+
+      for (const axis of [0, 1]) {
+        const change = child.size[axis] - before[axis];
+        const limit = change > 0 ? growth : shrink;
+        const along = layout.mode === (axis === 0 ? "HORIZONTAL" : "VERTICAL");
+        limit[axis] = along ? limit[axis] + Math.abs(change) : Math.max(limit[axis], Math.abs(change));
       }
+    }
 
-      const grown = delta(original.get(child)?.layer.size, expected.get(child)?.layer.size);
-      const size = actual.get(up)?.layer.size;
-      const change = delta(parent.size, size);
+    if (!growth.some(Boolean) && !shrink.some(Boolean)) continue;
 
-      if (!change.some(Boolean)) break;
+    for (const child of children) {
+      const at = actual.get(child.id)?.layer.at;
 
-      if (
-        !change.every(
-          (d, i) => d === 0 || (Math.sign(d) === Math.sign(grown[i]) && Math.abs(d) <= Math.abs(grown[i]) + 0.02),
-        )
-      )
-        break;
-      parent.size = size;
-      moved.add(up);
+      if (child.positioning === "ABSOLUTE" || !child.at || !at || isDeepStrictEqual(child.at, at)) continue;
+
+      if (child.at.every((v, i) => Math.abs(v - at[i]) <= growth[i] + shrink[i] + 0.02)) {
+        child.at = at;
+        moved.add(child.id);
+      }
+    }
+
+    const next = actual.get(id)?.layer.size;
+
+    if (!size || !next || isDeepStrictEqual(size, next)) continue;
+
+    if (size.every((v, i) => next[i] >= v - shrink[i] - 0.02 && next[i] <= v + growth[i] + 0.02)) {
+      layer.size = next;
+      moved.add(id);
+      resized.add(id);
     }
   }
 
@@ -212,7 +226,8 @@ export function verifyEdits(
   const { changes } = compareLayers(before, after);
   const { changes: unexpected } = compareLayers(expected, after);
   const limit = 50;
-  const reflow = changes.filter((c) => reflowed.has(c.id) && !unexpected.some((u) => u.id === c.id));
+  const unexpectedIds = new Set(unexpected.map((c) => c.id));
+  const reflow = changes.filter((c) => reflowed.has(c.id) && !unexpectedIds.has(c.id));
 
   return {
     page: before.id,
@@ -222,6 +237,7 @@ export function verifyEdits(
     unexpected: unexpected.slice(0, limit),
     unexpectedCount: unexpected.length,
     reflow: reflow.slice(0, limit),
+    reflowCount: reflow.length,
     truncated: changes.length > limit || unexpected.length > limit || reflow.length > limit,
   };
 }

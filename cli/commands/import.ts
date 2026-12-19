@@ -16,7 +16,7 @@ import type {
   RunResult,
 } from "../result";
 import { inspect, pageSourceLabel, pageSourceOf, target, withFigma, withWrite, type CommonFlags } from "../session";
-import { Problem, usersAre, write } from "../shared";
+import { checkStatus, InvalidArgument, Problem, usersAre, write } from "../shared";
 import { fileKeyOf, parseNodeId, readFileTarget } from "../target";
 import { auditReport, exportScreens, reportAudit } from "./verify";
 
@@ -31,7 +31,7 @@ const START = `(() => {
 })()`;
 
 function folderOf(dir: string | undefined) {
-  if (!dir) throw new Problem("Name the design's folder, such as ./landing");
+  if (!dir) throw new InvalidArgument("Name the design's folder, such as ./landing");
 
   return dir;
 }
@@ -180,8 +180,7 @@ export async function runDesign(
 
       return {
         command: "import run",
-        ok: outcome === "replace" && !!screens,
-        code: outcome === "replace" && screens ? undefined : "IMPORT_INCOMPLETE",
+        ...checkStatus(outcome === "replace" && !!screens, "IMPORT_INCOMPLETE"),
         design: name,
         file,
         page,
@@ -199,7 +198,7 @@ export async function runDesign(
       };
     },
   ).catch((e: Error) => {
-    throw e instanceof Problem ? new Problem(explain(e.message)) : e;
+    throw e instanceof Problem ? new Problem(explain(e.message), e.details) : e;
   });
 }
 
@@ -223,8 +222,7 @@ export async function runImportAudit(
 
   return {
     command: "import audit",
-    ok: audit.clean,
-    code: audit.clean ? undefined : "AUDIT_FAILED",
+    ...checkStatus(audit.clean, "AUDIT_FAILED"),
     design: build?.name ?? null,
     ruleset,
     file,
@@ -251,6 +249,7 @@ export async function runImportParityCommand(
         if (file.key !== build.file) {
           throw new Problem(
             `${dir}/out/design.json records a build in the Figma file ${build.file}, but the open file is ${file.name} (${file.key}). Name that file with --file, or run \`figdriver import run ${dir}\` here first.`,
+            { code: "FILE_MISMATCH", next: "figdriver doctor --json" },
           );
         }
 

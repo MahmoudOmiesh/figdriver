@@ -45,7 +45,10 @@ export type PageRef = { name: string; id: string };
 /** A completed check that found problems. The command exits 1 with ok false. */
 export type CheckCode = "VERIFICATION_FAILED" | "PARITY_FAILED" | "AUDIT_FAILED" | "IMPORT_INCOMPLETE";
 
-type Common = { ok: boolean; code?: CheckCode; warnings: string[]; files: string[] };
+type Common<Code extends CheckCode = never> = { warnings: string[]; files: string[] } & (
+  | { ok: true; code?: never }
+  | { ok: false; code: Code }
+);
 
 /**
  * The file and page a command acted on. For `import run` and `eval`, the page is `--page`'s or else the current one, as
@@ -122,7 +125,7 @@ export type CaptureResult = Common & {
  * `outcome` is "replace" when the build replaced its name's output on `page`; otherwise the build is on `draft`, `reason` says why,
  * and after "failed" `committed` lists each change that stayed. `ok` is true only for "replace" with its screens exported.
  */
-export type RunResult = Common & {
+export type RunResult = Common<"IMPORT_INCOMPLETE"> & {
   command: "import run";
   file: FileRef;
   page: RunPage;
@@ -142,7 +145,7 @@ export type RunResult = Common & {
  * `design` is the folder's design for `import audit <dir>`, or null for whole-file `import audit` and page `audit`.
  * `ruleset` is the rules applied: `authored` for `audit`, `run` for `import audit`.
  */
-export type AuditResult = Common &
+export type AuditResult = Common<"AUDIT_FAILED"> &
   InFile & { command: "audit" | "import audit"; design: string | null; ruleset: AuditRules; audit: AuditReport };
 
 export type ExportedImage = {
@@ -173,7 +176,7 @@ export type ExportResult = Common &
  * For `import parity <dir>`, `build` is the build compared on its page or draft page. For `parity <node-id> <ref.png>`,
  * `design` and `build` are null and `node` is the compared node id. `ok` is false when a section exceeds `maxMismatch` percent.
  */
-export type ParityResult = Common &
+export type ParityResult = Common<"PARITY_FAILED"> &
   InFile & {
     command: "parity" | "import parity";
     design: string | null;
@@ -198,10 +201,11 @@ export type EditVerification = {
   unexpectedCount: number;
   /** Auto layout moved or resized these layers because an edited label changed size. They count as expected. */
   reflow: LayerChange[];
+  reflowCount: number;
   truncated: boolean;
 };
 
-type EditStatus = Common &
+type EditStatus = Common<"VERIFICATION_FAILED"> &
   InFile & {
     dryRun: boolean;
     /** `unchanged` means every target already had the requested value, so nothing was written. */
@@ -236,7 +240,7 @@ export type LayerChange = {
 
 export type SnapshotResult = Common & InFile & { command: "snapshot"; root: string; count: number };
 
-export type ComparisonResult = Common &
+export type ComparisonResult = Common<"VERIFICATION_FAILED"> &
   InFile & {
     command: "diff" | "verify";
     snapshot: string;

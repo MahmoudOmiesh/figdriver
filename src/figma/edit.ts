@@ -88,37 +88,34 @@ async function plansFor(root: BaseNode, actions: EditAction[], verify: boolean) 
         ? root.findAllWithCriteria({ types: ["TEXT"] })
         : [];
 
-  const having = (part: string) => texts.filter((n) => n.characters.includes(part));
-
   const named = await Promise.all(actions.map((a) => (a.kind === "text" && a.node ? nodeOf(a.node) : undefined)));
   const plans: Plan[] = [];
 
   for (const [index, action] of actions.entries()) {
     const own = named[index];
 
-    if (own) {
-      plans.push(plan(own, action, verify));
-      continue;
-    }
-
-    if (action.kind !== "text" || !action.under) {
-      plans.push(plan(root, action, verify));
+    if (own || action.kind !== "text" || !action.under) {
+      plans.push(plan(own ?? root, action, verify));
       continue;
     }
 
     const { expect, replace } = action;
-    const matches = expect === undefined ? having(replace) : texts.filter((n) => n.characters === expect);
+
+    const matches = texts.filter((n) =>
+      expect === undefined ? n.characters.includes(replace) : n.characters === expect,
+    );
 
     if (matches.length !== 1) {
       const next = `figdriver find --under '${root.id}' --type TEXT`;
       const prefix = actions.length > 1 ? `Edit ${index + 1}: ` : "";
 
-      const result = expect === undefined ? action.value : resultOf(action);
+      const result = resultOf(action);
       const reads = expect === undefined ? "contains" : "reads";
 
-      const already = matches.length
-        ? []
-        : texts.filter((n) => (expect === undefined ? n.characters.includes(result) : n.characters === result));
+      const already =
+        matches.length || (expect === undefined && !result)
+          ? []
+          : texts.filter((n) => (expect === undefined ? n.characters.includes(result) : n.characters === result));
 
       const what = expect === undefined ? `labels containing ${JSON.stringify(replace)}` : "exact matches";
 
@@ -130,8 +127,7 @@ async function plansFor(root: BaseNode, actions: EditAction[], verify: boolean) 
       );
     }
 
-    const [node] = matches;
-    plans.push(plan(node, expect === undefined ? { ...action, expect: node.characters } : action, verify, root.id));
+    plans.push(plan(matches[0], action, verify, root.id));
   }
 
   return plans;
@@ -269,7 +265,7 @@ function plan(node: BaseNode, action: EditAction, verify: boolean, scope?: strin
 async function snapshot(page: string) {
   const {
     layers: [root],
-  } = await layers({ kind: "page", page }, Number.MAX_SAFE_INTEGER, { ...SNAPSHOT_OPTIONS, autoRename: true });
+  } = await layers({ kind: "page", page }, Number.MAX_SAFE_INTEGER, { ...SNAPSHOT_OPTIONS, editVerification: true });
 
   return root;
 }
@@ -308,7 +304,7 @@ export async function edit(
 
     const png = async () => {
       if (imageNode.type === "PAGE" || !("exportAsync" in imageNode))
-        throw new Error("Choose an exportable frame for --out.");
+        throw new Error("The scope and targets share no exportable layer. Split the edits by frame or omit --out.");
 
       return figma.base64Encode(await imageNode.exportAsync({ format: "PNG" }));
     };

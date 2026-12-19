@@ -20,6 +20,10 @@ export const SNAPSHOT_OPTIONS: InspectOptions = {
 
 const DEFAULT_COMPACT_BUDGET_BYTES = 48 * 1024;
 
+export function shellArgument(value: string) {
+  return "'" + value.replace(/'/g, "'\\''") + "'";
+}
+
 export function otherUsers(me: ActiveUserRef | null, active: readonly ActiveUserRef[] | null): string[] | null {
   if (!active) return null;
   const out: string[] = [];

@@ -1287,7 +1287,7 @@ describe("parity verdicts", () => {
       );
 
       expect(result.sections[0].mismatch).toBeLessThan(0.02);
-      expect(result.ok).toBe(false);
+      expect(result).toMatchObject({ ok: false, code: "PARITY_FAILED" });
       expect(result.sections[0].hotspot).toEqual({ x: 113, y: 79, width: 32, height: 32, mismatch: 1 });
       expect(result.warnings.join(" ")).toContain("--max-local-mismatch");
     } finally {
@@ -1334,7 +1334,14 @@ describe("parity verdicts", () => {
         quiet,
       );
 
-      expect(strict).toMatchObject({ ok: false, node: "1:2", design: null, build: null, maxMismatch: 10 });
+      expect(strict).toMatchObject({
+        ok: false,
+        code: "PARITY_FAILED",
+        node: "1:2",
+        design: null,
+        build: null,
+        maxMismatch: 10,
+      });
       expect(strict).toMatchObject({ mismatchUnit: "fraction", thresholdUnit: "percent" });
       expect(strict.sections[0].mismatch).toBeCloseTo(0.2);
       expect(strict.warnings.join("\n")).toMatch(
@@ -1390,7 +1397,7 @@ describe("parity verdicts", () => {
 
     try {
       const result = await runParity(dir, build, sections, { maxMismatch: 5 }, () => {});
-      expect(result.ok).toBe(false);
+      expect(result).toMatchObject({ ok: false, code: "PARITY_FAILED" });
       expect(result.sections.map((p) => p.mismatch)).toEqual([0, 0.2]);
       expect(result.warnings).toEqual([expect.stringMatching(/1 of 2 sections .* Section\/Footer 20\.00%/)]);
       expect(result.files).toEqual([`${dir}/out/parity/1-hero.png`, `${dir}/out/parity/2-footer.png`]);
@@ -1452,5 +1459,23 @@ test("read commands accept a layer link from the target file and refuse one from
       .nothrow();
 
     expect([args[0], inferred.json().code]).toEqual([args[0], "BROWSER_UNAVAILABLE"]);
+  }
+});
+
+test("invalid command arguments give a command-specific recovery hint", () => {
+  for (const args of [
+    ["export", "sample.png", "--selection", "--images"],
+    ["parity", "1:2"],
+    ["snapshot"],
+    ["verify"],
+    ["diff"],
+    ["eval", "--bundle", "-"],
+    ["tokens", "export", "vars.css", "--format", "invalid"],
+    ["import", "run"],
+  ]) {
+    const { stdout, status } = figdriver(...args, "--json");
+    expect(status).toBe(1);
+    const result = JSON.parse(stdout);
+    expect(result).toMatchObject({ code: "INVALID_ARGUMENT", next: `figdriver ${result.command} --help` });
   }
 });

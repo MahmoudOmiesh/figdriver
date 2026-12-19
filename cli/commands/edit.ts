@@ -5,7 +5,7 @@ import { bundleEval } from "../bundle";
 import type { Session } from "../cdp";
 import type { EvalResult } from "../result";
 import { pageSourceLabel, pageSourceOf, withWrite, type CommonFlags } from "../session";
-import { Problem } from "../shared";
+import { InvalidArgument, Problem } from "../shared";
 import { fileKeyOf } from "../target";
 
 const DEFAULT_EVAL_TIMEOUT = 600;
@@ -62,22 +62,22 @@ type EvalFlags = CommonFlags & {
 
 function sourceOf(path: string | undefined, flags: EvalFlags): { bundle: string } | { code: string } {
   if (flags.expression !== undefined && path !== undefined)
-    throw new Problem("Pass either a script file (or - for stdin) or -e, not both.");
+    throw new InvalidArgument("Pass either a script file (or - for stdin) or -e, not both.");
 
   if (path === "-" && flags.bundle)
-    throw new Problem("--bundle requires a script file path and cannot be used with - (stdin).");
+    throw new InvalidArgument("--bundle requires a script file path and cannot be used with - (stdin).");
 
-  if (flags.bundle && !path) throw new Problem("--bundle requires a script file path.");
+  if (flags.bundle && !path) throw new InvalidArgument("--bundle requires a script file path.");
 
   if (path && path !== "-") {
-    if (!existsSync(path)) throw new Problem(`No script file at ${path}.`);
+    if (!existsSync(path)) throw new InvalidArgument(`No script file at ${path}.`);
 
     if (flags.bundle || /\.(?:ts|mts|cts|tsx)$/.test(path)) return { bundle: path };
   }
 
   const code = flags.expression ?? (path ? readFileSync(path === "-" ? 0 : path, "utf8") : "");
 
-  if (!code.trim()) throw new Problem("Pass a script file, - to read stdin, or code with -e.");
+  if (!code.trim()) throw new InvalidArgument("Pass a script file, - to read stdin, or code with -e.");
 
   return { code };
 }
@@ -116,12 +116,14 @@ export async function runEval(
       return { command: "eval", ok: true, file, page, pageSource, result, warnings: [], files: [] };
     },
   ).catch((e: Error) => {
+    const details = e instanceof Problem ? e.details : undefined;
     const mapped = e instanceof Problem ? mapStack(e.message) : e.message;
 
     if (prepared && !flags["read-only"])
       throw new Problem(
         `${mapped}\nChanges may already be applied. Run \`figdriver doctor --json\`, wait for writing to clear, then inspect the affected layers before retrying.`,
+        { code: "WRITE_UNCERTAIN", applied: null, next: "figdriver doctor --json", ...details },
       );
-    throw mapped === e.message ? e : new Problem(mapped);
+    throw mapped === e.message ? e : new Problem(mapped, details);
   });
 }

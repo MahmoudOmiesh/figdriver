@@ -1,4 +1,4 @@
-import { execSync } from "node:child_process";
+import { execSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -254,6 +254,17 @@ try {
 
         if (shipped !== "CHANGELOG.md,LICENSE,README.md,cli,dist,index.d.ts,index.js,package.json,src")
           throw new Error(`the package ships ${shipped}`);
+
+        const large = spawnSync("node", [join(installed, "dist/cli.js"), "edit", "batch", "-", "--json"], {
+          cwd: app,
+          input: JSON.stringify({ ["x".repeat(800_000)]: 1 }),
+          encoding: "utf8",
+        });
+
+        const failure: ErrorResult = JSON.parse(large.stdout);
+
+        if (large.status !== 1 || failure.code !== "INVALID_ARGUMENT" || failure.applied !== false)
+          throw new Error("Expected a complete JSON refusal for an invalid batch piped to Node.");
         runImportGuide(app, run);
         writeFileSync(join(app, "tsconfig.json"), JSON.stringify(consumerTsconfig));
         writeFileSync(
@@ -269,7 +280,7 @@ try {
         );
         writeFileSync(
           join(app, "check-result.ts"),
-          `import type { RunResult } from "figdriver/result";\nexport type Check = RunResult["outcome"];\n`,
+          `import type { RunResult } from "figdriver/result";\nexport type Check = RunResult["outcome"];\nfunction checkCode(result: RunResult): "IMPORT_INCOMPLETE" | undefined { return result.ok ? undefined : result.code; }\n`,
         );
         writeFileSync(
           join(app, "check-nodenext.ts"),

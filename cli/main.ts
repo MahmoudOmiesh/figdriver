@@ -125,7 +125,7 @@ const VALUES: ReadonlyMap<
   ["ruleset", ["run or authored", (v) => v === "run" || v === "authored"]],
 ]);
 
-type ParsedFlags = ReturnType<typeof parse>["values"];
+type ParsedFlags = NonNullable<ReturnType<typeof parse>>["values"];
 
 type Flags = Omit<ParsedFlags, "help" | "version">;
 
@@ -390,7 +390,7 @@ export const COMMANDS = {
         flags: EDIT_FLAGS,
         summary: "Change several exact labels in a single undo step",
         details:
-          "Read a JSON file or pass - for stdin. An edit with node changes that layer if its text equals expect. Every other expect must match one label under the batch's under. Use distinct labels. All targets are checked before writes. Partial writes are possible on failure." +
+          "Read a JSON file or pass - for stdin. An edit with node resolves independently of under. It changes that layer if its text equals expect. Every other expect must match one label under the batch's under. Use distinct labels. All targets are checked before writes. Partial writes are possible on failure." +
           EDIT_HELP,
         writes: EDIT_WRITE,
         inputExample: {
@@ -414,7 +414,7 @@ export const COMMANDS = {
         flags: ["node", "selection", "under", "value", "replace", "expect", ...EDIT_FLAGS],
         summary: "Replace text or a unique substring, respecting instance bindings",
         details:
-          "--expect checks the full text. With --node, if the text already reads the requested result, nothing is written and outcome is unchanged. With --under, exactly one label must match --expect, or contain --replace when --expect is omitted. If --value contains --replace, pass --expect. --replace changes a unique substring. Replacements must stay within one text style. Bound labels update the owning instance. --out exports the --under root, or the edited target and for a batch the layer holding all its targets." +
+          "--expect checks the full text. With --node, if the text already reads the requested result, nothing is written and outcome is unchanged. With --under, exactly one label must match --expect, or contain --replace when --expect is omitted. If the resulting label still contains --replace, pass --expect. Use the original id and --expect for retries. --replace changes a unique substring. Replacements must stay within one text style. Bound labels update the owning instance. --out exports the --under root, or the edited target and for a batch the layer holding all its targets." +
           EDIT_HELP,
         writes: EDIT_WRITE,
         examples: [
@@ -696,7 +696,7 @@ export function usage(path: readonly string[] = []): string {
 
 const emit = process.stdout.write.bind(process.stdout);
 
-function fail(command: string, message: string, details: Problem["details"] = { code: "INVALID_ARGUMENT" }): never {
+function fail(command: string, message: string, details: Problem["details"] = { code: "INVALID_ARGUMENT" }) {
   const code = details.code ?? "COMMAND_FAILED";
   const known = resolveCommand(command.split(" ")).leaf;
 
@@ -711,7 +711,7 @@ function fail(command: string, message: string, details: Problem["details"] = { 
       `${JSON.stringify({ ...details, command, ok: false, error: message, code, next, applied } satisfies ErrorResult)}\n`,
     );
   else console.error(`error: ${message}`);
-  process.exit(1);
+  process.exitCode = 1;
 }
 
 function parse() {
@@ -732,13 +732,16 @@ function parse() {
 }
 
 async function main() {
-  const { values, positionals, tokens } = parse();
+  const parsed = parse();
+
+  if (!parsed) return;
+  const { values, positionals, tokens } = parsed;
   const [name, ...rest] = positionals;
 
   if (values.json) process.on("uncaughtException", (e) => fail(resolveCommand(positionals).name, e.message, {}));
 
   if (values.help && values.json)
-    fail(resolveCommand(positionals).name, "--help prints text for people. Run it without --json.");
+    return fail(resolveCommand(positionals).name, "--help prints text for people. Run it without --json.");
 
   if (values.version && !name) {
     if (values.json)
@@ -746,13 +749,15 @@ async function main() {
         `${JSON.stringify({ command: "version", ok: true, version: VERSION, warnings: [], files: [] } satisfies VersionResult)}\n`,
       );
     else console.log(VERSION);
-    process.exit(0);
+
+    return;
   }
 
   if (!name) {
-    if (values.json) fail("", "Name a command. Run `figdriver --help`.");
+    if (values.json) return fail("", "Name a command. Run `figdriver --help`.");
     console.log(usage());
-    process.exit(0);
+
+    return;
   }
 
   const { name: fullName, group, leaf } = resolveCommand(positionals);
@@ -760,14 +765,15 @@ async function main() {
 
   if (values.help || (group && !sub && !values.json)) {
     console.log(usage(positionals));
-    process.exit(0);
+
+    return;
   }
 
   if (!leaf) {
-    if (!group) fail(name, `Unknown command "${name}". Commands: ${Object.keys(COMMANDS).join(", ")}.`);
+    if (!group) return fail(name, `Unknown command "${name}". Commands: ${Object.keys(COMMANDS).join(", ")}.`);
     const subs = Object.keys(group.subcommands).join(", ");
 
-    fail(
+    return fail(
       name,
       sub ? `Unknown subcommand "${name} ${sub}". Subcommands: ${subs}.` : `Choose a ${name} subcommand: ${subs}.`,
     );
@@ -777,7 +783,7 @@ async function main() {
 
   const stray = Object.keys(values).find((flag) => !leaf.flags.some((f) => f === flag));
 
-  if (stray) fail(fullName, `${fullName} takes no --${stray}. Run \`figdriver ${fullName} --help\`.`);
+  if (stray) return fail(fullName, `${fullName} takes no --${stray}. Run \`figdriver ${fullName} --help\`.`);
 
   const seen = new Set<string>();
 
@@ -785,12 +791,12 @@ async function main() {
     if (token.kind !== "option" || token.value === undefined || leaf.repeatable?.some((flag) => flag === token.name))
       continue;
 
-    if (seen.has(token.name)) fail(fullName, `Pass exactly one --${token.name} value to ${fullName}.`);
+    if (seen.has(token.name)) return fail(fullName, `Pass exactly one --${token.name} value to ${fullName}.`);
     seen.add(token.name);
   }
 
   if (args.length > leaf.most) {
-    fail(
+    return fail(
       fullName,
       `${fullName} takes ${leaf.most ? `at most ${leaf.most} argument${leaf.most > 1 ? "s" : ""}` : "no arguments"}, and got ${args.length}: ${args.map((a) => JSON.stringify(a)).join(" ")}. Run \`figdriver ${fullName} --help\`.`,
     );
@@ -799,7 +805,7 @@ async function main() {
   for (const [flag, [form, valid]] of VALUES) {
     const value = values[flag];
 
-    if (value !== undefined && !valid(value)) fail(fullName, `--${flag} takes ${form}, not "${value}".`);
+    if (value !== undefined && !valid(value)) return fail(fullName, `--${flag} takes ${form}, not "${value}".`);
   }
 
   if (values["budget-kib"] !== undefined) values.compact = true;
@@ -818,7 +824,8 @@ async function main() {
     if (result && !result.ok) process.exitCode = 1;
   } catch (e) {
     if (!(e instanceof Problem) && !values.json) throw e;
-    fail(fullName, messageOf(e), e instanceof Problem ? e.details : {});
+
+    return fail(fullName, messageOf(e), e instanceof Problem ? e.details : {});
   }
 }
 

@@ -164,6 +164,7 @@ export type PrototypeAction = {
 
 export type Layer = {
   autoRename?: true;
+  textAutoResize?: "NONE" | "WIDTH_AND_HEIGHT" | "HEIGHT" | "TRUNCATE";
   parentId?: string;
   locked?: true;
   positioning?: string;
@@ -254,7 +255,7 @@ export type InspectOptions = {
   include?: InspectInclude[];
   expandInstances?: boolean;
   snapshot?: boolean;
-  autoRename?: boolean;
+  editVerification?: boolean;
 };
 
 export type NodeTarget = { kind: "nodes"; refs: string[] } | { kind: "selection" } | { kind: "page"; page: string };

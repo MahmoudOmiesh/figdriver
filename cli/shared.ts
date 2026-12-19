@@ -1,6 +1,10 @@
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import type { ErrorResult } from "./result";
+import type { CheckCode, ErrorResult } from "./result";
+
+export function checkStatus<Code extends CheckCode>(ok: boolean, code: Code) {
+  return ok ? ({ ok: true } as const) : ({ ok: false, code } as const);
+}
 
 export class Problem extends Error {
   constructor(

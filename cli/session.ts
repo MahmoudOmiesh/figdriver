@@ -27,7 +27,7 @@ async function ensureInspect(s: Session) {
 }
 
 function inspectExpr<K extends keyof InspectApi>(name: K, ...args: Parameters<InspectApi[K]>) {
-  return `figdriver.${name}(${args.map((a) => JSON.stringify(a)).join(", ")})`;
+  return `figdriver.${name}(${args.map((a) => JSON.stringify(a)).join(", ")}).catch(figdriverFailure)`;
 }
 
 function unwrap<T extends object>(result: T | TabFailure): T {
@@ -38,7 +38,7 @@ function unwrap<T extends object>(result: T | TabFailure): T {
 }
 
 export async function inspect<K extends keyof InspectApi>(s: Session, name: K, ...args: Parameters<InspectApi[K]>) {
-  const call = `${inspectExpr(name, ...args)}.catch(figdriverFailure)`;
+  const call = inspectExpr(name, ...args);
   const run = async () => unwrap(await s.evaluate<Awaited<ReturnType<InspectApi[K]>> | TabFailure>(call, 300));
 
   if (!injected.has(s)) {
@@ -141,13 +141,13 @@ export function withWriteInspect<K extends keyof InspectApi, R>(
   args: Parameters<InspectApi[K]>,
   use: (s: Session, file: FileRef, page: PageRef, result: Awaited<ReturnType<InspectApi[K]>>) => Promise<R> | R,
 ) {
-  return withWrite<Awaited<ReturnType<InspectApi[K]>>, R>(
+  return withWrite<Awaited<ReturnType<InspectApi[K]>> | TabFailure, R>(
     flags,
     command,
     timeout,
     opts,
     inspectExpr(name, ...args),
-    use,
+    (s, file, page, result) => use(s, file, page, unwrap(result)),
   );
 }
 

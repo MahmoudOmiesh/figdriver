@@ -1,4 +1,4 @@
-import { sectionPlanOf } from "../../src/core/inspect";
+import { sectionPlanOf, shellArgument } from "../../src/core/inspect";
 import type { FindQuery, InspectInclude, Layer, NodeTarget } from "../../src/core/protocol";
 import type { FindResult, InspectResult } from "../result";
 import { inspect, withFigma, type CommonFlags } from "../session";
@@ -33,9 +33,9 @@ function summarizeOverflow(layers: Layer[], size: number, pageName?: string, nod
   const more = plan.length > 12 ? [`  … and ${plan.length - 12} more top-level nodes`] : [];
 
   const narrow = nodeId
-    ? `figdriver find --under ${nodeId} --type TEXT,INSTANCE`
+    ? `figdriver find --under ${shellArgument(nodeId)} --type TEXT,INSTANCE`
     : pageName
-      ? `figdriver find --page ${JSON.stringify(pageName)} --type TEXT,INSTANCE`
+      ? `figdriver find --page ${shellArgument(pageName)} --type TEXT,INSTANCE`
       : `figdriver find --type TEXT,INSTANCE`;
 
   return [
@@ -162,31 +162,31 @@ export async function runFind(
 
   const [file, page, found, warnings] = await withFigma(source, "find", async (s, file, page) => {
     const found = await inspect(s, "find", query);
-    const none: string[] = [];
+    const warnings: string[] = [];
 
-    if (found.total || (query.name === undefined) === (query.text === undefined))
-      return [file, page, found, none] as const;
+    const value = query.text ?? query.name;
 
-    const [field, other, value] =
-      query.text === undefined ? (["name", "text", query.name] as const) : (["text", "name", query.text] as const);
+    if (found.total || value === undefined || (query.name !== undefined && query.text !== undefined))
+      return [file, page, found, warnings] as const;
+
+    const [field, other] = query.text === undefined ? ["name", "text"] : ["text", "name"];
 
     const { total } = await inspect(s, "find", { ...query, [field]: undefined, [other]: value, limit: 1 });
 
-    const scope = [
-      flags.under === undefined ? "" : ` --under ${JSON.stringify(flags.under)}`,
-      flags.page === undefined ? "" : ` --page ${JSON.stringify(flags.page)}`,
-      flags["all-pages"] ? " --all-pages" : "",
-      flags.type === undefined ? "" : ` --type ${flags.type}`,
-      flags.component === undefined ? "" : ` --component ${JSON.stringify(flags.component)}`,
-    ].join("");
+    if (!total) return [file, page, found, warnings] as const;
 
+    const scope = ["under", "page", "type", "component"] as const;
+
+    const filters = scope.flatMap((flag) =>
+      flags[flag] === undefined ? [] : [`--${flag} ${shellArgument(flags[flag])}`],
+    );
+
+    if (flags["all-pages"]) filters.push("--all-pages");
+    filters.push(`--${other} ${shellArgument(value)}`, `--file ${shellArgument(file.key)}`);
     const layers = total === 1 ? "1 layer matches" : `${total} layers match`;
-
-    const warnings = total
-      ? [
-          `No layer's ${field} contains ${JSON.stringify(value)}, but ${layers} by ${other}. Run: figdriver find${scope} --${other} ${JSON.stringify(value)}`,
-        ]
-      : none;
+    warnings.push(
+      `No layer's ${field} contains ${JSON.stringify(value)}, but ${layers} by ${other}. Run: figdriver find ${filters.join(" ")}`,
+    );
 
     return [file, page, found, warnings] as const;
   });

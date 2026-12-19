@@ -25,7 +25,7 @@ import type {
   Screen,
 } from "../result";
 import { inspect, withFigma, type CommonFlags } from "../session";
-import { chosen, Problem, slug, swapIn, write } from "../shared";
+import { checkStatus, chosen, InvalidArgument, Problem, slug, swapIn, write } from "../shared";
 import { nodeRef, parseNodeId, readFileTarget } from "../target";
 
 export function screenFiles(dir: string, screens: { name: string; id: string }[], ext = "png") {
@@ -128,7 +128,7 @@ function boundsOf(typed: string | undefined, fallback: ExportBounds): ExportBoun
   if (typed === undefined) return fallback;
 
   if (typed === "render" || typed === "layout") return typed;
-  throw new Problem(`--bounds takes render or layout, not "${typed}".`);
+  throw new InvalidArgument(`--bounds takes render or layout, not "${typed}".`);
 }
 
 export function detectImageFormat(bytes: Uint8Array): RawImageFormat {
@@ -244,16 +244,17 @@ function exportOptions(flags: ExportFlags, file?: string) {
   const typed = flags.format;
   const format = FORMATS.find((f) => f === typed);
 
-  if (typed !== undefined && !format) throw new Problem(`--format takes ${FORMATS.join(", ")}, not "${typed}".`);
+  if (typed !== undefined && !format)
+    throw new InvalidArgument(`--format takes ${FORMATS.join(", ")}, not "${typed}".`);
   const ext = extname(file ?? "");
   const implied = EXTENSIONS.get(ext.toLowerCase());
 
   if (format && implied && format !== implied)
-    throw new Problem(`${file} ends in ${ext}, but --format is ${format}. Make them agree.`);
+    throw new InvalidArgument(`${file} ends in ${ext}, but --format is ${format}. Make them agree.`);
   const chosen = format ?? implied ?? "png";
 
   if (flags.scale !== undefined && (chosen === "svg" || chosen === "pdf"))
-    throw new Problem(`--scale sizes png and jpg exports. ${chosen} is a vector format, so leave it out.`);
+    throw new InvalidArgument(`--scale sizes png and jpg exports. ${chosen} is a vector format, so leave it out.`);
 
   return {
     format: chosen,
@@ -269,38 +270,38 @@ export async function runExport(
   say: (line: string) => void,
 ): Promise<ExportResult> {
   if (!out)
-    throw new Problem(
+    throw new InvalidArgument(
       "Name the output file (with a node id) or output folder (with --node, --selection, --page, or --screens).",
     );
 
   const targets = chosen(!!id || !!flags.node?.length, !!flags.selection, flags.page !== undefined, !!flags.screens);
 
   if (targets === 0)
-    throw new Problem(
+    throw new InvalidArgument(
       "Name what to export: pass a node id, --node <id>..., --selection, --page <name|id>, or --screens.",
     );
 
-  if (targets > 1) throw new Problem("Pass one of a node id, --node, --selection, --page, or --screens.");
+  if (targets > 1) throw new InvalidArgument("Pass one of a node id, --node, --selection, --page, or --screens.");
 
   if (flags.node?.length && id)
-    throw new Problem("Pass either a positional node id or repeatable --node flags, not both.");
+    throw new InvalidArgument("Pass either a positional node id or repeatable --node flags, not both.");
 
   const source = readFileTarget(flags, id ? [id] : (flags.node ?? []));
   const hasExportExt = EXTENSIONS.has(extname(out).toLowerCase());
 
   if (flags.images) {
     if (flags.screens)
-      throw new Problem(
+      throw new InvalidArgument(
         "--images extracts original image fills from a node, --node, --selection, or --page, not --screens.",
       );
 
     if (flags.format !== undefined || flags.scale !== undefined || flags.bounds !== undefined)
-      throw new Problem(
+      throw new InvalidArgument(
         "--images writes the original uploaded image bytes, so leave out --format, --scale, and --bounds.",
       );
 
     if (hasExportExt)
-      throw new Problem(
+      throw new InvalidArgument(
         `"${out}" looks like a single file path, but --images writes a folder of extracted images. Pass an output folder instead.`,
       );
 
@@ -372,7 +373,7 @@ export async function runExport(
   }
 
   if (hasExportExt)
-    throw new Problem(
+    throw new InvalidArgument(
       `"${out}" looks like a single file path, but this export writes a folder. Pass an output folder instead.`,
     );
 
@@ -432,7 +433,7 @@ export async function runNodeParityCommand(
   say: (line: string) => void,
 ): Promise<ParityResult> {
   if (!nodeId || !reference)
-    throw new Problem("Pass both a node id and a reference PNG: figdriver parity <node-id> <reference.png>");
+    throw new InvalidArgument("Pass both a node id and a reference PNG: figdriver parity <node-id> <reference.png>");
 
   const id = parseNodeId(nodeId);
   const source = readFileTarget(flags, [nodeId]);
@@ -472,8 +473,7 @@ export async function runAuditPage(
 
   return {
     command: "audit",
-    ok: audit.clean,
-    code: audit.clean ? undefined : "AUDIT_FAILED",
+    ...checkStatus(audit.clean, "AUDIT_FAILED"),
     design: null,
     ruleset,
     file,

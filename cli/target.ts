@@ -91,7 +91,13 @@ export function nodeInFile(input: string, file?: string) {
   const id = parseNodeId(input);
   const linked = fileKeyOf(input.trim());
 
-  if (linked && (!file || parseFile(file) !== linked))
+  if (linked && !file)
+    throw new Problem("A write needs --file or FIGDRIVER_FILE even when the layer link includes a file key.", {
+      code: "FILE_REQUIRED",
+      next: "figdriver browser tabs --json",
+    });
+
+  if (linked && file && parseFile(file) !== linked)
     throw new Problem(`Layer URL belongs to file ${linked}. Use a layer and --file from the same file.`, {
       code: "FILE_MISMATCH",
       next: "figdriver doctor --json",

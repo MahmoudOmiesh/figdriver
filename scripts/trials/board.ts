@@ -95,6 +95,9 @@ export default async function () {
       }
     }
 
+    const literal = figma.createFrame();
+    root.appendChild(literal);
+    literal.name = "Personal / Form";
     page.selection = [swatch];
 
     return {

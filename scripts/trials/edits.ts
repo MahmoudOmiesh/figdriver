@@ -105,6 +105,9 @@ async function recoverBatch(b: Board) {
   );
 
   assert(!interrupted.ok && "error" in interrupted && interrupted.error.includes("trial interruption"));
+  assert.equal(interrupted.code, "WRITE_UNCERTAIN");
+  assert.equal(interrupted.applied, null);
+  assert.equal(interrupted.next, "figdriver doctor --json");
   const doctor = await command("doctor");
   assert(doctor.ok && doctor.command === "doctor" && !doctor.writing);
   const stale = await Bun.$`printf %s ${batch} | bun cli/main.ts edit batch - --verify --json`.quiet().nothrow();
@@ -165,6 +168,16 @@ async function run(b: Board) {
 
   assert.equal(forms.code, "AMBIGUOUS_TARGET");
   assert.deepEqual(forms.candidates?.map((c) => c.id).sort(), [...b.forms].sort());
+
+  const literal = await refuse(
+    "refuse a literal name that also names another layer by path",
+    /2 layers/,
+    "inspect",
+    "--node",
+    "Personal / Form",
+  );
+
+  assert.equal(literal.code, "AMBIGUOUS_TARGET");
   const team = await command("inspect", "--node", "Edit trial / Team / Form", "--compact");
   assert(team.ok && team.command === "inspect" && "nodes" in team.result, JSON.stringify(team));
   assert.equal(team.result.nodes?.[0].id, b.forms[1]);
@@ -185,6 +198,20 @@ async function run(b: Board) {
   assert.equal((await command("inspect", "--node", scopedPath.node, "--compact")).ok, true);
   pass("resolve layer paths for inspect and edit scopes");
 
+  await refuse(
+    "reject a new match across the replacement boundary",
+    /--expect/,
+    "edit",
+    "text",
+    "--under",
+    "Edit trial",
+    "--replace",
+    "bil",
+    "--value",
+    "bi",
+    "--dry-run",
+  );
+
   const twin = join(temp, "twin.json");
   const twinIds = await command("find", "--under", "Archive", "--type", "TEXT", "--text", "Save");
   assert(twinIds.ok && twinIds.command === "find" && twinIds.matches.length === 2);
@@ -193,7 +220,7 @@ async function run(b: Board) {
   assert(byText.ok && byText.command === "find" && byText.total === 0);
   assert.match(
     byText.warnings.join(),
-    /match by name\. Run: figdriver find --under "Archive" --type FRAME --name "Form"/,
+    /match by name\. Run: figdriver find --under 'Archive' --type 'FRAME' --name 'Form' --file/,
   );
   pass("point an empty text search at layers with that name");
 
@@ -251,7 +278,7 @@ async function run(b: Board) {
     "Archive/Tea",
   );
 
-  assert(compact.candidates?.some((c) => c.path.endsWith("Team")) && compact.next?.includes('"tea"'));
+  assert(compact.candidates?.some((c) => c.path.endsWith("Team")) && compact.next?.includes("--name 'tea'"));
 
   const preview = await command(...price, "--dry-run");
   assert(preview.ok && preview.command === "edit text" && preview.target === b.card && !preview.applied);
@@ -355,6 +382,7 @@ async function run(b: Board) {
 
   const partial = await command(...verify, "--only", b.sibling);
   assert(!("error" in partial) && partial.command === "verify" && !partial.ok && partial.unchanged.includes(b.sibling));
+  assert.equal(partial.code, "VERIFICATION_FAILED");
   pass("catch a missing second edit");
 
   await check(

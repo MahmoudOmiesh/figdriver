@@ -5,7 +5,7 @@ import type { Layer, NodeTarget } from "../../src/core/protocol";
 import { compareLayers, indexLayers } from "../changes";
 import type { ComparisonResult, SnapshotResult } from "../result";
 import { inspect, withFigma, type CommonFlags } from "../session";
-import { Problem } from "../shared";
+import { checkStatus, InvalidArgument, Problem } from "../shared";
 import { nodeInFile, nodeRef, readFileTarget } from "../target";
 import type { Session } from "../cdp";
 
@@ -26,12 +26,12 @@ export async function runSnapshot(
   flags: CommonFlags & { node?: string[]; page?: string },
   say: Say,
 ): Promise<SnapshotResult> {
-  if (!path) throw new Problem("Pass a new snapshot path, such as before.json.");
+  if (!path) throw new InvalidArgument("Pass a new snapshot path, such as before.json.");
 
-  if (existsSync(path)) throw new Problem(`Snapshot path ${path} already exists. Choose a new path.`);
+  if (existsSync(path)) throw new InvalidArgument(`Snapshot path ${path} already exists. Choose a new path.`);
 
   if (flags.node && (flags.node.length !== 1 || flags.page !== undefined))
-    throw new Problem("Pass one --node or --page, or omit both for the current page.");
+    throw new InvalidArgument("Pass one --node or --page, or omit both for the current page.");
 
   return withFigma(readFileTarget(flags, flags.node ?? []), "snapshot", async (s, file, current) => {
     const id = flags.node && nodeRef(flags.node[0], file.key);
@@ -59,11 +59,11 @@ function readBaseline(path: string): Baseline {
   try {
     saved = JSON.parse(readFileSync(path, "utf8"));
   } catch {
-    throw new Problem(`Cannot read snapshot ${path}. Run figdriver snapshot <path> first.`);
+    throw new InvalidArgument(`Cannot read snapshot ${path}. Run figdriver snapshot <path> first.`);
   }
 
   if (saved?.format !== "figdriver/1" || !saved.file || !saved.page || !saved.root?.id)
-    throw new Problem(`Invalid figdriver snapshot at ${path}.`);
+    throw new InvalidArgument(`Invalid figdriver snapshot at ${path}.`);
 
   return saved;
 }
@@ -74,7 +74,7 @@ export async function runComparison(
   flags: CommonFlags & { only?: string[]; limit?: string; "stable-layout"?: boolean },
   say: Say,
 ): Promise<ComparisonResult> {
-  if (!path) throw new Problem("Pass a snapshot path, such as before.json.");
+  if (!path) throw new InvalidArgument("Pass a snapshot path, such as before.json.");
   const saved = readBaseline(path);
   const only = command === "verify" ? (flags.only ?? []).map((id) => nodeInFile(id, saved.file)) : undefined;
   const limit = Number(flags.limit ?? 50);
@@ -123,8 +123,7 @@ export async function runComparison(
 
     return {
       command,
-      ok: !warnings.length,
-      code: warnings.length ? "VERIFICATION_FAILED" : undefined,
+      ...checkStatus(!warnings.length, "VERIFICATION_FAILED"),
       file,
       page,
       snapshot: path,
