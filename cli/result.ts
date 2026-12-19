@@ -42,7 +42,13 @@ export type FileRef = { name: string; key: string; url: string };
 
 export type PageRef = { name: string; id: string };
 
-type Common = { ok: boolean; warnings: string[]; files: string[] };
+/** A completed check that found problems. The command exits 1 with ok false. */
+export type CheckCode = "VERIFICATION_FAILED" | "PARITY_FAILED" | "AUDIT_FAILED" | "IMPORT_INCOMPLETE";
+
+type Common<Code extends CheckCode = never> = { warnings: string[]; files: string[] } & (
+  | { ok: true; code?: never }
+  | { ok: false; code: Code }
+);
 
 /**
  * The file and page a command acted on. For `import run` and `eval`, the page is `--page`'s or else the current one, as
@@ -119,7 +125,7 @@ export type CaptureResult = Common & {
  * `outcome` is "replace" when the build replaced its name's output on `page`; otherwise the build is on `draft`, `reason` says why,
  * and after "failed" `committed` lists each change that stayed. `ok` is true only for "replace" with its screens exported.
  */
-export type RunResult = Common & {
+export type RunResult = Common<"IMPORT_INCOMPLETE"> & {
   command: "import run";
   file: FileRef;
   page: RunPage;
@@ -139,7 +145,7 @@ export type RunResult = Common & {
  * `design` is the folder's design for `import audit <dir>`, or null for whole-file `import audit` and page `audit`.
  * `ruleset` is the rules applied: `authored` for `audit`, `run` for `import audit`.
  */
-export type AuditResult = Common &
+export type AuditResult = Common<"AUDIT_FAILED"> &
   InFile & { command: "audit" | "import audit"; design: string | null; ruleset: AuditRules; audit: AuditReport };
 
 export type ExportedImage = {
@@ -170,7 +176,7 @@ export type ExportResult = Common &
  * For `import parity <dir>`, `build` is the build compared on its page or draft page. For `parity <node-id> <ref.png>`,
  * `design` and `build` are null and `node` is the compared node id. `ok` is false when a section exceeds `maxMismatch` percent.
  */
-export type ParityResult = Common &
+export type ParityResult = Common<"PARITY_FAILED"> &
   InFile & {
     command: "parity" | "import parity";
     design: string | null;
@@ -193,22 +199,30 @@ export type EditVerification = {
   total: number;
   unexpected: LayerChange[];
   unexpectedCount: number;
+  /** Auto layout moved or resized these layers because an edited label changed size. They count as expected. */
+  reflow: LayerChange[];
+  reflowCount: number;
   truncated: boolean;
 };
 
-type EditStatus = Common &
+type EditStatus = Common<"VERIFICATION_FAILED"> &
   InFile & {
     dryRun: boolean;
+    /** `unchanged` means every target already had the requested value, so nothing was written. */
+    outcome: "applied" | "unchanged" | "preview";
     /** A write occurred, even if the subsequent check failed. */
     applied: boolean;
     /** Present only with --verify. A false result does not roll back the write. */
     verified?: boolean;
     verification?: EditVerification;
     imageNode?: string;
-    code?: "VERIFICATION_FAILED";
   };
 
 export type EditResult = EditStatus & EditedLayer & { command: "edit text" | "edit props" | "edit fill" };
+
+/** Input for edit batch, from a JSON file or stdin. An edit with node changes that layer. Any other edit's expect
+ * must match one label under `under`. Layers are ids, links or paths. */
+export type BatchInput = { under?: string; edits: { type: "text"; expect: string; value: string; node?: string }[] };
 
 export type BatchResult = EditStatus & { command: "edit batch"; edits: EditedLayer[] };
 
@@ -226,7 +240,7 @@ export type LayerChange = {
 
 export type SnapshotResult = Common & InFile & { command: "snapshot"; root: string; count: number };
 
-export type ComparisonResult = Common &
+export type ComparisonResult = Common<"VERIFICATION_FAILED"> &
   InFile & {
     command: "diff" | "verify";
     snapshot: string;
@@ -242,7 +256,7 @@ export type ComparisonResult = Common &
 
 export type EvalResult = Common & InFile & { command: "eval"; pageSource: "flag" | "current"; result: unknown };
 
-/** `result` is the file's inventory, the layers named with `--node`/`--page`/`--selection`, or a `CompactInspect` with `--compact`. */
+/** `result` is the file's inventory, the layers named with `--node`/`--page`/`--selection`, or a `CompactInspect` with `--compact` or `--budget-kib`. The budget applies to the serialized result before the envelope. */
 export type InspectResult = Common & InFile & { command: "inspect"; result: Inventory | Layer[] | CompactInspect };
 
 /** `total` counts every match; `matches` holds the first `--limit` of them, and `truncated` says whether that left any out. */
@@ -320,6 +334,8 @@ export type SchemaFlag = { type: "string" | "boolean"; multiple?: boolean; short
 export type SchemaResult = Common & {
   command: "schema";
   version: string;
+  /** Every error and check code with what to do next. Listed by `figdriver schema` without a command. */
+  codes?: Record<ErrorCode | CheckCode, string>;
   commands: {
     name: string;
     summary: string;
@@ -327,6 +343,7 @@ export type SchemaResult = Common & {
     details?: string;
     writes?: string;
     examples?: readonly string[];
+    inputExample?: BatchInput;
     flags?: Record<string, SchemaFlag>;
   }[];
 };

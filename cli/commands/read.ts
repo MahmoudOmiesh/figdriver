@@ -1,9 +1,9 @@
-import { sectionPlanOf } from "../../src/core/inspect";
+import { sectionPlanOf, shellArgument } from "../../src/core/inspect";
 import type { FindQuery, InspectInclude, Layer, NodeTarget } from "../../src/core/protocol";
 import type { FindResult, InspectResult } from "../result";
 import { inspect, withFigma, type CommonFlags } from "../session";
 import { chosen, InvalidArgument } from "../shared";
-import { parseNodeId, readFileTarget } from "../target";
+import { nodeRef, readFileTarget } from "../target";
 
 const INSPECT_OVERFLOW_CHARS = 16_000;
 const COMPACT_DEFAULT_DEPTH = 64;
@@ -33,9 +33,9 @@ function summarizeOverflow(layers: Layer[], size: number, pageName?: string, nod
   const more = plan.length > 12 ? [`  … and ${plan.length - 12} more top-level nodes`] : [];
 
   const narrow = nodeId
-    ? `figdriver find --under ${nodeId} --type TEXT,INSTANCE`
+    ? `figdriver find --under ${shellArgument(nodeId)} --type TEXT,INSTANCE`
     : pageName
-      ? `figdriver find --page ${JSON.stringify(pageName)} --type TEXT,INSTANCE`
+      ? `figdriver find --page ${shellArgument(pageName)} --type TEXT,INSTANCE`
       : `figdriver find --type TEXT,INSTANCE`;
 
   return [
@@ -55,33 +55,31 @@ export async function runInspect(
     include?: string;
     "expand-instances"?: boolean;
     compact?: boolean;
+    "budget-kib"?: string;
     offset?: string;
     json?: boolean;
   },
   say: (line: string) => void,
 ): Promise<InspectResult | void> {
   const targets = chosen(!!flags.node?.length, !!flags.selection, flags.page !== undefined);
-  const layered = targets > 0;
 
-  if (
-    (flags.depth !== undefined || flags.include !== undefined || flags["expand-instances"] || flags.compact) &&
-    !layered
-  )
-    throw new InvalidArgument(
-      "--depth, --include, --expand-instances, and --compact describe layers. Pass them with --node, --page, or --selection.",
-    );
+  const layered =
+    targets > 0 ||
+    flags.depth !== undefined ||
+    flags.include !== undefined ||
+    !!flags["expand-instances"] ||
+    !!flags.compact;
 
   if (flags.offset !== undefined && !flags.compact)
     throw new InvalidArgument("--offset requires --compact. Use the nextOffset from a section plan.");
 
   if (flags.compact && flags["expand-instances"])
-    throw new InvalidArgument(
-      "Pass either --compact (expands each component's first instance and deduplicates repeats) or --expand-instances, not both.",
-    );
+    throw new InvalidArgument("Pass either --compact (also implied by --budget-kib) or --expand-instances, not both.");
 
   if (targets > 1) throw new InvalidArgument("Pass at most one of --node, --page, or --selection.");
 
-  const nodeIds = flags.node?.map(parseNodeId) ?? [];
+  const source = readFileTarget(flags, flags.node ?? []);
+  const nodeIds = flags.node?.map((n) => nodeRef(n, source.file)) ?? [];
   const depth = flags.depth === undefined ? (flags.compact ? COMPACT_DEFAULT_DEPTH : 3) : Number(flags.depth);
 
   const options = {
@@ -89,35 +87,33 @@ export async function runInspect(
     expandInstances: flags["expand-instances"] || undefined,
   };
 
-  const target: NodeTarget | null =
+  const chosenTarget: NodeTarget | null =
     flags.page !== undefined
       ? { kind: "page", page: flags.page }
       : flags.selection
         ? { kind: "selection" }
         : nodeIds.length
-          ? { kind: "nodes", ids: nodeIds }
+          ? { kind: "nodes", refs: nodeIds }
           : null;
 
-  const [file, page, result] = await withFigma(
-    readFileTarget(flags, flags.node ?? []),
-    "inspect",
-    async (s, file, current) => {
-      if (!target) return [file, current, await inspect(s, "inventory")] as const;
+  const [file, page, result] = await withFigma(source, "inspect", async (s, file, current) => {
+    if (!layered) return [file, current, await inspect(s, "inventory")] as const;
+    const target: NodeTarget = chosenTarget ?? { kind: "page", page: current.id };
 
-      if (flags.compact) {
-        const resolved = await inspect(s, "compactLayers", target, depth, {
-          ...options,
-          offset: Number(flags.offset ?? 0),
-        });
+    if (flags.compact) {
+      const resolved = await inspect(s, "compactLayers", target, depth, {
+        ...options,
+        budgetBytes: flags["budget-kib"] === undefined ? undefined : Number(flags["budget-kib"]) * 1024,
+        offset: Number(flags.offset ?? 0),
+      });
 
-        return [file, resolved.page ?? current, resolved.compact] as const;
-      }
+      return [file, resolved.page ?? current, resolved.compact] as const;
+    }
 
-      const resolved = await inspect(s, "layers", target, depth, options);
+    const resolved = await inspect(s, "layers", target, depth, options);
 
-      return [file, resolved.page ?? current, resolved.layers] as const;
-    },
-  );
+    return [file, resolved.page ?? current, resolved.layers] as const;
+  });
 
   if (!flags.json) {
     if (flags.compact) return say(JSON.stringify(result));
@@ -152,9 +148,11 @@ export async function runFind(
   if (chosen(flags.under !== undefined, flags.page !== undefined, !!flags["all-pages"]) > 1)
     throw new InvalidArgument("Pass at most one scope: --page, --all-pages, or --under.");
 
+  const source = readFileTarget(flags, flags.under ? [flags.under] : []);
+
   const query: FindQuery = {
     page: flags["all-pages"] ? "all" : flags.page,
-    node: flags.under === undefined ? undefined : parseNodeId(flags.under),
+    node: flags.under === undefined ? undefined : nodeRef(flags.under, source.file),
     name: flags.name,
     type: flags.type,
     text: flags.text,
@@ -162,11 +160,36 @@ export async function runFind(
     limit: flags.limit === undefined ? undefined : Number(flags.limit),
   };
 
-  const [file, page, found] = await withFigma(
-    readFileTarget(flags, flags.under ? [flags.under] : []),
-    "find",
-    async (s, file, page) => [file, page, await inspect(s, "find", query)] as const,
-  );
+  const [file, page, found, warnings] = await withFigma(source, "find", async (s, file, page) => {
+    const found = await inspect(s, "find", query);
+    const warnings: string[] = [];
+
+    const value = query.text ?? query.name;
+
+    if (found.total || value === undefined || (query.name !== undefined && query.text !== undefined))
+      return [file, page, found, warnings] as const;
+
+    const [field, other] = query.text === undefined ? ["name", "text"] : ["text", "name"];
+
+    const { total } = await inspect(s, "find", { ...query, [field]: undefined, [other]: value, limit: 1 });
+
+    if (!total) return [file, page, found, warnings] as const;
+
+    const scope = ["under", "page", "type", "component"] as const;
+
+    const filters = scope.flatMap((flag) =>
+      flags[flag] === undefined ? [] : [`--${flag} ${shellArgument(flags[flag])}`],
+    );
+
+    if (flags["all-pages"]) filters.push("--all-pages");
+    filters.push(`--${other} ${shellArgument(value)}`, `--file ${shellArgument(file.key)}`);
+    const layers = total === 1 ? "1 layer matches" : `${total} layers match`;
+    warnings.push(
+      `No layer's ${field} contains ${JSON.stringify(value)}, but ${layers} by ${other}. Run: figdriver find ${filters.join(" ")}`,
+    );
+
+    return [file, page, found, warnings] as const;
+  });
 
   for (const m of found.matches) {
     const where = query.page === "all" ? `${m.page} / ` : "";
@@ -186,7 +209,9 @@ export async function runFind(
       : `${found.total} match${found.total === 1 ? "" : "es"}`,
   );
 
-  return { command: "find", ok: true, file, page, query, ...found, warnings: [], files: [] };
+  for (const w of warnings) say(w);
+
+  return { command: "find", ok: true, file, page, query, ...found, warnings, files: [] };
 }
 
 export async function runTree(flags: CommonFlags, say: (line: string) => void) {

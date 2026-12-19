@@ -27,7 +27,7 @@ import { runFind, runInspect, runTree } from "./commands/read";
 import { runSchema } from "./commands/schema";
 import { runTokensExport, runTokensImport } from "./commands/tokens";
 import { runAuditPage, runExport, runNodeParityCommand } from "./commands/verify";
-import type { ErrorResult, Result, SchemaResult, VersionResult } from "./result";
+import type { BatchInput, ErrorResult, Result, SchemaResult, VersionResult } from "./result";
 import { Problem } from "./shared";
 
 const VERSION: string = JSON.parse(readFileSync(resolve(import.meta.dirname, "../package.json"), "utf8")).version;
@@ -60,6 +60,7 @@ const OPTIONS = {
   include: { type: "string" },
   "expand-instances": { type: "boolean" },
   compact: { type: "boolean" },
+  "budget-kib": { type: "string" },
   offset: { type: "string" },
   images: { type: "boolean" },
   collection: { type: "string" },
@@ -94,6 +95,7 @@ const percentage: readonly [string, (v: string) => boolean] = [
 const VALUES: ReadonlyMap<
   | "depth"
   | "offset"
+  | "budget-kib"
   | "limit"
   | "scale"
   | "timeout"
@@ -105,6 +107,7 @@ const VALUES: ReadonlyMap<
   readonly [string, (value: string) => boolean]
 > = new Map([
   ["depth", ["a whole number, such as 3", (v) => /^\d+$/.test(v)]],
+  ["budget-kib", ["a whole number from 1 to 48", (v) => /^[1-9]\d*$/.test(v) && Number(v) <= 48]],
   ["offset", ["a whole number, such as 100", (v) => /^\d+$/.test(v) && Number.isSafeInteger(Number(v))]],
   ["limit", ["a whole number above 0, such as 50", (v) => /^[1-9]\d*$/.test(v)]],
   ["scale", ["a number above 0, such as 2", (v) => Number(v) > 0 && Number.isFinite(Number(v))]],
@@ -122,7 +125,7 @@ const VALUES: ReadonlyMap<
   ["ruleset", ["run or authored", (v) => v === "run" || v === "authored"]],
 ]);
 
-type ParsedFlags = ReturnType<typeof parse>["values"];
+type ParsedFlags = NonNullable<ReturnType<typeof parse>>["values"];
 
 type Flags = Omit<ParsedFlags, "help" | "version">;
 
@@ -138,6 +141,7 @@ type LeafCommand = {
   details: string;
   writes?: string;
   examples?: readonly string[];
+  inputExample?: BatchInput;
   run(args: string[], ctx: Context): Promise<Result | void>;
 };
 
@@ -152,10 +156,11 @@ export type CommandEntry = LeafCommand | GroupCommand;
 
 const FILE = "[--file <url|key>]";
 const EDIT_OPTIONS = `[--dry-run | --verify [--stable-layout] [--out <new-dir>]] ${FILE} [--wait] [--json]`;
+
 const EDIT_FLAGS = ["dry-run", "verify", "stable-layout", "out", "file", "wait", "json"] as const;
 
 const EDIT_HELP =
-  " Preview with --dry-run. --verify checks expected values and other inspected fields on the whole target page. --stable-layout also rejects label resizing and recentering. --out saves before.png and after.png in a new directory. A failed check does not undo the edit.";
+  " Preview with --dry-run. --verify checks expected values and other inspected fields on the whole target page. Auto layout reflow from a resized label passes and is listed under reflow. --stable-layout rejects any label resizing, recentering or reflow. --out saves before.png and after.png of the smallest layer that holds the scope and every edited layer in a new directory. A failed check does not undo the edit.";
 
 const EDIT_WRITE = "Writes to Figma unless --dry-run is set (requires --file or FIGDRIVER_FILE).";
 
@@ -167,8 +172,8 @@ export const COMMANDS = {
     flags: ["json"],
     summary: "Discover commands and their flags as JSON",
     details:
-      "Print a compact command index or the usage, flags and examples for a command or group. Works offline. Output is always JSON.",
-    examples: ["figdriver schema", "figdriver schema edit text"],
+      "Print a compact command index or the usage, flags and examples for a command or group. schema edit batch includes inputExample. Works offline. Output is always JSON.",
+    examples: ["figdriver schema", "figdriver schema edit text", "figdriver schema edit batch"],
     run: async (args): Promise<SchemaResult> => runSchema(args, COMMANDS, OPTIONS, VERSION),
   },
   browser: {
@@ -249,7 +254,7 @@ export const COMMANDS = {
   },
   find: {
     kind: "leaf",
-    args: `(--name <text> | --type <TYPE[,TYPE]> | --text <text> | --component <name>)... [--page <name|id> | --all-pages | --under <node-id>] [--limit 50] ${FILE} [--wait] [--json]`,
+    args: `(--name <text> | --type <TYPE[,TYPE]> | --text <text> | --component <name>)... [--page <name|id> | --all-pages | --under <layer>] [--limit 50] ${FILE} [--wait] [--json]`,
     most: 0,
     flags: ["name", "type", "text", "component", "page", "all-pages", "under", "limit", "file", "wait", "json"],
     summary: "Search layers compactly by name, type, text, or component",
@@ -257,7 +262,8 @@ export const COMMANDS = {
       "Lists matching layers one per line with id, type, path, main component, instance property keys (such as Label#1:23), and text content. " +
       "--name, --text (text, sticky, and shape content), and --component match case-insensitively by substring; --type matches exact Figma node types (comma-separated). " +
       "--component matches INSTANCE nodes by their main component or set name, never COMPONENT or COMPONENT_SET definitions (find those with --type COMPONENT,COMPONENT_SET --name). " +
-      "Searches the current page by default, or scope with --page, --all-pages, or --under <node-id>. Prefer `find` over `inspect --page` on large pages.",
+      "Searches the current page by default, or scope with --page, --all-pages, or --under <layer>. " +
+      "When --text finds nothing but layer names match, or the reverse, a warning gives the command that finds them. Prefer `find` over `inspect --page` on large pages.",
     examples: [
       "figdriver find --type INSTANCE --component Button --all-pages",
       'figdriver find --page "Pricing" --type TEXT,INSTANCE',
@@ -267,7 +273,7 @@ export const COMMANDS = {
   },
   inspect: {
     kind: "leaf",
-    args: `[(--node <id>... | --page <name|id> | --selection) [--depth 3] [--include <sections>] [--expand-instances | --compact [--offset n]]] ${FILE} [--wait] [--json]`,
+    args: `[--node <layer>... | --page <name|id> | --selection] [--depth 3] [--include <sections>] [--expand-instances | (--compact | --budget-kib n) [--offset n]] ${FILE} [--wait] [--json]`,
     most: 0,
     repeatable: ["node"],
     flags: [
@@ -278,21 +284,22 @@ export const COMMANDS = {
       "include",
       "expand-instances",
       "compact",
+      "budget-kib",
       "offset",
       "file",
       "wait",
       "json",
     ],
-    summary: "Read file inventory or narrow layer subtree details",
+    summary: "Read inventory or layers (use --compact)",
     details:
-      "With no target flags: prints the file inventory (pages, prototype flows, variable collections with modes and codeSyntax, styles, and components with property definitions). " +
-      "With --node (repeatable), --page, or --selection: prints layer trees up to --depth levels deep, including gradient CSS angles, image scaleMode/crop transforms, component docs/propertyDefinitions, Display P3 profile, and visible text overrides on collapsed instances. " +
-      "--compact optimizes for Figma-to-code: it expands each component's first instance once and deduplicates later repeats (preserving textOverrides and styleDiffs), deduplicates repeated fills/strokes/effects/fonts into a content-hashed `styles` table, and degrades over-budget trees to `layout-only` or a drillable `section-plan`. Compact results fit 48 KiB. When nextOffset is present, repeat with --offset <nextOffset> for more sections. " +
-      "--expand-instances expands every instance, and --include adds prototype, handoff, variables, text-runs, grids, vectors, or all (comma-separated). " +
-      "Use `find` first to locate specific node ids on large pages; terminal tree dumps above 16 KB without --compact print a section summary unless --json is passed. To export variables as CSS/Tailwind/DTCG, use `figdriver tokens export`.",
+      "With no flags, list pages, variables, styles and components. Layer flags without a target read the current page. Use find --text to locate a label.\n" +
+      "For unfamiliar trees start with --compact (48 KiB) or --budget-kib 4. The budget takes 1–48 KiB, implies --compact and applies to result before the JSON envelope. Compact mode expands the first instance per component, uses a shared styles table and preserves textOverrides and styleDiffs. Large trees return layout-only or a section-plan. Follow section IDs or repeat the query with --offset <nextOffset>.\n" +
+      "Raw trees default to depth 3. Compact trees default to 64. Raw --json has no size limit. Terminal dumps over 16 KB show a summary. Use --expand-instances for every instance. --include accepts prototype, handoff, variables, text-runs, grids, vectors or all (comma-separated).",
     examples: [
-      "figdriver inspect --json",
       "figdriver inspect --node 1:23 --compact --json",
+      "figdriver inspect --budget-kib 4 --json",
+      'figdriver inspect --node "Checkout / Summary" --budget-kib 4 --json',
+      "figdriver inspect --json",
       "figdriver inspect --node 1:23 --include prototype,handoff --expand-instances",
     ],
     run: (_, { flags, say }) => runInspect(flags, say),
@@ -338,7 +345,7 @@ export const COMMANDS = {
   },
   snapshot: {
     kind: "leaf",
-    args: `<path> [--node <id> | --page <name|id>] ${FILE} [--wait] [--json]`,
+    args: `<path> [--node <layer> | --page <name|id>] ${FILE} [--wait] [--json]`,
     most: 1,
     flags: ["node", "page", "file", "wait", "json"],
     summary: "Save a structural baseline of the current page or a subtree",
@@ -378,32 +385,40 @@ export const COMMANDS = {
     subcommands: {
       batch: {
         kind: "leaf",
-        args: `<file.json> ${EDIT_OPTIONS}`,
+        args: `(<file.json> | -) ${EDIT_OPTIONS}`,
         most: 1,
         flags: EDIT_FLAGS,
-        summary: "Change several exact labels under one frame in a single undo step",
+        summary: "Change several exact labels in a single undo step",
         details:
-          'Use {"under":"1:20","edits":[{"type":"text","expect":"Join","value":"Sign up"}]}. Each old label must match once in the original frame. All targets are checked before writes. Partial writes are possible on failure.' +
+          "Read a JSON file or pass - for stdin. An edit with node resolves independently of under. It changes that layer if its text equals expect. Every other expect must match one label under the batch's under. Use distinct labels. All targets are checked before writes. Partial writes are possible on failure." +
           EDIT_HELP,
         writes: EDIT_WRITE,
+        inputExample: {
+          under: "Checkout",
+          edits: [
+            { type: "text", expect: "Join", value: "Sign up" },
+            { type: "text", expect: "Buy", value: "Order" },
+          ],
+        },
         examples: [
           "figdriver edit batch edits.json --dry-run",
+          "figdriver edit batch - --verify --out review --json < edits.json",
           "figdriver edit batch edits.json --verify --out review --json",
         ],
         run: ([path], { flags, say }) => runEdit("batch", flags, say, path),
       },
       text: {
         kind: "leaf",
-        args: `(--node <id> | --selection | --under <id>) --value <text> [--replace <substring>] [--expect <current-text>] ${EDIT_OPTIONS}`,
+        args: `(--node <layer> | --selection | --under <layer>) --value <text> [--replace <substring>] [--expect <current-text>] ${EDIT_OPTIONS}`,
         most: 0,
         flags: ["node", "selection", "under", "value", "replace", "expect", ...EDIT_FLAGS],
         summary: "Replace text or a unique substring, respecting instance bindings",
         details:
-          "--expect checks the full text. With --under, exactly one label must match. --replace changes a unique substring. Replacements must stay within one text style. Bound labels update the owning instance. --out exports the --under root or the edited target." +
+          "--expect checks the full text. With --node, if the text already reads the requested result, nothing is written and outcome is unchanged. With --under, exactly one label must match --expect, or contain --replace when --expect is omitted. If the resulting label still contains --replace, pass --expect. Use the original id and --expect for retries. --replace changes a unique substring. Replacements must stay within one text style. Bound labels update the owning instance. --out exports the --under root, or the edited target and for a batch the layer holding all its targets." +
           EDIT_HELP,
         writes: EDIT_WRITE,
         examples: [
-          'figdriver edit text --under 1:20 --expect "Join" --value "Join now" --verify --out review --json',
+          'figdriver edit text --under "Checkout" --expect "Join" --value "Join now" --verify --out review --json',
           'figdriver edit text --node 1:23 --expect "Buy" --value "Buy now"',
           "figdriver edit text --selection --replace Monthly --value Annual --dry-run",
         ],
@@ -411,7 +426,7 @@ export const COMMANDS = {
       },
       props: {
         kind: "leaf",
-        args: `(--node <id> | --selection) --set <name=value>... ${EDIT_OPTIONS}`,
+        args: `(--node <layer> | --selection) --set <name=value>... ${EDIT_OPTIONS}`,
         most: 0,
         repeatable: ["set"],
         flags: ["node", "selection", "set", ...EDIT_FLAGS],
@@ -425,7 +440,7 @@ export const COMMANDS = {
       },
       fill: {
         kind: "leaf",
-        args: `(--node <id> | --selection) --color <hex> ${EDIT_OPTIONS}`,
+        args: `(--node <layer> | --selection) --color <hex> ${EDIT_OPTIONS}`,
         most: 0,
         flags: ["node", "selection", "color", ...EDIT_FLAGS],
         summary: "Recolor a single unbound solid fill, keeping its opacity",
@@ -468,7 +483,7 @@ export const COMMANDS = {
   },
   export: {
     kind: "leaf",
-    args: `<out-file> <node-id> | <out-dir> (--node <id>... | --selection | --page <name|id> | --screens) [--format png|svg|pdf|jpg] [--bounds render|layout] [--scale 1] [--images] ${FILE} [--wait] [--json]`,
+    args: `<out-file> <layer> | <out-dir> (--node <layer>... | --selection | --page <name|id> | --screens) [--format png|svg|pdf|jpg] [--bounds render|layout] [--scale 1] [--images] ${FILE} [--wait] [--json]`,
     most: 2,
     repeatable: ["node"],
     flags: ["node", "selection", "page", "screens", "format", "bounds", "scale", "images", "file", "wait", "json"],
@@ -623,6 +638,8 @@ const ROOT_SECTIONS: readonly (readonly [string, readonly (keyof typeof COMMANDS
 function formatLeaf(fullName: string, leaf: LeafCommand) {
   const lines = [`Usage: figdriver ${fullName}${leaf.args ? ` ${leaf.args}` : ""}`, "", leaf.details];
 
+  if (leaf.inputExample) lines.push("", JSON.stringify(leaf.inputExample, null, 2));
+
   if (leaf.writes) lines.push("", leaf.writes);
 
   if (leaf.examples?.length) {
@@ -671,7 +688,7 @@ export function usage(path: readonly string[] = []): string {
     "Global flags (where supported): --file <url|key> (or FIGDRIVER_FILE), --wait, --json.",
     "Write commands (`eval` without --read-only, `edit` or `tokens import` without --dry-run, `import run`) require --file or FIGDRIVER_FILE.",
     "Only --node on inspect/export, --set on edit props and --only on verify take repeated values.",
-    "Node ids accept 1:23, 1-23, or a Figma layer URL with ?node-id=... . Layer links must match the chosen file.",
+    'A <layer> is an id (1:23), a layer link from this file, or a name path like "Settings / Team".',
     "Environment: FIGDRIVER_FILE, CDP_PORT (default 9333), FIGDRIVER_BROWSER (Chromium path or 'playwright').",
     `--json prints one JSON object on stdout (typed in ${resolve(import.meta.dirname, "../cli/result.ts")}) and sends logs to stderr. Exit 0 means ok: true.`,
   ].join("\n");
@@ -679,7 +696,7 @@ export function usage(path: readonly string[] = []): string {
 
 const emit = process.stdout.write.bind(process.stdout);
 
-function fail(command: string, message: string, details: Problem["details"] = { code: "INVALID_ARGUMENT" }): never {
+function fail(command: string, message: string, details: Problem["details"] = { code: "INVALID_ARGUMENT" }) {
   const code = details.code ?? "COMMAND_FAILED";
   const known = resolveCommand(command.split(" ")).leaf;
 
@@ -687,17 +704,14 @@ function fail(command: string, message: string, details: Problem["details"] = { 
     details.next ??
     (code === "INVALID_ARGUMENT" ? (known ? `figdriver ${command} --help` : "figdriver --help") : undefined);
 
-  const applied =
-    details.applied === undefined && command.startsWith("edit ") && code === "INVALID_ARGUMENT"
-      ? false
-      : details.applied;
+  const applied = details.applied === undefined && command.split(" ")[0] === "edit" ? false : details.applied;
 
   if (process.argv.includes("--json") || command === "schema")
     emit(
       `${JSON.stringify({ ...details, command, ok: false, error: message, code, next, applied } satisfies ErrorResult)}\n`,
     );
   else console.error(`error: ${message}`);
-  process.exit(1);
+  process.exitCode = 1;
 }
 
 function parse() {
@@ -709,19 +723,25 @@ function parse() {
       options: OPTIONS,
     });
   } catch (e) {
-    const { name } = resolveCommand(process.argv.slice(2).filter((a) => !a.startsWith("-")));
+    const args = process.argv.slice(2);
+    const valued = new Set(Object.entries(OPTIONS).flatMap(([key, o]) => (o.type === "string" ? [`--${key}`] : [])));
+    const { name } = resolveCommand(args.filter((a, i) => !a.startsWith("-") && !valued.has(args[i - 1])));
 
     fail(name, `${messageOf(e)}. Run \`figdriver ${name ? `${name} ` : ""}--help\`.`);
   }
 }
 
 async function main() {
-  const { values, positionals, tokens } = parse();
+  const parsed = parse();
+
+  if (!parsed) return;
+  const { values, positionals, tokens } = parsed;
   const [name, ...rest] = positionals;
 
   if (values.json) process.on("uncaughtException", (e) => fail(resolveCommand(positionals).name, e.message, {}));
 
-  if (values.help && values.json) fail(name ?? "", "--help prints text for people. Run it without --json.");
+  if (values.help && values.json)
+    return fail(resolveCommand(positionals).name, "--help prints text for people. Run it without --json.");
 
   if (values.version && !name) {
     if (values.json)
@@ -729,13 +749,15 @@ async function main() {
         `${JSON.stringify({ command: "version", ok: true, version: VERSION, warnings: [], files: [] } satisfies VersionResult)}\n`,
       );
     else console.log(VERSION);
-    process.exit(0);
+
+    return;
   }
 
   if (!name) {
-    if (values.json) fail("", "Name a command. Run `figdriver --help`.");
+    if (values.json) return fail("", "Name a command. Run `figdriver --help`.");
     console.log(usage());
-    process.exit(0);
+
+    return;
   }
 
   const { name: fullName, group, leaf } = resolveCommand(positionals);
@@ -743,14 +765,15 @@ async function main() {
 
   if (values.help || (group && !sub && !values.json)) {
     console.log(usage(positionals));
-    process.exit(0);
+
+    return;
   }
 
   if (!leaf) {
-    if (!group) fail(name, `Unknown command "${name}". Commands: ${Object.keys(COMMANDS).join(", ")}.`);
+    if (!group) return fail(name, `Unknown command "${name}". Commands: ${Object.keys(COMMANDS).join(", ")}.`);
     const subs = Object.keys(group.subcommands).join(", ");
 
-    fail(
+    return fail(
       name,
       sub ? `Unknown subcommand "${name} ${sub}". Subcommands: ${subs}.` : `Choose a ${name} subcommand: ${subs}.`,
     );
@@ -760,7 +783,7 @@ async function main() {
 
   const stray = Object.keys(values).find((flag) => !leaf.flags.some((f) => f === flag));
 
-  if (stray) fail(fullName, `${fullName} takes no --${stray}. Run \`figdriver ${fullName} --help\`.`);
+  if (stray) return fail(fullName, `${fullName} takes no --${stray}. Run \`figdriver ${fullName} --help\`.`);
 
   const seen = new Set<string>();
 
@@ -768,12 +791,12 @@ async function main() {
     if (token.kind !== "option" || token.value === undefined || leaf.repeatable?.some((flag) => flag === token.name))
       continue;
 
-    if (seen.has(token.name)) fail(fullName, `Pass exactly one --${token.name} value to ${fullName}.`);
+    if (seen.has(token.name)) return fail(fullName, `Pass exactly one --${token.name} value to ${fullName}.`);
     seen.add(token.name);
   }
 
   if (args.length > leaf.most) {
-    fail(
+    return fail(
       fullName,
       `${fullName} takes ${leaf.most ? `at most ${leaf.most} argument${leaf.most > 1 ? "s" : ""}` : "no arguments"}, and got ${args.length}: ${args.map((a) => JSON.stringify(a)).join(" ")}. Run \`figdriver ${fullName} --help\`.`,
     );
@@ -782,8 +805,10 @@ async function main() {
   for (const [flag, [form, valid]] of VALUES) {
     const value = values[flag];
 
-    if (value !== undefined && !valid(value)) fail(fullName, `--${flag} takes ${form}, not "${value}".`);
+    if (value !== undefined && !valid(value)) return fail(fullName, `--${flag} takes ${form}, not "${value}".`);
   }
+
+  if (values["budget-kib"] !== undefined) values.compact = true;
 
   const say = (line: string) => {
     if (values.json) console.error(line);
@@ -799,7 +824,8 @@ async function main() {
     if (result && !result.ok) process.exitCode = 1;
   } catch (e) {
     if (!(e instanceof Problem) && !values.json) throw e;
-    fail(fullName, messageOf(e), e instanceof Problem ? e.details : {});
+
+    return fail(fullName, messageOf(e), e instanceof Problem ? e.details : {});
   }
 }
 

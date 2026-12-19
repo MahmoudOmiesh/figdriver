@@ -20,6 +20,10 @@ export const SNAPSHOT_OPTIONS: InspectOptions = {
 
 const DEFAULT_COMPACT_BUDGET_BYTES = 48 * 1024;
 
+export function shellArgument(value: string) {
+  return "'" + value.replace(/'/g, "'\\''") + "'";
+}
+
 export function otherUsers(me: ActiveUserRef | null, active: readonly ActiveUserRef[] | null): string[] | null {
   if (!active) return null;
   const out: string[] = [];
@@ -309,6 +313,10 @@ export function diffInstanceDescendants(
   };
 }
 
+function compactFlag(budget: number) {
+  return budget < DEFAULT_COMPACT_BUDGET_BYTES && budget % 1024 === 0 ? `--budget-kib ${budget / 1024}` : "--compact";
+}
+
 function sectionPage(
   sections: SectionPlanEntry[],
   offset: number,
@@ -326,8 +334,8 @@ function sectionPage(
     sections: page,
     note:
       sections.length > 1
-        ? "Inspect a section with `figdriver inspect --node <id> --compact`. Continue this list with --offset <nextOffset> if present."
-        : "Narrow with `figdriver find` or inspect the node without --compact to read full details.",
+        ? `Inspect a section with \`figdriver inspect --node <id> ${compactFlag(budget)}\`. Continue this list with --offset <nextOffset> if present.`
+        : "Narrow with `figdriver find` or omit --compact and --budget-kib for full details.",
     nextOffset: sections.length,
   };
 
@@ -391,7 +399,7 @@ export function compactInspect(
   const layoutOnly: CompactInspect = {
     colorProfile: opts.colorProfile,
     degraded: "layout-only",
-    note: `Full output was ${kb} KB (over ${budgetKb} KB compact budget). Returned layout and text intact with appearance dropped; re-inspect individual child nodes with \`figdriver inspect --node <id> --compact\` for colors and styles.`,
+    note: `Full output was ${kb} KiB (over ${budgetKb} KiB compact budget). Appearance omitted. Inspect a child with \`figdriver inspect --node <id> ${compactFlag(budget)}\` for colors and styles.`,
     nodes: stripped,
   };
 

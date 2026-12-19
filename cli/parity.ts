@@ -14,7 +14,7 @@ import { parseColor } from "../src/core/css";
 import type { ScreenShot, SectionShot } from "../src/core/protocol";
 import { messageOf } from "../src/core/snapshot";
 import type { BuiltDesign, FileRef, PageRef, ParityResult, ParitySection } from "./result";
-import { Problem, slug, swapIn } from "./shared";
+import { checkStatus, Problem, slug, swapIn } from "./shared";
 
 export type ParityFlags = { "max-mismatch"?: string; "max-local-mismatch"?: string };
 
@@ -263,7 +263,7 @@ export async function runParity(
 
   return {
     command: "import parity",
-    ok,
+    ...checkStatus(ok, "PARITY_FAILED"),
     design: build.name,
     build,
     node: null,
@@ -303,7 +303,7 @@ export async function runNodeParity(
 
   return {
     command: "parity",
-    ok,
+    ...checkStatus(ok, "PARITY_FAILED"),
     design: null,
     build: null,
     node,

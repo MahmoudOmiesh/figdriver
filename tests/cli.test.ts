@@ -16,6 +16,7 @@ import {
   isFigmaFile,
   isMakePreview,
   parseFile,
+  nodeRef,
   parseNodeId,
   pickCloseTargets,
   pickFile,
@@ -276,6 +277,18 @@ describe("browser and target security", () => {
       expect(() => parseNodeId(bad)).toThrow();
     }
   });
+
+  test("node arguments accept ids, layer links from the chosen file, and layer paths", () => {
+    expect(nodeRef(" 1-23 ")).toBe("1:23");
+    expect(nodeRef("https://www.figma.com/design/AbC123/Scratch?node-id=1-23", "AbC123")).toBe("1:23");
+    expect(nodeRef("  Settings / Team  ")).toBe("Settings / Team");
+    expect(nodeRef("Pricing/Pro")).toBe("Pricing/Pro");
+    expect(() => nodeRef("https://www.figma.com/design/AbC123/Scratch?node-id=1-23", "Other9")).toThrow(
+      /belongs to file/,
+    );
+    expect(() => nodeRef("https://example.com/Settings")).toThrow(/not a Figma file URL/);
+    expect(() => nodeRef("   ")).toThrow(/layer path/);
+  });
 });
 
 describe("CLI contract", () => {
@@ -348,8 +361,6 @@ describe("CLI contract", () => {
       [["inspect", "--node", "1:23", "--selection", "--json"], /at most one/],
       [["inspect", "--node", "1:23", "--page", "Cover", "--json"], /at most one/],
       [["inspect", "--page", "Cover", "--selection", "--json"], /at most one/],
-      [["inspect", "--depth", "2", "--json"], /--node, --page, or --selection/],
-      [["inspect", "--node", "not-a-node", "--json"], /not a valid/],
       [["inspect", "--node", "https://www.figma.com/design/AbC123/File", "--json"], /node-id/],
       [["export", "out", "--json"], /Name what to export/],
       [["export", "out", "--selection", "--node", "1:23", "--json"], /--selection/],
@@ -357,8 +368,6 @@ describe("CLI contract", () => {
       [["export", "out", "1:23", "--node", "1:24", "--json"], /not both/],
       [["export", "out.png", "--page", "Cover", "--json"], /looks like a single file path/],
       [["export", "out.png", "--node", "1:23", "--node", "1:24", "--json"], /looks like a single file path/],
-      [["export", "out.png", "bad-id", "--json"], /not a valid/],
-      [["export", "out", "--node", "bad-id", "--json"], /not a valid/],
     ] as const) {
       const { stdout, status } = figdriver(...args);
       expect(status).toBe(1);
@@ -413,12 +422,9 @@ describe("CLI contract", () => {
         [["find", "--name", "Card", "--under", "1:2", "--page", "Cover", "--json"], /at most one scope/],
         [["find", "--name", "Card", "--all-pages", "--page", "Cover", "--json"], /at most one scope/],
         [["find", "--name", "Card", "--all-pages", "--under", "1:2", "--json"], /at most one scope/],
-        [["find", "--name", "Card", "--under", "bad", "--json"], /not a valid/],
         [["find", "--name", "Card", "--limit", "0", "--json"], /--limit takes a whole number above 0/],
         [["find", "--name", "Card", "--node", "1:2", "--json"], /find takes no --node/],
         [["inspect", "--node", "1:2", "--include", "prototype,bogus", "--json"], /--include takes .*"bogus"/],
-        [["inspect", "--include", "all", "--json"], /--node, --page, or --selection/],
-        [["inspect", "--expand-instances", "--json"], /--node, --page, or --selection/],
         [["inspect", "--collection", "Brand", "--json"], /inspect takes no --collection/],
         [["tokens", "--json"], /Choose a tokens subcommand/],
         [["tokens", "sync", "x.css", "--json"], /Unknown subcommand/],
@@ -1087,7 +1093,6 @@ describe("Grouped CLI flags", () => {
           /leave out --format, --scale, and --bounds/,
         ],
         ["export", ["export", "out.png", "1:2", "--images"], /--images writes a folder/],
-        ["inspect", ["inspect", "--compact"], /--depth, --include, --expand-instances, and --compact describe layers/],
         [
           "inspect",
           ["inspect", "--node", "1:2", "--compact", "--expand-instances"],
@@ -1282,7 +1287,7 @@ describe("parity verdicts", () => {
       );
 
       expect(result.sections[0].mismatch).toBeLessThan(0.02);
-      expect(result.ok).toBe(false);
+      expect(result).toMatchObject({ ok: false, code: "PARITY_FAILED" });
       expect(result.sections[0].hotspot).toEqual({ x: 113, y: 79, width: 32, height: 32, mismatch: 1 });
       expect(result.warnings.join(" ")).toContain("--max-local-mismatch");
     } finally {
@@ -1329,7 +1334,14 @@ describe("parity verdicts", () => {
         quiet,
       );
 
-      expect(strict).toMatchObject({ ok: false, node: "1:2", design: null, build: null, maxMismatch: 10 });
+      expect(strict).toMatchObject({
+        ok: false,
+        code: "PARITY_FAILED",
+        node: "1:2",
+        design: null,
+        build: null,
+        maxMismatch: 10,
+      });
       expect(strict).toMatchObject({ mismatchUnit: "fraction", thresholdUnit: "percent" });
       expect(strict.sections[0].mismatch).toBeCloseTo(0.2);
       expect(strict.warnings.join("\n")).toMatch(
@@ -1385,7 +1397,7 @@ describe("parity verdicts", () => {
 
     try {
       const result = await runParity(dir, build, sections, { maxMismatch: 5 }, () => {});
-      expect(result.ok).toBe(false);
+      expect(result).toMatchObject({ ok: false, code: "PARITY_FAILED" });
       expect(result.sections.map((p) => p.mismatch)).toEqual([0, 0.2]);
       expect(result.warnings).toEqual([expect.stringMatching(/1 of 2 sections .* Section\/Footer 20\.00%/)]);
       expect(result.files).toEqual([`${dir}/out/parity/1-hero.png`, `${dir}/out/parity/2-footer.png`]);
@@ -1403,4 +1415,67 @@ describe("parity verdicts", () => {
   test("screen files take the export format's extension", () => {
     expect(screenFiles("out", [{ name: "Cover", id: "1:2" }], "svg")).toEqual(["out/cover.svg"]);
   });
+});
+
+test("a custom inspection budget selects compact output and validates the range before connecting", async () => {
+  for (const budget of ["0", "1.5", "49", "2KiB"]) {
+    const run = await Bun.$`CDP_PORT=1 bun cli/main.ts inspect --node 1:2 --budget-kib ${budget} --json`
+      .quiet()
+      .nothrow();
+
+    expect(run.json()).toMatchObject({ code: "INVALID_ARGUMENT", error: expect.stringMatching(/1.*48/) });
+  }
+
+  for (const args of [["--expand-instances"], ["--offset", "1"]]) {
+    const run = await Bun.$`CDP_PORT=1 bun cli/main.ts inspect --node 1:2 --budget-kib 1 ${args} --json`
+      .quiet()
+      .nothrow();
+
+    expect(run.json().code).toBe(args[0] === "--offset" ? "BROWSER_UNAVAILABLE" : "INVALID_ARGUMENT");
+  }
+});
+
+test("read commands accept a layer link from the target file and refuse one from another", async () => {
+  const link = "https://www.figma.com/design/AbC123/Scratch?node-id=1-23";
+
+  for (const args of [
+    ["inspect", "--node", link],
+    ["find", "--under", link, "--type", "TEXT"],
+    ["export", "out.png", link],
+  ]) {
+    for (const [file, code] of [
+      ["AbC123", "BROWSER_UNAVAILABLE"],
+      ["Other9", "FILE_MISMATCH"],
+    ]) {
+      const run = await Bun.$`CDP_PORT=1 bun cli/main.ts ${args} --file ${file} --json`.quiet().nothrow();
+      expect([args[0], run.json().code]).toEqual([args[0], code]);
+    }
+
+    const { FIGDRIVER_FILE: _, ...env } = process.env;
+
+    const inferred = await Bun.$`bun cli/main.ts ${args} --json`
+      .env({ ...env, CDP_PORT: "1" })
+      .quiet()
+      .nothrow();
+
+    expect([args[0], inferred.json().code]).toEqual([args[0], "BROWSER_UNAVAILABLE"]);
+  }
+});
+
+test("invalid command arguments give a command-specific recovery hint", () => {
+  for (const args of [
+    ["export", "sample.png", "--selection", "--images"],
+    ["parity", "1:2"],
+    ["snapshot"],
+    ["verify"],
+    ["diff"],
+    ["eval", "--bundle", "-"],
+    ["tokens", "export", "vars.css", "--format", "invalid"],
+    ["import", "run"],
+  ]) {
+    const { stdout, status } = figdriver(...args, "--json");
+    expect(status).toBe(1);
+    const result = JSON.parse(stdout);
+    expect(result).toMatchObject({ code: "INVALID_ARGUMENT", next: `figdriver ${result.command} --help` });
+  }
 });

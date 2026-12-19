@@ -132,3 +132,169 @@ test("filling an empty label must not add a link to the inserted text", () => {
 
   expect(result.unexpected[0]?.fields).toContain("runs");
 });
+
+test("auto layout may grow and shift around a longer label, but only by what the label grew", () => {
+  const label: Layer = { id: "4:2", type: "TEXT", name: "Status", text: "On", at: [10, 0], size: [17, 15] };
+  const chip: Layer = { id: "4:1", type: "FRAME", name: "Chip", layout: { mode: "HORIZONTAL" }, size: [37, 15] };
+  const dot: Layer = { id: "4:3", type: "ELLIPSE", name: "Dot", at: [27, 0], size: [6, 6] };
+  const pin: Layer = { ...dot, id: "4:4", name: "Pin", positioning: "ABSOLUTE" };
+  const row: Layer = { id: "4:0", type: "FRAME", name: "Row", layout: { mode: "VERTICAL" }, size: [300, 15] };
+
+  const build = (
+    text: string,
+    width: number,
+    chipWidth: number,
+    dotAt: number,
+    pinAt = 27,
+    positioning: Layer["positioning"] = "AUTO",
+  ): Layer => ({
+    ...row,
+    children: [
+      {
+        ...chip,
+        size: [chipWidth, 15],
+        children: [
+          { ...label, text, size: [width, 15], positioning },
+          { ...dot, at: [dotAt, 0] },
+          { ...pin, at: [pinAt, 0] },
+        ],
+      },
+    ],
+  });
+
+  const verify = (after: Layer, stable = false, positioning: Layer["positioning"] = "AUTO") =>
+    verifyEdits(
+      tree(build("On", 17, 37, 27, 27, positioning)),
+      tree(after),
+      [{ kind: "text", expect: "On", value: "Enabled" }],
+      [{ page, node: label.id, target: label.id, changes: [{ field: "text", before: "On", after: "Enabled" }] }],
+      stable,
+    );
+
+  const grown = verify(build("Enabled", 60, 80, 70));
+  expect(grown.unexpectedCount).toBe(0);
+  expect(grown.reflow.map((c) => c.id).sort()).toEqual([chip.id, dot.id]);
+  expect(
+    verify(build("Enabled", 60, 80, 70), true)
+      .unexpected.map((c) => c.id)
+      .sort(),
+  ).toEqual([chip.id, label.id, dot.id]);
+  expect(verify(build("Enabled", 60, 90, 70)).unexpected.map((c) => c.id)).toEqual([chip.id]);
+  expect(verify(build("Enabled", 60, 80, 70, 50)).unexpected.map((c) => c.id)).toEqual([pin.id]);
+  expect(verify({ ...build("Enabled", 60, 80, 70), size: [360, 15] }).unexpected.map((c) => c.id)).toEqual([row.id]);
+  expect(
+    verify(build("Enabled", 60, 80, 70, 27, "ABSOLUTE"), false, "ABSOLUTE")
+      .unexpected.map((c) => c.id)
+      .sort(),
+  ).toEqual([chip.id, dot.id]);
+});
+
+test("a retried label edit that is already applied verifies with no changes", () => {
+  const done = { ...button, text: "Order" };
+
+  const result = verifyEdits(
+    tree({ ...card, children: [price, done] }),
+    tree({ ...card, children: [price, done] }),
+    [{ kind: "text", expect: "Buy", value: "Order" }],
+    [{ page, node: button.id, target: button.id, changes: [] }],
+  );
+
+  expect(result.unexpectedCount).toBe(0);
+  expect(result.total).toBe(0);
+});
+
+test("reflow accounts for both edited labels and rejects unrelated movement on either axis", () => {
+  const row = (text: string, width: number, at: [number, number], total: number) =>
+    tree({
+      id: "5:1",
+      type: "FRAME",
+      name: "Row",
+      layout: { mode: "HORIZONTAL" },
+      size: [total, 20],
+      children: [
+        { ...button, text, at: [0, 0], size: [width, 20] },
+        { ...button, id: "5:2", text, at: [width, 0], size: [width, 20] },
+        { id: "5:3", type: "ELLIPSE", name: "Dot", at, size: [10, 10] },
+      ],
+    });
+
+  const checkRow = (at: [number, number], total = 70) =>
+    verifyEdits(
+      row("Buy", 20, [40, 0], 50),
+      row("Order", 30, at, total),
+      [button.id, "5:2"].map(() => ({ kind: "text", expect: "Buy", value: "Order" })),
+      [button.id, "5:2"].map((node) => ({
+        page,
+        node,
+        target: node,
+        changes: [{ field: "text", before: "Buy", after: "Order" }],
+      })),
+    );
+
+  expect(checkRow([60, 0]).unexpectedCount).toBe(0);
+  expect(checkRow([60, 0], 71).unexpected.map((c) => c.id)).toEqual(["5:1"]);
+
+  const shifted: [number, number][] = [
+    [600, 0],
+    [60, 20],
+  ];
+
+  for (const at of shifted) {
+    expect(checkRow(at).unexpected.map((c) => c.id)).toEqual(["5:3"]);
+  }
+});
+
+test("editing a fixed-width label cannot authorize a wider frame or shift a sibling", () => {
+  const row = (text: string, width: number) =>
+    tree({
+      id: "5:7",
+      name: "Footer",
+      type: "FRAME",
+      layout: { mode: "HORIZONTAL" },
+      size: [width + 10, 20],
+      children: [
+        { ...button, text, textAutoResize: "HEIGHT", size: [width, 20] },
+        { id: "5:8", name: "Icon", type: "ELLIPSE", at: [width, 0] },
+      ],
+    });
+
+  const result = verifyEdits(
+    row("Buy", 20),
+    row("Get", 50),
+    [{ kind: "text", value: "Get" }],
+    [{ page, node: button.id, target: button.id, changes: [{ field: "text", before: "Buy", after: "Get" }] }],
+  );
+
+  expect(result.unexpected.map((c) => c.id)).toEqual(["5:7", button.id, "5:8"]);
+});
+
+test("reflowCount includes all moving siblings when the listing is truncated", () => {
+  const row = (text: string, width: number) =>
+    tree({
+      id: "5:1",
+      name: "Row",
+      type: "FRAME",
+      layout: { mode: "HORIZONTAL" },
+      children: [
+        { ...button, text, size: [width, 20] },
+        ...Array.from({ length: 52 }, (_, i): Layer => ({
+          id: `6:${i}`,
+          name: "Tick",
+          type: "LINE",
+          at: [width + i, 0],
+        })),
+      ],
+    });
+
+  const result = verifyEdits(
+    row("Buy", 20),
+    row("Order", 50),
+    [{ kind: "text", value: "Order" }],
+    [{ page, node: button.id, target: button.id, changes: [{ field: "text", before: "Buy", after: "Order" }] }],
+  );
+
+  expect(result.reflowCount).toBe(52);
+  expect(result.reflow).toHaveLength(50);
+  expect(result.unexpectedCount).toBe(0);
+  expect(result.truncated).toBe(true);
+});

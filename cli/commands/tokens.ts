@@ -3,7 +3,7 @@ import type { TokenImportSummary } from "../../src/core/protocol";
 import { previewTokenImport } from "../../src/core/tokens";
 import type { FileRef, PageRef, TokensResult } from "../result";
 import { DEFAULT_WAIT_SECONDS, inspect, withFigma, withWriteInspect, type CommonFlags } from "../session";
-import { Problem, write } from "../shared";
+import { InvalidArgument, Problem, write } from "../shared";
 import { exportTokens, parseTokensFile, type TokenFormat } from "../tokens";
 
 const EXPORT_FORMATS = ["css", "tailwind", "dtcg"] as const satisfies readonly TokenFormat[];
@@ -12,7 +12,7 @@ const IMPORT_FORMATS = ["css", "dtcg"] as const satisfies readonly TokenFormat[]
 function formatOf<F extends TokenFormat>(formats: readonly F[], path: string, typed: string | undefined) {
   const format = formats.find((f) => f === (typed ?? (/\.json$/i.test(path) ? "dtcg" : "css")));
 
-  if (!format) throw new Problem(`--format takes ${formats.join(", ")}, not "${typed}".`);
+  if (!format) throw new InvalidArgument(`--format takes ${formats.join(", ")}, not "${typed}".`);
 
   return format;
 }
@@ -22,7 +22,7 @@ export async function runTokensExport(
   flags: CommonFlags & { format?: string; collection?: string; strict?: boolean },
   say: (line: string) => void,
 ): Promise<TokensResult> {
-  if (!path) throw new Problem("Name the tokens file to write, such as tokens.css or tokens.json.");
+  if (!path) throw new InvalidArgument("Name the tokens file to write, such as tokens.css or tokens.json.");
   const format = formatOf(EXPORT_FORMATS, path, flags.format);
 
   const [file, page, collections] = await withFigma(
@@ -49,15 +49,15 @@ export async function runTokensImport(
   flags: CommonFlags & { format?: string; collection?: string; "dry-run"?: boolean },
   say: (line: string) => void,
 ): Promise<TokensResult> {
-  if (!path) throw new Problem("Name the tokens file to read, such as tokens.css or tokens.json.");
+  if (!path) throw new InvalidArgument("Name the tokens file to read, such as tokens.css or tokens.json.");
   const format = formatOf(IMPORT_FORMATS, path, flags.format);
 
-  if (!existsSync(path)) throw new Problem(`No tokens file at ${path}.`);
+  if (!existsSync(path)) throw new InvalidArgument(`No tokens file at ${path}.`);
 
   const { plan, warnings } = parseTokensFile(readFileSync(path, "utf8"), format, flags.collection);
 
   if (!plan.variables.length)
-    throw new Problem(
+    throw new InvalidArgument(
       `${path} holds no color, dimension, or number tokens to import.${warnings.length ? ` ${warnings.join(" ")}` : ""}`,
     );
 

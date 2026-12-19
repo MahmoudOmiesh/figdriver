@@ -73,11 +73,31 @@ export function parseNodeId(input: string): string {
   return normalized;
 }
 
+export function nodeRef(input: string, file?: string) {
+  const trimmed = input.trim();
+
+  if (/^https?:\/\//i.test(trimmed)) return nodeInFile(trimmed, file);
+  const id = trimmed.replace(/(\d+)-(\d+)/g, "$1:$2");
+
+  if (NODE_ID.test(id)) return id;
+
+  if (!trimmed)
+    throw new InvalidArgument('Pass a node id such as 1:23, a layer link, or a layer path such as "Settings / Team".');
+
+  return trimmed;
+}
+
 export function nodeInFile(input: string, file?: string) {
   const id = parseNodeId(input);
   const linked = fileKeyOf(input.trim());
 
-  if (linked && (!file || parseFile(file) !== linked))
+  if (linked && !file)
+    throw new Problem("A write needs --file or FIGDRIVER_FILE even when the layer link includes a file key.", {
+      code: "FILE_REQUIRED",
+      next: "figdriver browser tabs --json",
+    });
+
+  if (linked && file && parseFile(file) !== linked)
     throw new Problem(`Layer URL belongs to file ${linked}. Use a layer and --file from the same file.`, {
       code: "FILE_MISMATCH",
       next: "figdriver doctor --json",

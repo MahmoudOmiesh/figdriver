@@ -70,6 +70,10 @@ function updateLabel(label: Layer, actual: Layer | undefined, value: string, sta
 
   if (stable || !size || !oldSize || isDeepStrictEqual(oldSize, size)) return;
 
+  if (label.textAutoResize === "NONE" || label.textAutoResize === "TRUNCATE") return;
+
+  if (label.textAutoResize === "HEIGHT" && oldSize[0] !== size[0]) return;
+
   if (label.at && at && label.positioning === "AUTO") {
     const aligned = label.at.every((original, i) => {
       const shift = at[i] - original;
@@ -82,6 +86,64 @@ function updateLabel(label: Layer, actual: Layer | undefined, value: string, sta
   }
 
   label.size = size;
+}
+
+type Index = ReturnType<typeof indexLayers>;
+
+function allowReflow(original: Index, expected: Index, actual: Index) {
+  const moved = new Set<string>();
+  const resized = new Set<string>();
+
+  for (const { layer } of [...expected.values()].reverse()) {
+    const { id, layout, children, size } = layer;
+    const was = original.get(id)?.layer;
+
+    if (layer.text !== was?.text && !isDeepStrictEqual(size, was?.size)) resized.add(id);
+
+    if (!layout || !children) continue;
+
+    const growth = [0, 0];
+    const shrink = [0, 0];
+
+    for (const child of children) {
+      if (!resized.has(child.id) || child.positioning === "ABSOLUTE" || !child.size) continue;
+      const before = original.get(child.id)?.layer.size;
+
+      if (!before) continue;
+
+      for (const axis of [0, 1]) {
+        const change = child.size[axis] - before[axis];
+        const limit = change > 0 ? growth : shrink;
+        const along = layout.mode === (axis === 0 ? "HORIZONTAL" : "VERTICAL");
+        limit[axis] = along ? limit[axis] + Math.abs(change) : Math.max(limit[axis], Math.abs(change));
+      }
+    }
+
+    if (!growth.some(Boolean) && !shrink.some(Boolean)) continue;
+
+    for (const child of children) {
+      const at = actual.get(child.id)?.layer.at;
+
+      if (child.positioning === "ABSOLUTE" || !child.at || !at || isDeepStrictEqual(child.at, at)) continue;
+
+      if (child.at.every((v, i) => Math.abs(v - at[i]) <= growth[i] + shrink[i] + 0.02)) {
+        child.at = at;
+        moved.add(child.id);
+      }
+    }
+
+    const next = actual.get(id)?.layer.size;
+
+    if (!size || !next || isDeepStrictEqual(size, next)) continue;
+
+    if (size.every((v, i) => next[i] >= v - shrink[i] - 0.02 && next[i] <= v + growth[i] + 0.02)) {
+      layer.size = next;
+      moved.add(id);
+      resized.add(id);
+    }
+  }
+
+  return moved;
 }
 
 export function verifyEdits(
@@ -114,6 +176,9 @@ export function verifyEdits(
 
     if (action.kind === "text") {
       if (node.text === undefined) throw new Problem("Missing text in the original snapshot.");
+
+      if (action.expect !== undefined && node.text !== action.expect && node.text === textEdit(action.expect, action))
+        continue;
       const value = textEdit(node.text, action);
 
       if (target !== node) {
@@ -157,9 +222,12 @@ export function verifyEdits(
     }
   }
 
+  const reflowed = stable ? new Set<string>() : allowReflow(indexLayers(before), nodes, actual);
   const { changes } = compareLayers(before, after);
   const { changes: unexpected } = compareLayers(expected, after);
   const limit = 50;
+  const unexpectedIds = new Set(unexpected.map((c) => c.id));
+  const reflow = changes.filter((c) => reflowed.has(c.id) && !unexpectedIds.has(c.id));
 
   return {
     page: before.id,
@@ -168,6 +236,8 @@ export function verifyEdits(
     total: changes.length,
     unexpected: unexpected.slice(0, limit),
     unexpectedCount: unexpected.length,
-    truncated: changes.length > limit || unexpected.length > limit,
+    reflow: reflow.slice(0, limit),
+    reflowCount: reflow.length,
+    truncated: changes.length > limit || unexpected.length > limit || reflow.length > limit,
   };
 }

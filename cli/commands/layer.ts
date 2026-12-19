@@ -2,10 +2,10 @@ import { existsSync, mkdirSync, readFileSync, rmdirSync, writeFileSync } from "n
 import { dirname, join } from "node:path";
 import type { EditAction, EditedLayer, EditReport, NodeTarget } from "../../src/core/protocol";
 import { messageOf } from "../../src/core/snapshot";
-import type { BatchResult, EditResult } from "../result";
+import type { BatchInput, BatchResult, EditResult } from "../result";
 import { withWriteInspect, type CommonFlags } from "../session";
-import { chosen, InvalidArgument, Problem } from "../shared";
-import { nodeInFile, readFileTarget } from "../target";
+import { checkStatus, chosen, InvalidArgument, Problem } from "../shared";
+import { nodeRef, readFileTarget } from "../target";
 import { verifyEdits } from "../verify-edit";
 
 type Flags = CommonFlags & {
@@ -31,11 +31,21 @@ function actionOf(kind: EditAction["kind"], flags: Flags): EditAction {
 
     const text = { kind, value: flags.value, replace: flags.replace } as const;
 
+    if (flags.replace !== undefined && flags.expect === undefined && flags.value.includes(flags.replace))
+      throw new InvalidArgument(
+        "--value contains --replace, so running this again would replace it again. Pass --expect with the label's full current text.",
+      );
+
     if (flags.under === undefined) return { ...text, expect: flags.expect };
 
-    if (!flags.expect) throw new InvalidArgument("With --under, pass --expect with the exact current label.");
+    if (flags.expect !== undefined) return { ...text, under: true, expect: flags.expect };
 
-    return { ...text, under: true, expect: flags.expect };
+    if (flags.replace === undefined)
+      throw new InvalidArgument(
+        "With --under, pass --expect with the exact current label, or --replace with a unique substring.",
+      );
+
+    return { ...text, under: true, replace: flags.replace };
   }
 
   if (kind === "fill") {
@@ -61,38 +71,54 @@ function actionOf(kind: EditAction["kind"], flags: Flags): EditAction {
   };
 }
 
-function readBatch(path?: string) {
-  if (!path) throw new InvalidArgument("Pass a JSON file with under and edits.");
-  let batch: { under: string; edits: { type: string; expect: string; value: string }[] };
+function readBatch(path: string | undefined) {
+  if (!path) throw new InvalidArgument("Pass a JSON file with edits, or - to read stdin.");
+  let batch: BatchInput;
 
   try {
-    batch = JSON.parse(readFileSync(path, "utf8"));
+    batch = JSON.parse(readFileSync(path === "-" ? 0 : path, "utf8"));
   } catch (e) {
-    throw new InvalidArgument(`Cannot read batch ${path}. ${messageOf(e)}`);
+    throw new InvalidArgument(`Cannot read batch from ${path === "-" ? "stdin" : path}. ${messageOf(e)}`);
   }
 
-  if (
-    !batch?.under ||
-    batch.under?.constructor !== String ||
-    !Array.isArray(batch.edits) ||
-    !batch.edits.length ||
-    Object.keys(batch).some((k) => !["under", "edits"].includes(k))
-  )
-    throw new InvalidArgument("Expected under and a nonempty edits array.");
+  const extra = Object.keys(batch ?? {}).find((key) => key !== "under" && key !== "edits");
+
+  if (extra !== undefined)
+    throw new InvalidArgument(`Batch has unsupported field ${JSON.stringify(extra)}. Use only under and edits.`);
+
+  if (!Array.isArray(batch?.edits) || !batch.edits.length)
+    throw new InvalidArgument("Expected a nonempty edits array.");
+
+  if (batch.under !== undefined && (!batch.under || batch.under.constructor !== String))
+    throw new InvalidArgument("under must be a nonempty layer id or path.");
   const seen = new Set<string>();
 
   const actions = batch.edits.map((item, index): EditAction => {
+    const field = Object.keys(item ?? {}).find((key) => !["type", "expect", "value", "node"].includes(key));
+
+    if (field !== undefined)
+      throw new InvalidArgument(
+        `Edit ${index + 1} has unsupported field ${JSON.stringify(field)}. Use only type, expect, value and node.`,
+      );
+
     if (
       item?.type !== "text" ||
       !item.expect ||
-      item.expect?.constructor !== String ||
+      item.expect.constructor !== String ||
       item.value?.constructor !== String ||
-      Object.keys(item).some((k) => !["type", "expect", "value"].includes(k))
+      (item.node !== undefined && (!item.node || item.node.constructor !== String))
     )
-      throw new InvalidArgument(`Edit ${index + 1} needs type "text", a nonempty expect and a string value.`);
+      throw new InvalidArgument(
+        `Edit ${index + 1} needs type "text", a nonempty expect, a string value and, if present, a nonempty node.`,
+      );
+
+    if (item.node !== undefined) return { kind: "text", node: item.node, expect: item.expect, value: item.value };
+
+    if (batch.under === undefined)
+      throw new InvalidArgument(`Edit ${index + 1} has no node. Add under to the batch or node to the edit.`);
 
     if (seen.has(item.expect))
-      throw new InvalidArgument(`Edit ${index + 1} repeats a label. Use distinct expect values.`);
+      throw new InvalidArgument(`Edit ${index + 1} repeats a label. Use distinct expect values or a node per edit.`);
     seen.add(item.expect);
 
     return { kind: "text", under: true, expect: item.expect, value: item.value };
@@ -100,10 +126,10 @@ function readBatch(path?: string) {
 
   if (batch.edits.some((e) => e.expect !== e.value && seen.has(e.value)))
     throw new InvalidArgument(
-      "A replacement must not match another edit's expect value. Use separate edits for chained changes.",
+      "A replacement must not match a scoped edit's expect value. Use separate edits for chained changes.",
     );
 
-  return { node: batch.under, actions };
+  return { node: batch.under ?? batch.edits[0].node, actions };
 }
 
 function request(kind: EditAction["kind"] | "batch", flags: Flags, path?: string) {
@@ -165,12 +191,18 @@ export async function runEdit(
   let applied: boolean | null = false;
 
   try {
-    const source = dryRun && node ? readFileTarget(flags, [node]) : flags;
+    const links = actions.flatMap((a) => (a.kind === "text" && a.node ? [a.node] : []));
+
+    if (node !== undefined) links.push(node);
+    const source = dryRun ? readFileTarget(flags, links) : flags;
+    const file = source.file ?? process.env.FIGDRIVER_FILE;
+
+    for (const action of actions) {
+      if (action.kind === "text" && action.node !== undefined) action.node = nodeRef(action.node, file);
+    }
 
     const target: NodeTarget =
-      node === undefined
-        ? { kind: "selection" }
-        : { kind: "nodes", ids: [nodeInFile(node, source.file ?? process.env.FIGDRIVER_FILE)] };
+      node === undefined ? { kind: "selection" } : { kind: "nodes", refs: [nodeRef(node, file)] };
 
     return await withWriteInspect(
       source,
@@ -219,6 +251,8 @@ export async function runEdit(
             `Checked ${verification.checked} layers on page ${verification.page}. ${verification.total} changed, ${verification.unexpectedCount} differ from the expected result.`,
           );
 
+          for (const c of verification.reflow) say(`  auto layout ${c.kind} ${c.id} ${c.name} ${c.fields.join(", ")}`);
+
           if (!verified) {
             warnings.push(
               "Verification failed. Inspect the differences before retrying. Changes have not been rolled back.",
@@ -229,15 +263,15 @@ export async function runEdit(
           }
         }
 
-        const code: EditResult["code"] = verified === false ? "VERIFICATION_FAILED" : undefined;
+        const outcome: EditResult["outcome"] = dryRun ? "preview" : applied ? "applied" : "unchanged";
 
         const common = {
-          code,
-          ok: verified !== false,
+          ...checkStatus(verified !== false, "VERIFICATION_FAILED"),
           file,
           page: edits[0].page,
           applied,
           dryRun,
+          outcome,
           files,
           warnings,
           verified,

@@ -68,10 +68,43 @@ export default async function () {
     root.appendChild(variant);
     variant.y = 450;
     variant.x = 500;
+    const archive = figma.createFrame();
+    root.appendChild(archive);
+    archive.name = "Archive";
+    archive.x = 600;
+    const forms: string[] = [];
+
+    for (let i = 0; i < 24; i++) {
+      const folder = figma.createFrame();
+      archive.appendChild(folder);
+      folder.name = i === 0 ? "Personal" : i === 23 ? "Team" : `مشروع 🎨 ${i}`;
+      folder.y = i * 120;
+
+      if (i !== 0 && i !== 23) continue;
+      const form = figma.createFrame();
+      folder.appendChild(form);
+      form.name = "Form";
+      forms.push(form.id);
+
+      for (const value of ["Save", "Draft"]) {
+        const text = figma.createText();
+        form.appendChild(text);
+        text.fontName = regular;
+        text.y = value === "Save" ? 0 : 30;
+        text.characters = value;
+      }
+    }
+
+    const literal = figma.createFrame();
+    root.appendChild(literal);
+    literal.name = "Personal / Form";
     page.selection = [swatch];
 
     return {
       root: root.id,
+      archive: archive.id,
+      folders: archive.children.map((n) => n.id),
+      forms,
       title: title.id,
       note: note.id,
       main: main.id,

@@ -346,6 +346,7 @@ describe("writeImageFills", () => {
     const expectedJpgSha = createHash("sha1").update(jpgBytes).digest("hex");
 
     const exported: ImageFillExport = {
+      roots: ["1:1"],
       nodes: [
         {
           id: "1:10",
@@ -389,4 +390,12 @@ describe("writeImageFills", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+test("following a compact section hint keeps a small output budget", () => {
+  const layers = Array.from({ length: 30 }, (_, i) => ({ id: `1:${i}`, name: "Section", type: "FRAME" }));
+  const page = compactInspect(layers, { budgetBytes: 1024 });
+  expect(page.degraded).toBe("section-plan");
+  expect(page.note).toContain("--budget-kib 1");
+  expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(1024);
 });

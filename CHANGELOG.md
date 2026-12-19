@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+## 1.0.0
+
+1.0 commits to a stable CLI, `--json` results and error codes. See [Stability](https://github.com/MahmoudOmiesh/figdriver#stability). On eight held-out tasks with a new fixture and wording, GPT-6 Luna and Claude Haiku 5.5 left an exact final page on candidate `b82b9c0`, and GPT-6.1 Terra and Claude Sonnet 5.5 did on an earlier 1.0 candidate.
+
+### Target layers
+
+- Name layers by path in `inspect`, `find`, `edit`, `snapshot` and `export`, as in `edit text --under "Settings / Team"` or `inspect --node "Pricing / Pro"`. Paths match layer names on the current page from outer to inner and may skip levels. Lookup also considers literal layer names that contain path separators. An ambiguous path returns `AMBIGUOUS_TARGET` with candidate ids and paths. A missing one returns `TARGET_NOT_FOUND` with layers whose names or text are similar. As a scope for `--under`, a path that matches nested layers uses the outermost, and it may name the label itself.
+- `--out` images show the smallest layer that holds the `--under` scope and every edited layer, so a batch whose edits name their own layers shows the frame around them.
+- Read commands and `export` accept a layer link from the target file, and `export --json` reports the exported layer's id in `node` when you name it by path.
+- When `find --text` matches nothing but layer names match, or the reverse, a warning gives the command that finds them. Search suggestions quote shell arguments and keep the selected file.
+- `inspect --budget-kib 4` limits compact inspection to 1–48 KiB of result data. Continue section lists with `--offset`. Layer flags without `--node`, `--page` or `--selection` read the current page.
+
+### Edit safely
+
+- Retrying a text edit with `--expect` on a named layer (`--node` or a batch edit's `node`) whose result is already in place succeeds without writing. Edit results report `outcome` as `applied`, `unchanged` or `preview`. A scoped retry is refused with `TARGET_NOT_FOUND` and names the label that already reads the result, because figdriver cannot tell it from an unrelated label. A stale label error names the current text.
+- `edit text --under <layer> --replace <part> --value <new>` edits the one label under the scope that contains `<part>`, without `--expect`. If the resulting label still contains `<part>`, even across the replacement boundary, supply the full original label with `--expect` to prevent a retry from changing it again. An empty `--expect ''` still guards the edit.
+- Batch previews infer the file from any linked target. Writes with a link and no explicit file report `FILE_REQUIRED`. A batch whose edits span pages is refused with `EDIT_REFUSED` before anything is written. Batches also reject replacements that could become a scoped edit’s next match.
+- Pipe JSON to `edit batch -` or use a file. A batch edit may name its own layer with `"node"`, so one batch can change labels that repeat. `under` is optional when every edit has a node. `schema edit batch` includes an editable `inputExample`. Invalid batches name the unsupported field and edit number.
+- `--verify` accepts auto layout reflow caused by a resized label. Verification respects fixed text dimensions and bounds parent resizing and child movement on each axis using the size changes of all edited labels. `verification.reflow` lists up to 50 affected layers and `verification.reflowCount` counts them all. `--stable-layout` still rejects them. An absolutely positioned label never authorizes reflow.
+
+### Errors
+
+- Every result with `ok: false` has a `code`. `verify` reports `VERIFICATION_FAILED`, `parity` and `import parity` report `PARITY_FAILED`, `audit` and `import audit` report `AUDIT_FAILED`, and `import run` reports `IMPORT_INCOMPLETE`. `figdriver schema` lists every code under `codes` with what to do next.
+- Errors raised inside the Figma tab carry a code, a recovery hint and candidates instead of a JavaScript stack trace. Edit errors raised before the write starts always report `applied: false`.
+- TypeScript narrows a failed check to its command’s error code. Import and eval failures retain their original code and recovery hint. Interrupted eval writes report `WRITE_UNCERTAIN`.
+- Invalid command arguments report `INVALID_ARGUMENT` with command help. Large JSON error responses finish writing to pipes before Node exits.
+
 ## 0.9.0
 
 - Check text, instance properties and solid fills with `edit … --verify`. The check compares the target page with the requested result and reports unexpected changes, including changes inside the same instance. Use `--stable-layout` for strict geometry and `--out <new-dir>` for before and after PNGs.

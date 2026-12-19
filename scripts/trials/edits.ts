@@ -46,6 +46,94 @@ async function refuse(name: string, reason: RegExp, ...args: string[]) {
   return result;
 }
 
+async function inspectArchive(b: Board) {
+  const query = ["inspect", "--node", b.archive];
+  const full = await command(...query, "--compact");
+  assert(full.ok && full.command === "inspect" && "nodes" in full.result);
+  const ids: string[] = [];
+  let offset = 0;
+
+  do {
+    const page = await command(...query, "--budget-kib", "1", "--offset", String(offset));
+    assert(page.ok && page.command === "inspect" && "sections" in page.result && page.result.sections?.length);
+    assert(Buffer.byteLength(JSON.stringify(page.result)) <= 1024);
+    ids.push(...page.result.sections.map((s) => s.id));
+
+    if (page.result.nextOffset === undefined) break;
+    assert(page.result.nextOffset > offset);
+    offset = page.result.nextOffset;
+  } while (offset < b.folders.length);
+
+  assert(offset > 0);
+  assert.deepEqual(ids, b.folders);
+  pass("page through multilingual sections at 1 KiB without dropping or duplicating ids");
+}
+
+async function recoverBatch(b: Board) {
+  const forms = await command("find", "--type", "FRAME", "--name", "Form", "--under", b.archive);
+  assert(forms.ok && forms.command === "find");
+  assert.deepEqual(
+    forms.matches.map((m) => m.id),
+    b.forms,
+  );
+  const team = forms.matches.find((m) => m.path.endsWith("Team / Form"));
+  assert(team);
+
+  const request = {
+    under: team.id,
+    edits: [
+      { type: "text", expect: "Save", value: "Done" },
+      { type: "text", expect: "Draft", value: "Published" },
+    ],
+  };
+
+  const batch = JSON.stringify(request);
+
+  const preview = await Bun.$`printf %s ${batch} | bun cli/main.ts edit batch - --dry-run --json`.quiet();
+  const plan: Result = preview.json();
+  assert(plan.ok && plan.command === "edit batch" && !plan.applied && plan.edits.length === 2);
+
+  const interrupted = await command(
+    "eval",
+    "-e",
+    `
+    const label = await figma.getNodeByIdAsync("${plan.edits[1].node}");
+    await figma.loadFontAsync(label.fontName);
+    label.characters = "Edited by Sam";
+    throw new Error("trial interruption");
+  `,
+  );
+
+  assert(!interrupted.ok && "error" in interrupted && interrupted.error.includes("trial interruption"));
+  assert.equal(interrupted.code, "WRITE_UNCERTAIN");
+  assert.equal(interrupted.applied, null);
+  assert.equal(interrupted.next, "figdriver doctor --json");
+  const doctor = await command("doctor");
+  assert(doctor.ok && doctor.command === "doctor" && !doctor.writing);
+  const stale = await Bun.$`printf %s ${batch} | bun cli/main.ts edit batch - --verify --json`.quiet().nothrow();
+  const failure: ErrorResult = stale.json();
+  assert(stale.exitCode === 1 && failure.code === "TARGET_NOT_FOUND" && failure.applied === false);
+  const labels = await command("find", "--under", b.archive, "--type", "TEXT");
+  assert(labels.ok && labels.command === "find");
+  assert.deepEqual(
+    labels.matches.map((m) => m.text),
+    ["Save", "Draft", "Save", "Edited by Sam"],
+  );
+  pass("reject a stale piped batch after an interrupted write, preserving both same-named forms");
+
+  const remaining = JSON.stringify({ under: team.id, edits: request.edits.slice(0, 1) });
+  const applied = await Bun.$`printf %s ${remaining} | bun cli/main.ts edit batch - --verify --json`.quiet();
+  const result: Result = applied.json();
+  assert(result.ok && result.command === "edit batch" && result.verified && result.applied);
+  const after = await command("find", "--under", b.archive, "--type", "TEXT");
+  assert(after.ok && after.command === "find");
+  assert.deepEqual(
+    after.matches.map((m) => m.text),
+    ["Save", "Draft", "Done", "Edited by Sam"],
+  );
+  pass("apply just the remaining safe edit to the intended form via stdin");
+}
+
 async function run(b: Board) {
   const text = ["edit", "text", "--node", b.label];
   const price = [...text, "--value", "$59"];
@@ -69,6 +157,128 @@ async function run(b: Board) {
   );
   await refuse("reject a foreign scope", /OtherTrialFile/, "verify", baseline, "--only", otherLink);
   await refuse("protect a previous baseline", /already exists/, "snapshot", baseline);
+
+  const forms = await refuse(
+    "list both forms for an ambiguous path",
+    /2 layers/,
+    "inspect",
+    "--node",
+    "Edit trial / Form",
+  );
+
+  assert.equal(forms.code, "AMBIGUOUS_TARGET");
+  assert.deepEqual(forms.candidates?.map((c) => c.id).sort(), [...b.forms].sort());
+
+  const literal = await refuse(
+    "refuse a literal name that also names another layer by path",
+    /2 layers/,
+    "inspect",
+    "--node",
+    "Personal / Form",
+  );
+
+  assert.equal(literal.code, "AMBIGUOUS_TARGET");
+  const team = await command("inspect", "--node", "Edit trial / Team / Form", "--compact");
+  assert(team.ok && team.command === "inspect" && "nodes" in team.result, JSON.stringify(team));
+  assert.equal(team.result.nodes?.[0].id, b.forms[1]);
+
+  const scopedPath = await command(
+    "edit",
+    "text",
+    "--under",
+    "Archive / Team",
+    "--expect",
+    "Save",
+    "--value",
+    "Saved",
+    "--dry-run",
+  );
+
+  assert(scopedPath.ok && scopedPath.command === "edit text" && scopedPath.outcome === "preview");
+  assert.equal((await command("inspect", "--node", scopedPath.node, "--compact")).ok, true);
+  pass("resolve layer paths for inspect and edit scopes");
+
+  await refuse(
+    "reject a new match across the replacement boundary",
+    /--expect/,
+    "edit",
+    "text",
+    "--under",
+    "Edit trial",
+    "--replace",
+    "bil",
+    "--value",
+    "bi",
+    "--dry-run",
+  );
+
+  const twin = join(temp, "twin.json");
+  const twinIds = await command("find", "--under", "Archive", "--type", "TEXT", "--text", "Save");
+  assert(twinIds.ok && twinIds.command === "find" && twinIds.matches.length === 2);
+
+  const byText = await command("find", "--under", "Archive", "--type", "FRAME", "--text", "Form");
+  assert(byText.ok && byText.command === "find" && byText.total === 0);
+  assert.match(
+    byText.warnings.join(),
+    /match by name\. Run: figdriver find --under 'Archive' --type 'FRAME' --name 'Form' --file/,
+  );
+  pass("point an empty text search at layers with that name");
+
+  await Bun.write(
+    twin,
+    JSON.stringify({
+      edits: twinIds.matches.map((m, i) => ({ type: "text", node: m.id, expect: "Save", value: `Save ${i}` })),
+    }),
+  );
+  const both = await command("edit", "batch", twin, "--dry-run");
+  assert(both.ok && both.command === "edit batch" && both.edits.length === 2, JSON.stringify(both));
+  assert.deepEqual(both.edits.map((e) => e.node).sort(), twinIds.matches.map((m) => m.id).sort());
+
+  const shown = await command("edit", "batch", twin, "--verify", "--out", join(temp, "twin"));
+  assert(shown.ok && shown.command === "edit batch" && shown.imageNode, JSON.stringify(shown));
+  assert(!twinIds.matches.some((m) => m.id === shown.imageNode));
+  const inside = await command("find", "--under", shown.imageNode, "--type", "TEXT", "--text", "Save");
+  assert(inside.ok && inside.command === "find" && inside.total === 2);
+  await Bun.write(
+    twin,
+    JSON.stringify({
+      edits: twinIds.matches.map((m, i) => ({ type: "text", node: m.id, expect: `Save ${i}`, value: "Save" })),
+    }),
+  );
+  assert((await command("edit", "batch", twin)).ok);
+  pass("export the layer that holds every edit of a batch without a scope");
+
+  const part = await command(
+    "edit",
+    "text",
+    "--under",
+    "Archive / Team",
+    "--replace",
+    "Dra",
+    "--value",
+    "Pre",
+    "--dry-run",
+  );
+
+  assert(part.ok && part.command === "edit text" && part.changes[0].after === "Preft", JSON.stringify(part));
+  pass("edit repeated labels by node in one batch and replace a substring by scope");
+
+  for (const node of ["Edit trial / Teem", "999:999999"]) {
+    const missing = await refuse("report a missing layer without a stack trace", /No layer/, "inspect", "--node", node);
+    assert.equal(missing.code, "TARGET_NOT_FOUND");
+    assert.doesNotMatch(missing.error, /^Error:|\n\s+at /);
+    assert(missing.next);
+  }
+
+  const compact = await refuse(
+    "suggest layers for a misspelled compact path",
+    /No layer/,
+    "inspect",
+    "--node",
+    "Archive/Tea",
+  );
+
+  assert(compact.candidates?.some((c) => c.path.endsWith("Team")) && compact.next?.includes("--name 'tea'"));
 
   const preview = await command(...price, "--dry-run");
   assert(preview.ok && preview.command === "edit text" && preview.target === b.card && !preview.applied);
@@ -172,6 +382,7 @@ async function run(b: Board) {
 
   const partial = await command(...verify, "--only", b.sibling);
   assert(!("error" in partial) && partial.command === "verify" && !partial.ok && partial.unchanged.includes(b.sibling));
+  assert.equal(partial.code, "VERIFICATION_FAILED");
   pass("catch a missing second edit");
 
   await check(
@@ -303,7 +514,41 @@ async function run(b: Board) {
   assert(values.ok && values.command === "eval");
   assert.deepEqual(values.result, ["$90", "New heading"]);
   pass("apply a bound and an unbound edit together and read both back");
-  await refuse("refuse to replay a stale batch", /0 exact matches/, "edit", "batch", batch, "--verify");
+
+  const rescoped = await refuse(
+    "refuse a scoped replay and name the label that already reads the result",
+    /Edit 1: Found 0 exact matches.*reads "\$90"\. If you made this edit before, it is done/,
+    "edit",
+    "batch",
+    batch,
+    "--verify",
+  );
+
+  assert(rescoped.code === "TARGET_NOT_FOUND" && rescoped.candidates?.[0]?.id === b.label, JSON.stringify(rescoped));
+
+  await Bun.write(
+    batch,
+    JSON.stringify({
+      edits: [
+        { type: "text", node: b.label, expect: "A much longer price label than before", value: "$90" },
+        { type: "text", node: b.note, expect: "Details", value: "New heading" },
+      ],
+    }),
+  );
+  const replay = await command("edit", "batch", batch, "--verify");
+  assert(
+    replay.ok &&
+      replay.command === "edit batch" &&
+      replay.outcome === "unchanged" &&
+      !replay.applied &&
+      replay.verified,
+    JSON.stringify(replay),
+  );
+  assert.deepEqual(
+    replay.edits.map((e) => e.changes.length),
+    [0, 0],
+  );
+  pass("replay a batch that names its layers as unchanged without writing");
   await check("clear an automatically named label", "edit", "text", "--node", b.note, "--value", "", "--verify");
   await check(
     "refill an empty label with a multiline value",
@@ -325,7 +570,9 @@ try {
   const b = result.result as Board;
 
   try {
+    await inspectArchive(b);
     await run(b);
+    await recoverBatch(b);
   } finally {
     const cleanup = await command(
       "eval",

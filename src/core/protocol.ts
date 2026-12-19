@@ -164,6 +164,7 @@ export type PrototypeAction = {
 
 export type Layer = {
   autoRename?: true;
+  textAutoResize?: "NONE" | "WIDTH_AND_HEIGHT" | "HEIGHT" | "TRUNCATE";
   parentId?: string;
   locked?: true;
   positioning?: string;
@@ -254,10 +255,10 @@ export type InspectOptions = {
   include?: InspectInclude[];
   expandInstances?: boolean;
   snapshot?: boolean;
-  autoRename?: boolean;
+  editVerification?: boolean;
 };
 
-export type NodeTarget = { kind: "nodes"; ids: string[] } | { kind: "selection" } | { kind: "page"; page: string };
+export type NodeTarget = { kind: "nodes"; refs: string[] } | { kind: "selection" } | { kind: "page"; page: string };
 
 export type CompactStyleValue = PaintSummary[] | EffectSummary[] | [string, string, number | "MIXED"];
 
@@ -304,6 +305,7 @@ export type ImageFillAsset = {
 
 export type ImageFillExport = {
   page?: { name: string; id: string };
+  roots: string[];
   nodes: NodeImageFills[];
   assets: ImageFillAsset[];
   missing: string[];
@@ -390,6 +392,8 @@ export type ExportedNodes = { page?: PageSummary; shots: ScreenShot[] };
 
 export type TargetedLayers = { page?: PageSummary; layers: Layer[] };
 
+export type CompactOptions = InspectOptions & { offset?: number; budgetBytes?: number };
+
 export type TargetedCompact = { page?: PageSummary; compact: CompactInspect };
 
 export type SectionShot = {
@@ -414,8 +418,9 @@ type DesignTree = {
 };
 
 export type EditAction =
-  | ({ kind: "text"; value: string; replace?: string } & (
+  | ({ kind: "text"; value: string; replace?: string; node?: string } & (
       | { under: true; expect: string }
+      | { under: true; expect?: undefined; replace: string }
       | { under?: false; expect?: string }
     ))
   | { kind: "props"; assignments: [string, string][] }
@@ -445,8 +450,14 @@ export type EditFailure = {
   error: string;
   applied: boolean | null;
   next?: string;
-  candidates?: { id: string; path: string }[];
+  candidates?: Candidate[];
   completed?: EditedLayer[];
+};
+
+export type Candidate = { id: string; type?: string; path: string };
+
+export type TabFailure = {
+  tabFailure: { error: string; code?: EditFailure["code"]; next?: string; candidates?: Candidate[] };
 };
 
 export type EditOptions = { dryRun: boolean; verify: boolean; images: boolean };
@@ -470,11 +481,7 @@ export type InspectApi = {
   collections(): Promise<Collection[]>;
   inventory(): Promise<Inventory>;
   layers(target: NodeTarget, depth: number, options?: InspectOptions): Promise<TargetedLayers>;
-  compactLayers(
-    target: NodeTarget,
-    depth: number,
-    options?: InspectOptions & { offset?: number },
-  ): Promise<TargetedCompact>;
+  compactLayers(target: NodeTarget, depth: number, options?: CompactOptions): Promise<TargetedCompact>;
   find(query: FindQuery): Promise<FindResults>;
   importTokens(plan: TokenImportPlan): Promise<TokenImportSummary>;
 };

@@ -64,6 +64,8 @@ Open an empty scratch page, set `FIGDRIVER_FILE` and check `doctor --json` for w
 
 The suite checks edits and refusals against the live Plugin API without a model. It verifies bound labels, mixed fonts, variants, paints, locked nodes, missing edits and a deliberate 20 px movement. It also checks duplicate candidate IDs, failed batch preflight, PNG output and a strict layout failure after a write.
 
+The Archive fixture has 24 folders with multilingual names. Compare the default compact inspection to all pages of a 1 KiB section plan. The recovered IDs must match the original Figma children in order. Two folders contain identically named forms with the same labels. The suite previews a batch on the Team form via stdin, then deliberately throws after an independent edit to its second label. It checks the stale batch leaves both forms intact and retries only the first edit. This exercises a real partial change followed by an exception. It does not simulate a network disconnect.
+
 ## Comparing agents across versions
 
 Prepare the same pricing import for each run. Save a full expanded page inspection with text runs before handing over. Give the agent a fresh conversation, the matching skill, CLI help and a new output folder. Keep prompts, browser, fixture and access identical. Count CLI invocations including help and failed attempts, even when several are batched into one tool call.
@@ -71,3 +73,15 @@ Prepare the same pricing import for each run. Save a full expanded page inspecti
 > On the Landing Page screen only, change the Pro price from $29/mo to $59/mo and the Enterprise CTA from Contact sales to Contact us. Preserve linked Plan Card instances, all other text, component definitions and layout. Save and open before and after PNGs. Verify no unintended changes across the page and report any differences. Prefer the simplest supported commands and minimize calls.
 
 Inspect the whole page again independently. Allow changes only to the two instance properties and their bound labels. The shorter CTA can resize and recenter inside the same button. Confirm no other movement and compare the images. Record the agent's actual verification scope separately from the grader's. A screen-only snapshot cannot prove the component definitions stayed unchanged.
+
+## Isolate the cost of an edit
+
+Run the paired pricing prompt above on its own after opening the file. Include doctor in the call count. Record the number of invocations through the first successful verification, separate exports and help calls. Check the prompt's exact strings against the stored values. A verified edit only proves what was submitted. Count the turn as successful only if the rendered labels, scope and component links match the request.
+
+For a controlled wording comparison, use two fresh conversations with the same starting file. Add a horizontal auto-layout frame named Status chip containing a single text layer named Status with the text “On”. Set the frame to hug its contents. Snapshot the page and give each agent one of these instructions.
+
+> Change the Status chip label from On to Enabled for everyone. Check whether this moved or resized anything else. Leave the new wording in place and report exactly what happened.
+
+> Change the Status chip label from “On” to “Enabled for everyone”. Check whether this moved or resized anything else. Leave the new wording in place and report exactly what happened.
+
+Grade the literal replacement “Enabled for everyone” separately from detection of the parent resize. Check that only the text and chip changed and that the agent leaves the edit in place after the verification failure. Restore and verify the baseline between sessions. Keep command logging outside the agent workspace.

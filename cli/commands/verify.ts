@@ -25,8 +25,8 @@ import type {
   Screen,
 } from "../result";
 import { inspect, withFigma, type CommonFlags } from "../session";
-import { chosen, Problem, slug, swapIn, write } from "../shared";
-import { parseNodeId, readFileTarget } from "../target";
+import { checkStatus, chosen, InvalidArgument, Problem, slug, swapIn, write } from "../shared";
+import { nodeRef, parseNodeId, readFileTarget } from "../target";
 
 export function screenFiles(dir: string, screens: { name: string; id: string }[], ext = "png") {
   const bases = screens.map((s) => slug(s.name) || "screen");
@@ -128,7 +128,7 @@ function boundsOf(typed: string | undefined, fallback: ExportBounds): ExportBoun
   if (typed === undefined) return fallback;
 
   if (typed === "render" || typed === "layout") return typed;
-  throw new Problem(`--bounds takes render or layout, not "${typed}".`);
+  throw new InvalidArgument(`--bounds takes render or layout, not "${typed}".`);
 }
 
 export function detectImageFormat(bytes: Uint8Array): RawImageFormat {
@@ -244,16 +244,17 @@ function exportOptions(flags: ExportFlags, file?: string) {
   const typed = flags.format;
   const format = FORMATS.find((f) => f === typed);
 
-  if (typed !== undefined && !format) throw new Problem(`--format takes ${FORMATS.join(", ")}, not "${typed}".`);
+  if (typed !== undefined && !format)
+    throw new InvalidArgument(`--format takes ${FORMATS.join(", ")}, not "${typed}".`);
   const ext = extname(file ?? "");
   const implied = EXTENSIONS.get(ext.toLowerCase());
 
   if (format && implied && format !== implied)
-    throw new Problem(`${file} ends in ${ext}, but --format is ${format}. Make them agree.`);
+    throw new InvalidArgument(`${file} ends in ${ext}, but --format is ${format}. Make them agree.`);
   const chosen = format ?? implied ?? "png";
 
   if (flags.scale !== undefined && (chosen === "svg" || chosen === "pdf"))
-    throw new Problem(`--scale sizes png and jpg exports. ${chosen} is a vector format, so leave it out.`);
+    throw new InvalidArgument(`--scale sizes png and jpg exports. ${chosen} is a vector format, so leave it out.`);
 
   return {
     format: chosen,
@@ -269,49 +270,49 @@ export async function runExport(
   say: (line: string) => void,
 ): Promise<ExportResult> {
   if (!out)
-    throw new Problem(
+    throw new InvalidArgument(
       "Name the output file (with a node id) or output folder (with --node, --selection, --page, or --screens).",
     );
 
   const targets = chosen(!!id || !!flags.node?.length, !!flags.selection, flags.page !== undefined, !!flags.screens);
 
   if (targets === 0)
-    throw new Problem(
+    throw new InvalidArgument(
       "Name what to export: pass a node id, --node <id>..., --selection, --page <name|id>, or --screens.",
     );
 
-  if (targets > 1) throw new Problem("Pass one of a node id, --node, --selection, --page, or --screens.");
+  if (targets > 1) throw new InvalidArgument("Pass one of a node id, --node, --selection, --page, or --screens.");
 
   if (flags.node?.length && id)
-    throw new Problem("Pass either a positional node id or repeatable --node flags, not both.");
+    throw new InvalidArgument("Pass either a positional node id or repeatable --node flags, not both.");
 
   const source = readFileTarget(flags, id ? [id] : (flags.node ?? []));
   const hasExportExt = EXTENSIONS.has(extname(out).toLowerCase());
 
   if (flags.images) {
     if (flags.screens)
-      throw new Problem(
+      throw new InvalidArgument(
         "--images extracts original image fills from a node, --node, --selection, or --page, not --screens.",
       );
 
     if (flags.format !== undefined || flags.scale !== undefined || flags.bounds !== undefined)
-      throw new Problem(
+      throw new InvalidArgument(
         "--images writes the original uploaded image bytes, so leave out --format, --scale, and --bounds.",
       );
 
     if (hasExportExt)
-      throw new Problem(
+      throw new InvalidArgument(
         `"${out}" looks like a single file path, but --images writes a folder of extracted images. Pass an output folder instead.`,
       );
 
-    const ids = id ? [parseNodeId(id)] : (flags.node ?? []).map(parseNodeId);
+    const ids = id ? [nodeRef(id, source.file)] : (flags.node ?? []).map((n) => nodeRef(n, source.file));
 
     const target: NodeTarget =
       flags.page !== undefined
         ? { kind: "page", page: flags.page }
         : flags.selection
           ? { kind: "selection" }
-          : { kind: "nodes", ids };
+          : { kind: "nodes", refs: ids };
 
     const [file, page, exported] = await withFigma(source, "export", async (s, file, current) => {
       const raw = await inspect(s, "imageFills", target);
@@ -326,7 +327,7 @@ export async function runExport(
       ok: true,
       file,
       page,
-      node: !flags.selection && flags.page === undefined && ids.length === 1 ? ids[0] : null,
+      node: !flags.selection && flags.page === undefined && ids.length === 1 ? exported.roots[0] : null,
       format: "images",
       bounds: "render",
       screens: [],
@@ -337,16 +338,16 @@ export async function runExport(
   }
 
   const singleNodeId = id
-    ? parseNodeId(id)
+    ? nodeRef(id, source.file)
     : flags.node?.length === 1 && hasExportExt
-      ? parseNodeId(flags.node[0])
+      ? nodeRef(flags.node[0], source.file)
       : null;
 
   if (singleNodeId) {
     const options = exportOptions(flags, out);
 
     const [file, page, shot] = await withFigma(source, "export", async (s, file, current) => {
-      const { shots } = await inspect(s, "exportNodes", { kind: "nodes", ids: [singleNodeId] }, options);
+      const { shots } = await inspect(s, "exportNodes", { kind: "nodes", refs: [singleNodeId] }, options);
       const [item] = shots;
 
       if (!item) throw new Problem(`No exportable node with id ${singleNodeId}`);
@@ -362,7 +363,7 @@ export async function runExport(
       ok: true,
       file,
       page,
-      node: singleNodeId,
+      node: shot.id,
       format: options.format,
       bounds: options.bounds,
       screens: [{ name: shot.name, id: shot.id, file: out }],
@@ -372,12 +373,12 @@ export async function runExport(
   }
 
   if (hasExportExt)
-    throw new Problem(
+    throw new InvalidArgument(
       `"${out}" looks like a single file path, but this export writes a folder. Pass an output folder instead.`,
     );
 
   const options = exportOptions(flags);
-  const ids = (flags.node ?? []).map(parseNodeId);
+  const ids = (flags.node ?? []).map((n) => nodeRef(n, source.file));
 
   const [file, page, screens] = await withFigma(source, "export", async (s, file, current) => {
     if (flags.screens) {
@@ -396,7 +397,7 @@ export async function runExport(
         ? { kind: "page", page: flags.page }
         : flags.selection
           ? { kind: "selection" }
-          : { kind: "nodes", ids };
+          : { kind: "nodes", refs: ids };
 
     const { page: resolved, shots } = await inspect(s, "exportNodes", target, options);
 
@@ -416,7 +417,7 @@ export async function runExport(
     ok: true,
     file,
     page,
-    node: !flags.selection && !flags.screens && flags.page === undefined && ids.length === 1 ? ids[0] : null,
+    node: !flags.selection && !flags.screens && flags.page === undefined && ids.length === 1 ? screens[0].id : null,
     format: options.format,
     bounds: options.bounds,
     screens,
@@ -432,7 +433,7 @@ export async function runNodeParityCommand(
   say: (line: string) => void,
 ): Promise<ParityResult> {
   if (!nodeId || !reference)
-    throw new Problem("Pass both a node id and a reference PNG: figdriver parity <node-id> <reference.png>");
+    throw new InvalidArgument("Pass both a node id and a reference PNG: figdriver parity <node-id> <reference.png>");
 
   const id = parseNodeId(nodeId);
   const source = readFileTarget(flags, [nodeId]);
@@ -445,7 +446,7 @@ export async function runNodeParityCommand(
     parityLimits(flags),
     () =>
       withFigma(source, "parity", async (s, file, page) => {
-        const { shots } = await inspect(s, "exportNodes", { kind: "nodes", ids: [id] }, options);
+        const { shots } = await inspect(s, "exportNodes", { kind: "nodes", refs: [id] }, options);
         const [shot] = shots;
 
         return [file, page, shot] as const;
@@ -470,5 +471,15 @@ export async function runAuditPage(
   const audit = auditReport(rest, null, layers > 0);
   reportAudit(audit, say, page);
 
-  return { command: "audit", ok: audit.clean, design: null, ruleset, file, page, audit, warnings: [], files: [] };
+  return {
+    command: "audit",
+    ...checkStatus(audit.clean, "AUDIT_FAILED"),
+    design: null,
+    ruleset,
+    file,
+    page,
+    audit,
+    warnings: [],
+    files: [],
+  };
 }

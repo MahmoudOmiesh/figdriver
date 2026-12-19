@@ -4,19 +4,8 @@ import { propertyEdits, textEdit } from "../core/edit";
 import type { EditAction, EditFailure, EditOptions, EditReport, EditedLayer, NodeTarget } from "../core/protocol";
 import { messageOf, textSpan } from "../core/snapshot";
 import { loadTextFonts, replaceLoadedText } from "./helpers";
-import { hasAncestor, nodePathOf } from "./owned";
+import { hasAncestor, nodeOf, nodePathOf, Refusal } from "./owned";
 import { layers, pageOf, resolveTarget } from "./read";
-
-class Refusal extends Error {
-  constructor(
-    message: string,
-    readonly code: EditFailure["code"],
-    readonly candidates?: EditFailure["candidates"],
-    readonly next?: string,
-  ) {
-    super(message);
-  }
-}
 
 type Plan = {
   edit: EditedLayer;
@@ -74,35 +63,74 @@ function properties(
   };
 }
 
-function plansFor(root: BaseNode, actions: EditAction[], verify: boolean) {
-  const labels = new Map<string, TextNode[]>();
+type TextAction = Extract<EditAction, { kind: "text" }>;
 
-  for (const action of actions) if (action.kind === "text" && action.under) labels.set(action.expect, []);
+const resultOf = (action: TextAction) => (action.expect === undefined ? action.value : textEdit(action.expect, action));
 
-  if (labels.size) {
-    if (root.type === "DOCUMENT" || !("findAllWithCriteria" in root))
-      throw new Error("Choose a frame or page for --under.");
+function containing(nodes: BaseNode[]): BaseNode {
+  for (let at: BaseNode | null = nodes[0]; at; at = at.parent) {
+    const id = at.id;
 
-    for (const node of root.findAllWithCriteria({ types: ["TEXT"] })) labels.get(node.characters)?.push(node);
+    if (nodes.every((n) => hasAncestor(n, (a) => a.id === id))) return at;
   }
 
-  return actions.map((action, index) => {
-    if (action.kind !== "text" || !action.under) return plan(root, action, verify);
-    const matches = labels.get(action.expect) ?? [];
+  return figma.root;
+}
+
+async function plansFor(root: BaseNode, actions: EditAction[], verify: boolean) {
+  const scoped = actions.some((a) => a.kind === "text" && a.under);
+
+  const texts = !scoped
+    ? []
+    : root.type === "TEXT"
+      ? [root]
+      : "findAllWithCriteria" in root
+        ? root.findAllWithCriteria({ types: ["TEXT"] })
+        : [];
+
+  const named = await Promise.all(actions.map((a) => (a.kind === "text" && a.node ? nodeOf(a.node) : undefined)));
+  const plans: Plan[] = [];
+
+  for (const [index, action] of actions.entries()) {
+    const own = named[index];
+
+    if (own || action.kind !== "text" || !action.under) {
+      plans.push(plan(own ?? root, action, verify));
+      continue;
+    }
+
+    const { expect, replace } = action;
+
+    const matches = texts.filter((n) =>
+      expect === undefined ? n.characters.includes(replace) : n.characters === expect,
+    );
 
     if (matches.length !== 1) {
       const next = `figdriver find --under '${root.id}' --type TEXT`;
       const prefix = actions.length > 1 ? `Edit ${index + 1}: ` : "";
+
+      const result = resultOf(action);
+      const reads = expect === undefined ? "contains" : "reads";
+
+      const already =
+        matches.length || (expect === undefined && !result)
+          ? []
+          : texts.filter((n) => (expect === undefined ? n.characters.includes(result) : n.characters === result));
+
+      const what = expect === undefined ? `labels containing ${JSON.stringify(replace)}` : "exact matches";
+
       throw new Refusal(
-        `${prefix}Found ${matches.length} exact matches under ${root.id}. Use ${next} and pass --node for one label.`,
+        `${prefix}Found ${matches.length} ${what} under ${root.id}.${already.length === 1 ? ` ${already[0].id} ${reads} ${JSON.stringify(result)}. If you made this edit before, it is done.` : ""} Use ${next} and pass --node for one label.`,
         matches.length ? "AMBIGUOUS_TARGET" : "TARGET_NOT_FOUND",
-        matches.slice(0, 10).map((n) => ({ id: n.id, path: nodePathOf(n) })),
+        (matches.length ? matches : already).slice(0, 10).map((n) => ({ id: n.id, type: n.type, path: nodePathOf(n) })),
         next,
       );
     }
 
-    return plan(matches[0], action, verify, root.id);
-  });
+    plans.push(plan(matches[0], action, verify, root.id));
+  }
+
+  return plans;
 }
 
 function plan(node: BaseNode, action: EditAction, verify: boolean, scope?: string): Plan {
@@ -149,9 +177,16 @@ function plan(node: BaseNode, action: EditAction, verify: boolean, scope?: strin
     throw new Refusal("Text is variable-bound. Edit the variable instead.", "BOUND_VALUE");
   const before = node.characters;
 
-  if (action.expect !== undefined && before !== action.expect)
-    throw new Refusal("Text has changed. Inspect the layer before retrying.", "STALE_VALUE");
-  const after = textEdit(before, action);
+  const done = action.expect !== undefined && before !== action.expect && before === resultOf(action);
+
+  if (action.expect !== undefined && before !== action.expect && !done)
+    throw new Refusal(
+      `${node.id} reads ${JSON.stringify(before)}, not ${JSON.stringify(action.expect)}, so nothing changed. Someone may have edited it. Ask before overwriting.`,
+      "STALE_VALUE",
+      undefined,
+      `figdriver inspect --node '${node.id}' --json`,
+    );
+  const after = done ? before : textEdit(before, action);
 
   const key = node.componentPropertyReferences?.characters;
 
@@ -230,7 +265,7 @@ function plan(node: BaseNode, action: EditAction, verify: boolean, scope?: strin
 async function snapshot(page: string) {
   const {
     layers: [root],
-  } = await layers({ kind: "page", page }, Number.MAX_SAFE_INTEGER, { ...SNAPSHOT_OPTIONS, autoRename: true });
+  } = await layers({ kind: "page", page }, Number.MAX_SAFE_INTEGER, { ...SNAPSHOT_OPTIONS, editVerification: true });
 
   return root;
 }
@@ -245,34 +280,38 @@ export async function edit(
   let applied = false;
 
   try {
-    const { roots } = await resolveTarget(target);
+    const scoped = actions.some((a) => a.kind === "text" && a.under);
+    const { roots } = await resolveTarget(target, scoped ? "scope" : "nodes");
 
     if (roots.length !== 1) throw new Error("Select exactly one layer.");
     const root = roots[0];
 
     if (root.type === "PAGE") await root.loadAsync();
-    const plans = plansFor(root, actions, options.verify);
+    const plans = await plansFor(root, actions, options.verify);
     const edits = plans.map((p) => p.edit);
 
     if (new Set(edits.map((e) => e.node)).size !== edits.length)
       throw new Error("Each batch edit must target a different label.");
 
+    if (new Set(edits.map((e) => e.page.id)).size > 1)
+      throw new Refusal("Batch edits must all be on one page. Split the batch by page.", "EDIT_REFUSED");
+
     for (const p of plans) if (p.edit.changes.length) await p.prepare?.();
 
     if (options.dryRun) return { edits };
     const page = edits[0].page.id;
-    const imageNode = actions[0].kind === "text" && actions[0].under ? root : plans[0].target;
+    const imageNode = containing([root, ...plans.map((p) => p.target)]);
 
     const png = async () => {
       if (imageNode.type === "PAGE" || !("exportAsync" in imageNode))
-        throw new Error("Choose an exportable frame for --out.");
+        throw new Error("The scope and targets share no exportable layer. Split the edits by frame or omit --out.");
 
       return figma.base64Encode(await imageNode.exportAsync({ format: "PNG" }));
     };
 
     const beforeImage = options.images ? await png() : undefined;
     const before = options.verify ? await snapshot(page) : undefined;
-    const ready = plansFor(root, actions, options.verify);
+    const ready = await plansFor(root, actions, options.verify);
 
     if (JSON.stringify(ready.map((p) => p.edit)) !== JSON.stringify(edits))
       throw new Refusal("Targets changed while preparing the edit. Inspect the layers before retrying.", "STALE_VALUE");

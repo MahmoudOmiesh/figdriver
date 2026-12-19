@@ -14,12 +14,14 @@ import type {
   PageAudit,
   ScreenShot,
   SectionShot,
+  TabFailure,
   TabStatus,
 } from "../core/protocol";
 import { otherUsers } from "../core/inspect";
+import { messageOf } from "../core/snapshot";
 import { edit } from "./edit";
 import { fd } from "./helpers";
-import { ownerOf, read } from "./owned";
+import { ownerOf, read, Refusal } from "./owned";
 import {
   collections,
   compactLayers,
@@ -255,7 +257,7 @@ async function imageFills(target: NodeTarget): Promise<ImageFillExport> {
     }
   }
 
-  return { page, nodes: nodesOut, assets, missing };
+  return { page, roots: roots.map((r) => r.id), nodes: nodesOut, assets, missing };
 }
 
 async function sections(ids: string[]): Promise<SectionShot[]> {
@@ -301,4 +303,11 @@ const api: InspectApi = {
   importTokens,
 };
 
-Object.assign(globalThis, { figdriver: api, fd });
+const figdriverFailure = (e: Error): TabFailure => ({
+  tabFailure:
+    e instanceof Refusal
+      ? { error: e.message, code: e.code, candidates: e.candidates, next: e.next }
+      : { error: messageOf(e) },
+});
+
+Object.assign(globalThis, { figdriver: api, figdriverFailure, fd });
