@@ -2,7 +2,7 @@ import { execSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { ErrorResult } from "../cli/result";
+import type { CaptureResult, ErrorResult, PreviewResult } from "../cli/result";
 
 const repo = resolve(import.meta.dirname, "..");
 const root = mkdtempSync(join(tmpdir(), "figdriver-smoke-"));
@@ -291,12 +291,24 @@ try {
         sh("npx tsc --noEmit -p tsconfig.nodenext.json", app);
 
         try {
-          const captured: { ok: boolean; tokens: number; reference: string | null } = JSON.parse(
+          const captured: CaptureResult = JSON.parse(
             sh(`${run} import capture ./captured ./landing/source/index.html --json`, app),
           );
 
           if (!captured.ok || captured.tokens < 1 || !captured.reference || !existsSync(join(app, captured.reference)))
             throw new Error(`headless capture returned unexpected result: ${JSON.stringify(captured)}`);
+
+          const rooted: CaptureResult = JSON.parse(
+            sh(`${run} import capture ./rooted ./landing/source/index.html --root .hero --json`, app),
+          );
+
+          if (rooted.root !== "section.hero" || !rooted.starter)
+            throw new Error(`capture --root returned unexpected result: ${JSON.stringify(rooted)}`);
+
+          const preview: PreviewResult = JSON.parse(sh(`${run} import preview ./rooted --json`, app));
+
+          if (!preview.ok || preview.sections.join() !== "Hero")
+            throw new Error(`preview returned unexpected result: ${JSON.stringify(preview)}`);
         } catch (e) {
           if (!(e instanceof Error)) throw e;
           const { stderr, message } = execOutput(e);

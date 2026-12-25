@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  bordersOverlay,
   gridCellCollisions,
   isAbsolute,
   layerOrder,
@@ -7,6 +8,7 @@ import {
   linesCut,
   normalize,
   paintOrder,
+  textMismatch,
   type Parent,
 } from "../src/core/layout";
 import type { Box, El, FrameEl, Pseudo, Style } from "../src/core/snapshot";
@@ -188,6 +190,156 @@ describe("sizing", () => {
     const loose = layoutOf(narrow, stack);
     expect(loose.place.w).toBe("FIXED");
     expect(loose.maxWidth).toBeUndefined();
+  });
+});
+
+describe("grid columns the page sized by their content", () => {
+  const header = (gridTemplate: string | undefined, over: Partial<Style> = {}, action = 60) => {
+    const title = frame("title", [0, 0, 194 - action, 20]);
+    const badge = frame("badge", [200 - action, 0, action, 20]);
+
+    return frame(
+      "header",
+      [0, 0, 200, 20],
+      {
+        display: "grid",
+        gridCols: `${194 - action}px ${action}px`,
+        gridRows: "20px",
+        gap: [0, 6],
+        gridTemplate,
+        ...over,
+      },
+      [title, badge],
+    );
+  };
+
+  const cols = (el: FrameEl) => {
+    const { container } = layoutOf(el);
+
+    return container?.mode === "GRID" && container.cols.map((c) => (c.type === "FLEX" ? `${c.fr}fr` : c.type));
+  };
+
+  test("an auto column beside a flexible one hugs, and its child keeps its own width while the other child fills", () => {
+    const el = header("1fr auto");
+    expect(cols(el)).toEqual(["1fr", "HUG"]);
+    expect(el.children.map((c) => layoutOf(c, inside(el)).place.w)).toEqual(["FILL", "FIXED"]);
+    expect(layoutOf(el).flow).toBe(true);
+  });
+
+  test("weights, repeat() and line names are read, and a fixed track stays fixed", () => {
+    const three = (gridTemplate: string, gridCols: string) =>
+      frame("grid", [0, 0, 300, 20], { display: "grid", gridCols, gridRows: "20px", gridTemplate });
+
+    expect(cols(three("[a] 2fr [b] minmax(0px, 1fr) [c]", "200px 100px"))).toEqual(["2fr", "1fr"]);
+    expect(cols(three("60px repeat(2, minmax(0px, 1fr))", "60px 120px 120px"))).toEqual(["FIXED", "1fr", "1fr"]);
+  });
+
+  test("a template that does not explain the drawn columns changes nothing", () => {
+    const plain = cols(header(undefined));
+    expect(plain).toEqual(["FIXED", "FIXED"]);
+
+    for (const template of [
+      "1fr",
+      "1fr 1fr",
+      "repeat(auto-fill, minmax(10px, 1fr))",
+      "repeat(9999999999, 1fr)",
+      "subgrid",
+      "auto auto",
+    ])
+      expect(cols(header(template))).toEqual(plain);
+  });
+
+  test("an auto column wider than its content stays fixed", () => {
+    const el = header("1fr auto");
+    const loose = { ...el, children: [el.children[0], frame("badge", [160, 0, 40, 20])] };
+    expect(cols(loose)).toEqual(["1fr", "FIXED"]);
+  });
+
+  test("the only child of a frame in a hug column does not stop the frame from hugging", () => {
+    const el = header("1fr auto");
+    const badge = frame("badge", [140, 0, 60, 20], {}, [frame("inner", [140, 0, 60, 20])]);
+    const held = { ...el, children: [el.children[0], badge] };
+    expect(layoutOf(badge, inside(held)).place.w).toBe("HUG");
+    expect(layoutOf(badge, inside({ ...held, style: { ...held.style, gridTemplate: undefined } })).place.w).toBe(
+      "FILL",
+    );
+  });
+});
+
+describe("single-line text as wide as its grid cell", () => {
+  const cell = (contentWidth: number, textAlign = "start") => {
+    const label: El = {
+      ...words("span", "Desktop", { lineHeight: 20 }),
+      box: [0, 0, 50, 20],
+      content: [0, 0, contentWidth, 20],
+      style: { ...STYLE, textAlign },
+    };
+
+    return layoutOf(
+      label,
+      inside(frame("grid", [0, 0, 50, 20], { display: "grid", gridCols: "50px", gridRows: "20px" }, [label])),
+    ).place;
+  };
+
+  test("hugs, so a wider font cannot wrap it, and grows away from the side the text is aligned to", () => {
+    expect(cell(50)).toMatchObject({ w: "HUG", cell: { h: "MIN" } });
+    expect(cell(50, "right")).toMatchObject({ w: "HUG", cell: { h: "MAX" } });
+    expect(cell(50, "center")).toMatchObject({ w: "HUG", cell: { h: "CENTER" } });
+  });
+
+  test("still fills a cell with room to spare", () => {
+    expect(cell(30).w).toBe("FILL");
+  });
+});
+
+describe("textMismatch", () => {
+  const drawn = (text: string, box: Box, content = box, style: Partial<Style> = {}) => ({
+    ...words("p", text, { size: 14, lineHeight: 20 }),
+    box,
+    content,
+    style: { ...STYLE, ...style },
+  });
+
+  const one = drawn("Desktop", [140, 0, 50, 17]);
+
+  test("accepts ink a little inside or wider than the glyph box, measured from the screen's edge", () => {
+    expect(textMismatch(one, [41, 3, 48, 13], 100, 0)).toBeUndefined();
+    expect(textMismatch(one, [40, 3, 56, 13], 100, 0)).toBeUndefined();
+    expect(textMismatch(one, [40, 6, 48, 7], 100, 0)).toBeUndefined();
+  });
+
+  test("names another number of lines", () => {
+    expect(textMismatch(one, [40, 3, 40, 31], 100, 0)).toBe("wraps onto 2 lines instead of 1");
+    expect(textMismatch(drawn("A long note", [0, 0, 80, 57]), [0, 3, 80, 31], 0, 0)).toBe(
+      "wraps onto 2 lines instead of 3",
+    );
+  });
+
+  test("names a sideways shift, and accepts text that grew from its right edge", () => {
+    expect(textMismatch(one, [52, 3, 50, 13], 100, 0)).toBe("sits 12 px too far right");
+    expect(textMismatch(one, [30, 3, 48, 13], 100, 0)).toBe("sits 10 px too far left");
+    expect(textMismatch(one, [28, 3, 62, 13], 100, 0)).toBeUndefined();
+  });
+
+  test("names an up or down shift past the tolerance", () => {
+    expect(textMismatch(one, [40, 3, 48, 13], 100, 4)).toBeUndefined();
+    expect(textMismatch(one, [40, 3, 48, 13], 100, 10)).toBe("sits 10 px too far down");
+    expect(textMismatch(one, [40, 3, 48, 13], 100, -6)).toBe("sits 6 px too far up");
+  });
+
+  test("ignores text the page cuts off", () => {
+    const cut = drawn("Very long text", [0, 0, 50, 20], [0, 0, 160, 20], { overflow: "hidden" });
+    expect(textMismatch(cut, [20, 3, 30, 31], 0, 0)).toBeUndefined();
+  });
+});
+
+describe("a table row with a collapsed border", () => {
+  const cell = frame("td", [0, 0, 100, 53], { display: "table-cell" });
+  const row = (display: string) => frame("tr", [0, 0, 100, 53], { display, border: [0, 0, 3, 0] }, [cell]);
+
+  test("hugs the cells its border is drawn over, unlike a box whose border takes room", () => {
+    expect(["table-row", "block"].map((display) => layoutOf(row(display)).place.h)).toEqual(["HUG", "FIXED"]);
+    expect(["table-row", "block"].map((display) => bordersOverlay(row(display)))).toEqual([true, false]);
   });
 });
 

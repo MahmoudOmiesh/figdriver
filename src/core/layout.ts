@@ -18,7 +18,7 @@ type Axis = "x" | "y";
 
 type Pad = [top: number, right: number, bottom: number, left: number];
 
-type Track = { type: "FLEX" | "FIXED"; px: number };
+export type Track = { type: "FLEX"; px: number; fr: number } | { type: "FIXED" | "HUG"; px: number };
 
 export type Container =
   | {
@@ -59,21 +59,31 @@ export type Layout = {
 export type Parent = { el: FrameEl; container: Container; flow: boolean; w: Sizing; h: Sizing };
 
 const TOL = 1.5;
+const FIT_TOL = 2;
 
 const UNIFORM_GAP_TOLERANCE_PX = 3.5;
+const MAX_TEXT_SHIFT_PX = 4;
+const INK_HEIGHT = 0.8;
+const GLYPH_HEIGHT = 1.2;
+
 const near = (a: number, b: number, tol = TOL) => Math.abs(a - b) <= tol;
 const px = (v: string) => (v.endsWith("px") ? parseFloat(v) : undefined);
+
+const sum = (xs: number[]) => xs.reduce((s, x) => s + x, 0);
 
 export const isAbsolute = (el: El) => el.style.position === "absolute" || el.style.position === "fixed";
 const flowOf = (el: FrameEl) => el.children.filter((c) => !isAbsolute(c));
 const start = (b: Box, a: Axis) => (a === "x" ? b[0] : b[1]);
 const size = (b: Box, a: Axis) => (a === "x" ? b[2] : b[3]);
 const end = (b: Box, a: Axis) => start(b, a) + size(b, a);
-const mean = (xs: number[]) => xs.reduce((s, x) => s + x, 0) / xs.length;
+const mean = (xs: number[]) => sum(xs) / xs.length;
+
+export const bordersOverlay = (el: El) => /^table-(row|row-group|header-group|footer-group)$/.test(el.style.display);
+const borderOf = (el: El): Pad => (bordersOverlay(el) ? [0, 0, 0, 0] : el.style.border);
 
 function contentBox(el: El, pad = el.style.pad): Box {
   const [x, y, w, h] = el.box;
-  const { border } = el.style;
+  const border = borderOf(el);
 
   return [
     x + border[3] + pad[3],
@@ -222,6 +232,7 @@ function trackSpans(sizes: number[], gap: number, from: number) {
 }
 
 type GridInfo = {
+  tracks: Track[];
   cols: [number, number][];
   rows: [number, number][];
   cells: Map<El, { box: Box; cell: Cell }>;
@@ -235,6 +246,61 @@ function spanIndex(spans: [number, number][], at: number) {
 
   return i < 0 ? spans.length - 1 : i;
 }
+
+const TRACK = /^(?:[\d.]+[a-z%]+|0|auto|min-content|max-content|(?:minmax|fit-content|calc|min|max|clamp)\(.*\))$/;
+const CONTENT_SIZED = /^(?:auto|min-content|max-content|fit-content\(.*\))$/;
+const weightOf = (track: string) => Number(track.match(/^(?:minmax\(.*,\s*)?([\d.]+)fr\)?$/)?.[1] ?? 0);
+
+function authoredTracks(template: string, limit: number): string[] | undefined {
+  const tokens = template.replace(/\[[^\]]*\]/g, " ").match(/(?:[^\s()]|\((?:[^()]|\([^()]*\))*\))+/g) ?? [];
+
+  const tracks = tokens.flatMap((t): string[] => {
+    if (!t.startsWith("repeat(")) return [t];
+    const [, count, list] = t.match(/^repeat\(\s*(\d+)\s*,(.*)\)$/) ?? [];
+    const repeated = list === undefined ? undefined : authoredTracks(list, limit);
+
+    return repeated?.length && Number(count) * repeated.length <= limit
+      ? Array.from({ length: Number(count) }, () => repeated).flat()
+      : [""];
+  });
+
+  return tracks.every((t) => TRACK.test(t)) ? tracks : undefined;
+}
+
+function columnsOf(grid: FrameEl, drawn: number[], cells: GridInfo["cells"]): Track[] {
+  const room = contentBox(grid)[2] - grid.style.gap[1] * (drawn.length - 1);
+  const equal = near(sum(drawn), room) && drawn.every((c) => near(c, drawn[0], 0.5));
+  const measured = drawn.map((px): Track => (equal ? { type: "FLEX", px, fr: 1 } : { type: "FIXED", px }));
+  const authored = authoredTracks(grid.style.gridTemplate ?? "", drawn.length);
+
+  if (authored?.length !== drawn.length || !authored.some(weightOf)) return measured;
+
+  const widest = (col: number) =>
+    Math.max(0, ...[...cells].flatMap(([c, { cell }]) => (cell.col === col && cell.colSpan === 1 ? [c.box[2]] : [])));
+
+  const tracks = authored.map((track, i): Track => {
+    const px = drawn[i];
+    const fr = weightOf(track);
+
+    if (fr) return { type: "FLEX", px, fr };
+
+    return { type: CONTENT_SIZED.test(track) && near(px, widest(i)) ? "HUG" : "FIXED", px };
+  });
+
+  return flexed(tracks, room).every((px, i) => near(px, drawn[i], FIT_TOL)) ? tracks : measured;
+}
+
+function flexed(tracks: Track[], room: number) {
+  const free = room - sum(tracks.map((t) => (t.type === "FLEX" ? 0 : t.px)));
+  const weights = sum(tracks.map((t) => (t.type === "FLEX" ? t.fr : 0)));
+
+  return tracks.map((t) => (t.type === "FLEX" ? (free * t.fr) / weights : t.px));
+}
+
+export const singleLine = (el: Extract<El, { kind: "text" }>) =>
+  !el.runs.some((r) => r.text.includes("\n")) && el.box[3] <= Math.max(...el.runs.map((r) => r.lineHeight)) * 1.5;
+
+const isTight = (c: El) => c.kind === "text" && singleLine(c) && near(c.content[2], c.box[2], 2);
 
 function measureCell(c: El, cols: [number, number][], rows: [number, number][]) {
   const [x, y, w, h] = c.box;
@@ -254,7 +320,7 @@ function measureCell(c: El, cols: [number, number][], rows: [number, number][]) 
       col,
       rowSpan: rowEnd - row + 1,
       colSpan: colEnd - col + 1,
-      h: alignIn(c.box, box, "x"),
+      h: isTight(c) && near(w, box[2]) ? (TEXT_ALIGN.get(c.style.textAlign) ?? "MIN") : alignIn(c.box, box, "x"),
       v: alignIn(c.box, box, "y"),
     },
   };
@@ -265,7 +331,8 @@ function gridInfoOf(grid: FrameEl): GridInfo {
 
   if (cached) return cached;
   const cb = contentBox(grid);
-  const cols = trackSpans(tracksOf(grid.style.gridCols), grid.style.gap[1], cb[0]);
+  const drawn = tracksOf(grid.style.gridCols);
+  const cols = trackSpans(drawn, grid.style.gap[1], cb[0]);
   const rows = trackSpans(tracksOf(grid.style.gridRows), grid.style.gap[0], cb[1]);
   const cells = new Map<El, { box: Box; cell: Cell }>();
   const collisions = new Set<El>();
@@ -298,7 +365,7 @@ function gridInfoOf(grid: FrameEl): GridInfo {
     }
   }
 
-  const info: GridInfo = { cols, rows, cells, collisions };
+  const info: GridInfo = { tracks: columnsOf(grid, drawn, cells), cols, rows, cells, collisions };
   gridCache.set(grid, info);
 
   return info;
@@ -314,12 +381,22 @@ export function gridCellCollisions(grid: FrameEl): Set<El> {
   return directionOf(grid) === "GRID" ? gridInfoOf(grid).collisions : new Set();
 }
 
+const inHugColumn = (c: El, grid: FrameEl) => {
+  const { col, colSpan } = cellOf(c, grid).cell;
+
+  return gridInfoOf(grid)
+    .tracks.slice(col, col + colSpan)
+    .some((t) => t.type === "HUG");
+};
+
 function wantsFill(c: El, parent: FrameEl, a: Axis): boolean {
   if (isAbsolute(c)) return false;
   const dir = directionOf(parent);
 
   if (dir === "GRID") {
     if (gridCellCollisions(parent).has(c)) return false;
+
+    if (a === "x" && (isTight(c) || inHugColumn(c, parent))) return false;
 
     return near(size(c.box, a), size(cellOf(c, parent).box, a));
   }
@@ -329,7 +406,7 @@ function wantsFill(c: El, parent: FrameEl, a: Axis): boolean {
 
   if (primary) return flex && parseFloat(c.style.flexGrow) > 0 && !c.style.maxWidth.endsWith("content");
 
-  if (c.kind === "text" && (a === "y" || (singleLine(c) && near(c.content[2], c.box[2], 2)))) return false;
+  if (c.kind === "text" && (a === "y" || isTight(c))) return false;
   const avail = size(contentBox(parent), a);
 
   if (flex)
@@ -349,7 +426,7 @@ function hugs(el: FrameEl, container: Container, a: Axis): boolean {
 
   if (!flow.length) return false;
   const { pad } = container;
-  const { border } = el.style;
+  const border = borderOf(el);
   const edges = a === "x" ? pad[1] + pad[3] + border[1] + border[3] : pad[0] + pad[2] + border[0] + border[2];
   let content: number;
 
@@ -378,26 +455,19 @@ export function linesCut(el: TextEl) {
   return Math.max(1, Math.round(h / Math.max(...el.runs.map((r) => r.lineHeight))));
 }
 
-const singleLine = (el: Extract<El, { kind: "text" }>) =>
-  !el.runs.some((r) => r.text.includes("\n")) && el.box[3] <= Math.max(...el.runs.map((r) => r.lineHeight)) * 1.5;
-
 export function containerOf(el: FrameEl): Container {
   const s = el.style;
+  const border = borderOf(el);
   const dir = directionOf(el);
 
-  if (dir === "GRID") {
-    const cols = tracksOf(s.gridCols);
-    const filled = near(sum(cols) + s.gap[1] * (cols.length - 1), contentBox(el)[2]);
-    const equal = filled && cols.every((c) => near(c, cols[0], 0.5));
-
+  if (dir === "GRID")
     return {
       mode: "GRID",
       gap: s.gap,
       pad: [...s.pad],
-      cols: cols.map((v) => ({ type: equal ? "FLEX" : "FIXED", px: v })),
+      cols: gridInfoOf(el).tracks,
       rows: tracksOf(s.gridRows).map((v) => ({ type: "FIXED", px: v })),
     };
-  }
 
   const a: Axis = dir === "HORIZONTAL" ? "x" : "y";
   const flow = flowOf(el);
@@ -412,11 +482,11 @@ export function containerOf(el: FrameEl): Container {
   const [startSide, endSide] = dir === "HORIZONTAL" ? [3, 1] : [0, 2];
 
   if (main === "MIN" && flow.length) {
-    const lead = start(flow[0].box, a) - start(el.box, a) - s.border[startSide];
+    const lead = start(flow[0].box, a) - start(el.box, a) - border[startSide];
 
     if (lead > pad[startSide]) pad[startSide] = round(lead);
     const last = flow[flow.length - 1];
-    const trail = end(el.box, a) - s.border[endSide] - end(last.box, a);
+    const trail = end(el.box, a) - border[endSide] - end(last.box, a);
 
     if (trail >= 0 && near(trail, pad[endSide] + last.style.margin[endSide])) pad[endSide] = round(trail);
   }
@@ -439,10 +509,6 @@ function rotationOf(t: string) {
 
   return m && m[1] !== 0 ? Math.round((-Math.atan2(m[1], m[0]) * 180) / Math.PI) : 0;
 }
-
-const FIT_TOL = 2;
-
-const sum = (xs: number[]) => xs.reduce((s, x) => s + x, 0);
 
 const capOf = (k: El, a: Axis) => (a === "x" ? (px(k.style.maxWidth) ?? Infinity) : Infinity);
 
@@ -507,19 +573,8 @@ function solveGrid(
   kids: El[],
   fills: (k: El, a: Axis) => boolean,
 ) {
-  const tracks = (ts: Track[], gap: number, from: number, room: number) => {
-    const flex = ts.filter((t) => t.type === "FLEX").length;
-
-    const share = flex
-      ? (room - sum(ts.flatMap((t) => (t.type === "FIXED" ? [t.px] : []))) - gap * (ts.length - 1)) / flex
-      : 0;
-
-    return trackSpans(
-      ts.map((t) => (t.type === "FLEX" ? share : t.px)),
-      gap,
-      from,
-    );
-  };
+  const tracks = (ts: Track[], gap: number, from: number, room: number) =>
+    trackSpans(flexed(ts, room - gap * (ts.length - 1)), gap, from);
 
   const cols = tracks(c.cols, c.gap[1], cb[0], cb[2]);
   const rows = tracks(c.rows, c.gap[0], cb[1], cb[3]);
@@ -563,9 +618,27 @@ export function misfits(self: Parent): { el: El; solved?: Box }[] {
   });
 }
 
+export const gridTextAlign = (el: El, parent: Parent) =>
+  el.kind === "text" &&
+  parent.container.mode === "GRID" &&
+  parent.flow &&
+  !gridCellCollisions(parent.el).has(el) &&
+  !inHugColumn(el, parent.el) &&
+  near(el.box[2], cellOf(el, parent.el).box[2])
+    ? (TEXT_ALIGN.get(el.style.textAlign) ?? "MIN")
+    : undefined;
+
 export function layoutOf(el: El, parent?: Parent): Layout {
   let container = el.kind === "frame" ? containerOf(el) : undefined;
   const rotation = rotationOf(el.style.transform);
+
+  const shrinks = (a: Axis) =>
+    a === "x" &&
+    el.kind === "frame" &&
+    flowOf(el).length === 1 &&
+    parent?.container.mode === "GRID" &&
+    !isAbsolute(el) &&
+    inHugColumn(el, parent.el);
 
   const sizing = (a: Axis): Sizing => {
     if (parent?.flow && parent[a === "x" ? "w" : "h"] !== "HUG" && wantsFill(el, parent.el, a)) return "FILL";
@@ -576,7 +649,7 @@ export function layoutOf(el: El, parent?: Parent): Layout {
       el.kind === "frame" &&
       container &&
       !FIELD.test(el.tag) &&
-      !flowOf(el).some((c) => wantsFill(c, el, a)) &&
+      (shrinks(a) || !flowOf(el).some((c) => wantsFill(c, el, a))) &&
       hugs(el, container, a)
     )
       return "HUG";
@@ -947,4 +1020,23 @@ export function normalize(el: El): El {
   const self: FrameEl = { ...el, children, pseudos: [] };
 
   return restructure({ ...self, children: children.map((c) => offsetWrapper(marginWrapper(c, self), self)) });
+}
+
+export function textMismatch(el: TextEl, ink: Box, screenX: number, below: number): string | undefined {
+  if (linesCut(el)) return;
+  const size = Math.max(...el.runs.map((r) => r.size));
+  const lineHeight = Math.max(...el.runs.map((r) => r.lineHeight));
+  const lines = (height: number, oneLine: number) => 1 + Math.max(0, Math.round((height - oneLine) / lineHeight));
+  const [drawn, wanted] = [lines(ink[3], INK_HEIGHT * size), lines(el.content[3], GLYPH_HEIGHT * size)];
+
+  if (drawn !== wanted) return `wraps onto ${drawn} line${drawn > 1 ? "s" : ""} instead of ${wanted}`;
+  const lead = ink[0] - (el.content[0] - screenX);
+  const trail = lead + ink[2] - el.content[2];
+  const shift = [lead, (lead + trail) / 2, trail].reduce((a, b) => (Math.abs(b) < Math.abs(a) ? b : a));
+
+  if (Math.abs(shift) > MAX_TEXT_SHIFT_PX)
+    return `sits ${Math.round(Math.abs(shift))} px too far ${shift > 0 ? "right" : "left"}`;
+
+  if (Math.abs(below) > MAX_TEXT_SHIFT_PX)
+    return `sits ${Math.round(Math.abs(below))} px too far ${below > 0 ? "down" : "up"}`;
 }

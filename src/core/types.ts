@@ -18,6 +18,8 @@ export type Style = {
   maxWidth: string;
   gridCols: string;
   gridRows: string;
+  /** `grid-template-columns` as authored, such as `1fr auto`, where `gridCols` holds the pixels it came to. Absent when the browser does not say. */
+  gridTemplate?: string;
   textAlign: string;
   bg: string;
   bgImage: string;
@@ -94,6 +96,8 @@ type Common = {
   /** The page-space bounds the browser drew, around any rotation. */
   box: Box;
   style: Style;
+  /** The element's `data-slot`, the part name component libraries write into their markup, such as `card-title`. */
+  slot?: string;
   label?: string;
   vars?: Vars;
   /** Width and height before a rotating `transform`, when one turns the element. */
@@ -166,7 +170,7 @@ export type ComponentRule = {
   description?: string;
   /**
    * Placeholder text for the component's TEXT properties, such as `{ Label: "Button" }`, so instances keep their own labels. A
-   * property is named after its layer's BEM element (`card__title` gives "Title"), else Heading, Paragraph or Label, and " 2" for a repeat.
+   * property is named after its layer's BEM element (`card__title` gives "Title"), else its own `data-slot`, else Heading, Paragraph or Label, and " 2" for a repeat.
    */
   text?: Record<string, string>;
   /** Optional children: each matching child gets a BOOLEAN component property of this name that toggles its visibility. */

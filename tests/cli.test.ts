@@ -1,15 +1,25 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { PNG } from "pngjs";
 import { findPlaywrightChromium, isFigdriverProfile } from "../cli/browser";
 import { writeAssets } from "../cli/bundle";
-import { bestOverlap, captureScreenshot, lint, starter, viewportsOf } from "../cli/capture";
+import { bestOverlap, captureScreenshot, lint, viewportsOf } from "../cli/capture";
 import { COMMANDS, usage, type CommandEntry } from "../cli/main";
 import { outline } from "../cli/outline";
 import { compareSection, runNodeParity, runParity } from "../cli/parity";
+import { starter } from "../cli/starter";
 import { screenFiles } from "../cli/commands/verify";
 import {
   fileKeyOf,
@@ -23,11 +33,13 @@ import {
 } from "../cli/target";
 import { assetSlug, nameOf, textName } from "../src/core/naming";
 import type { SectionShot } from "../src/core/protocol";
+import type { El, Snapshot } from "../src/core/snapshot";
+import { ruleOf, suggestComponents } from "../src/core/suggest";
 import { otherUsers } from "../src/core/inspect";
 import { normalize } from "../src/core/layout";
 import { assignRules, type ImportSpec } from "../src/core/spec";
 import { variableColors } from "../src/figma/review";
-import { block, frame, icon, page, words } from "./fixture";
+import { block, flex, frame, icon, page, words } from "./fixture";
 
 const figdriver = (...args: string[]) =>
   spawnSync("bun", [resolve(import.meta.dirname, "../cli/main.ts"), ...args], {
@@ -41,6 +53,22 @@ const figdriverInput = (input: string, ...args: string[]) =>
     input,
     env: { ...process.env, CDP_PORT: "1" },
   });
+
+function starterSpec(snapshot: Snapshot) {
+  const code = new Bun.Transpiler({ loader: "ts" }).transformSync(
+    starter("app", snapshot).replace(/^import .*$/gm, ""),
+  );
+
+  const specs: ImportSpec[] = [];
+  new Function("importDesign", "snapshot", "images", "videos", code)(
+    (spec: ImportSpec) => specs.push(spec),
+    snapshot,
+    {},
+    {},
+  );
+
+  return specs[0];
+}
 
 describe("outline", () => {
   const card = (title: string) => block("article.card", [words("h3.card__title", title), icon("M5 12h14")]);
@@ -77,6 +105,34 @@ describe("outline", () => {
     const text = outline(page(deep), 1);
     expect(text).toContain('icons (2)\n  icon="M5 12h14"  × 2\n  icon="M1 1h2"  × 1');
     expect(outline(page(block("main", [words("p", "No icons")])))).not.toContain("icons (");
+  });
+
+  test("shows slots, and cuts a long class list after whole classes so the line still starts with a selector prefix", () => {
+    const classes = Array.from({ length: 40 }, (_, i) => `data-[state=on]:size-${i}.5`);
+
+    const lines = outline(
+      page({ ...block("body"), children: [{ ...block("div"), cls: classes, slot: "card" }] }),
+    ).split("\n");
+
+    const line = lines.find((l) => l.startsWith("  div"))!;
+    const [, prefix] = line.match(/^ {2}(\S+)…\[data-slot="card"\] {2}100×100$/)!;
+
+    expect(line.length).toBeLessThan(120);
+    expect(prefix.length).toBeGreaterThan(40);
+    expect(["div", ...classes].join(".").startsWith(`${prefix}.`)).toBe(true);
+    expect(classes.some((_, i) => prefix === ["div", ...classes.slice(0, i)].join("."))).toBe(true);
+  });
+
+  test("does not fold siblings of another slot together", () => {
+    const part = (slot: string) => ({ ...block("div"), slot });
+    expect(outline(page(block("body", [part("header"), part("footer")])))).toContain('[data-slot="footer"]');
+    const label = (slot: string) => ({ ...words("span", slot), slot });
+    expect(outline(page(block("body", [label("name"), label("price")])))).toContain('[data-slot="price"]');
+  });
+
+  test("the starter gives every section a name of its own when one is already numbered", () => {
+    const names = starterSpec(page(block("body", [block("div.flex"), block("div.rounded"), block("div.frame-2")])));
+    expect(new Set(names.sections.map((s) => s.name)).size).toBe(3);
   });
 });
 
@@ -593,16 +649,8 @@ describe("CLI contract", () => {
       block("div"),
     ]);
 
-    const snapshot = page(root);
-
-    const code = new Bun.Transpiler({ loader: "ts" }).transformSync(
-      starter("app", snapshot).replace(/^import .*$/gm, ""),
-    );
-
-    const generate = new Function("importDesign", "snapshot", "images", "videos", code);
-    const specs: ImportSpec[] = [];
-    generate((spec: ImportSpec) => specs.push(spec), snapshot, {}, {});
-    const rules = assignRules(specs[0], normalize(root));
+    const spec = starterSpec(page(root));
+    const rules = assignRules(spec, normalize(root));
     expect([...rules.assignments.values()].map((a) => a.rule.name)).toEqual([
       "Section/Home",
       "Section/Settings",
@@ -610,6 +658,110 @@ describe("CLI contract", () => {
       "Section/Frame 2",
     ]);
     expect(rules.warnings).toEqual([]);
+  });
+
+  test("the starter's component rules match and value elements as the suggestions they are printed from", () => {
+    const paint = { bg: "rgb(9, 9, 9)" };
+    const slotted = (slot: string, el: El): El => ({ ...el, slot });
+
+    const status = (label: string, path: string) =>
+      slotted("badge", block("span", [icon(path), words("#text", label)], paint));
+
+    const tag = (label: string) => slotted("badge", block("span", [words("#text", label)], paint));
+
+    const menu = (label: string, pad: number) =>
+      slotted("menu", flex("button.x", [words("span", label)], { pad: [pad, pad, pad, pad] }));
+
+    const root = block("body", [
+      block("main", [
+        ...["Done", "In Process", "Done", "In Process"].map((label) =>
+          status(label, label === "Done" ? "M1 1" : "M2 2"),
+        ),
+        ...["Cover", "Summary"].map(tag),
+        ...[8, 8, 16, 16].map((pad, i) => menu(`Item ${i}`, pad)),
+        ...["button.button--ghost", "button.button--ghost", "button"].map((cls, i) =>
+          block(`a.${cls}`, [words("span", "Go")], { bg: `rgb(${i > 1 ? 99 : 0}, 0, 0)` }),
+        ),
+      ]),
+      block("footer", []),
+    ]);
+
+    const assignedBy = (components: ImportSpec["components"]) => {
+      const spec = { ...starterSpec(page(root)), components };
+      const { assignments } = assignRules(spec, normalize(root));
+
+      return [...assignments.values()].map((a) => `${a.rule.name} ${a.value}`.trim());
+    };
+
+    const printed = assignedBy(starterSpec(page(root)).components);
+    expect(printed).toEqual(assignedBy(suggestComponents(normalize(root)).suggestions.map(ruleOf)));
+    expect(printed).toEqual([
+      "Section/Main",
+      "Badge Status Done",
+      "Badge Status In Process",
+      "Badge Status Done",
+      "Badge Status In Process",
+      "Badge",
+      "Badge",
+      "Menu 8",
+      "Menu 8",
+      "Menu 16",
+      "Menu 16",
+      "Button Ghost",
+      "Button Ghost",
+      "Button Default",
+      "Section/Footer",
+    ]);
+  });
+
+  test("a capture of one element starts as one screen named after it", () => {
+    const element = { ...block("div.flex.w-full"), slot: "app-shell" };
+    const { screens, sections } = starterSpec({ ...page(block("body", [element])), viewport: [100, 100] });
+
+    expect(screens).toBe(true);
+    expect(sections.map((s) => s.name)).toEqual(["App Shell"]);
+    expect(sections[0].match(element, block("body"))).toBe(true);
+    expect(starterSpec(page(block("body", [element]))).screens).toBeUndefined();
+  });
+
+  test("a capture of the body itself is one screen, though its only child looks like it", () => {
+    for (const tag of ["body", "html"]) {
+      const element = block(`${tag}.flex`, [block("main.flex", [words("p", "Hi")])]);
+      const spec = starterSpec({ ...page(block("body", [element])), viewport: [100, 100] });
+      const sections = [...assignRules(spec, normalize(spec.snapshot.root)).occurrences.values()].flat();
+
+      expect(sections.map((s) => s.el.tag)).toEqual([tag]);
+    }
+  });
+
+  test("the starter's components keep clear of the names figdriver gives sections and the icon group", () => {
+    const button = (label: string): El => ({
+      ...block("button", [words("span", label)], { bg: "rgb(9, 9, 9)" }),
+      slot: "section/Main",
+    });
+
+    const icons = () => block("div.icons", [icon("M1 1"), icon("M2 2")]);
+    const root = block("body", [block("main", [button("A"), button("B"), icons(), icons()]), block("footer")]);
+
+    const names = starterSpec(page(root)).components.map((c) => c.name);
+    expect(names).toEqual(["Section Main", expect.any(String)]);
+    expect(names).not.toContain("Icons");
+  });
+
+  test.skipIf(process.platform === "win32")("regenerating assets leaves a symlink target untouched", () => {
+    const dir = mkdtempSync(join(tmpdir(), "figdriver-assets-"));
+
+    try {
+      const original = join(dir, "original.ts");
+      const generated = join(dir, "assets.gen.ts");
+      writeFileSync(original, "keep me");
+      symlinkSync(original, generated);
+      writeAssets(dir);
+      expect(readFileSync(original, "utf8")).toBe("keep me");
+      expect(readFileSync(generated, "utf8")).toContain("export const images");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("assets.gen.ts exports captured stills as images and clips as videos, keyed by file name", async () => {

@@ -86,7 +86,7 @@ export function findPlaywrightChromium(cacheRoots?: string[]) {
   }
 }
 
-function findBrowser(preferPlaywright = false) {
+export function findBrowser(preferPlaywright = false) {
   const env = process.env.FIGDRIVER_BROWSER;
 
   if (env === "playwright") {

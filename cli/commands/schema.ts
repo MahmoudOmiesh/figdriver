@@ -27,6 +27,8 @@ const CODES: Record<ErrorCode | CheckCode, string> = {
   PARITY_FAILED: "The image differs by more than the given limits. Open the comparison PNGs in files.",
   AUDIT_FAILED: "The audit found issues. Read audit for each one.",
   IMPORT_INCOMPLETE: "The build was left as a draft or its screens did not export. Read reason and warnings.",
+  PREVIEW_FAILED:
+    "This spec would make import run leave the build on a draft page. For gaps, narrow the rule or add a variant. For problems, fix the spec's text or sections.",
 };
 
 export function runSchema(

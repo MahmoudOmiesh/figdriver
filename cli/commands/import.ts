@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
-import type { AuditRules, TabStatus } from "../../src/core/protocol";
+import type { AuditRules, Preview, TabStatus } from "../../src/core/protocol";
 import type { Snapshot } from "../../src/core/snapshot";
-import { buildDesign } from "../bundle";
+import { ephemeralTab, isolatedTab, running } from "../browser";
+import { buildDesign, bundlePreview } from "../bundle";
 import { runCapture } from "../capture";
 import type { Session } from "../cdp";
 import { outline } from "../outline";
@@ -13,6 +14,7 @@ import type {
   Imported,
   ParityResult,
   PluginResult,
+  PreviewResult,
   RunResult,
 } from "../result";
 import { inspect, pageSourceLabel, pageSourceOf, target, withFigma, withWrite, type CommonFlags } from "../session";
@@ -55,7 +57,7 @@ const explain = (message: string) =>
 export function runImportCapture(
   dir: string | undefined,
   source: string | undefined,
-  flags: CommonFlags & { viewport?: string; embed?: string },
+  flags: CommonFlags & { viewport?: string; embed?: string; root?: string },
   say: (line: string) => void,
 ): Promise<CaptureResult> {
   return runCapture(
@@ -63,6 +65,7 @@ export function runImportCapture(
     source,
     flags.viewport ?? "1440x900",
     flags.embed === undefined ? undefined : parseNodeId(flags.embed),
+    flags.root,
     () => target(readFileTarget(flags, flags.embed ? [flags.embed] : []), "import capture", false),
     say,
   );
@@ -74,6 +77,53 @@ export function runImportOutline(dir: string | undefined, flags: { depth?: strin
   if (!existsSync(file)) throw new Problem(`No ${file}. Capture the page first: figdriver import capture ${dir} <url>`);
   const snapshot: Snapshot = JSON.parse(readFileSync(file, "utf8"));
   say(outline(snapshot, flags.depth ? Number(flags.depth) : undefined));
+}
+
+export async function runImportPreview(typed: string | undefined, say: (line: string) => void): Promise<PreviewResult> {
+  const dir = folderOf(typed);
+  const code = await bundlePreview(dir);
+  const tab = (await running()) ? await isolatedTab() : await ephemeralTab();
+  let preview: Preview;
+
+  try {
+    await tab.page.evaluate("globalThis.figdriverImport = { calls: [] }");
+    await tab.page.evaluate(code);
+    preview = await tab.page.evaluate<Preview>(START);
+  } finally {
+    await tab.close();
+  }
+
+  const { design, sections, rules, repeated, problems, warnings } = preview;
+  say(`${design}  ${sections.length} sections: ${sections.join(", ")}`);
+
+  for (const { name, count, property, variants, gaps } of rules) {
+    say(`${name}  × ${count}`);
+
+    for (const { value, count, text } of variants) {
+      const shown = Object.entries(text).map(([key, value]) => `${key}=${JSON.stringify(value)}`);
+      say(`  ${[...(property ? [`${property}=${value}  × ${count}`] : []), ...shown].join("  ") || "no text"}`);
+    }
+
+    for (const gap of gaps) say(`  ! ${gap.count} cannot be instances: ${gap.selector}: ${gap.reason}`);
+  }
+
+  if (repeated.length) say("Repeated, matched by no component rule:");
+
+  for (const { name, selector, count, reason } of repeated)
+    say(`  ${name}  × ${count}  ${selector}  ${reason ? `cannot share a component: ${reason}` : "can be a component"}`);
+
+  if (repeated.some((r) => r.reason))
+    say("Elements that wrap or shrink at one width may match at another. Capture with a wider --viewport to check.");
+
+  for (const line of [...problems, ...warnings]) say(`! ${line}`);
+
+  return {
+    command: "import preview",
+    ...checkStatus(!problems.length && !rules.some((r) => r.gaps.length), "PREVIEW_FAILED"),
+    dir,
+    ...preview,
+    files: [`${dir}/assets.gen.ts`],
+  };
 }
 
 export async function runImportPlugin(typed: string | undefined, say: (line: string) => void): Promise<PluginResult> {

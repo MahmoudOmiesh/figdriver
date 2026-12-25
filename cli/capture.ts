@@ -6,13 +6,14 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { PNG } from "pngjs";
 import { parseColor, shadowsOf } from "../src/core/css";
 import { isSimpleIcon } from "../src/core/foundations";
-import { gridCellCollisions, normalize } from "../src/core/layout";
-import { nameOf, titleCase } from "../src/core/naming";
+import { gridCellCollisions } from "../src/core/layout";
+import { shortSelector } from "../src/core/preview";
 import {
   selectorOf,
   truncateList,
   walk,
   withoutImages,
+  type Box,
   type Capture,
   type Clips,
   type El,
@@ -22,7 +23,8 @@ import { ephemeralTab, isolatedTab, running, targets } from "./browser";
 import { bundle, SRC, writeAssets } from "./bundle";
 import { connect, figma, type Session } from "./cdp";
 import type { CaptureResult } from "./result";
-import { Problem, swapIn, write } from "./shared";
+import { InvalidArgument, Problem, swapIn, write } from "./shared";
+import { starter } from "./starter";
 import { isMakePreview, type Target } from "./target";
 
 const MIME = new Map(
@@ -171,65 +173,19 @@ export function lint(snapshot: Snapshot) {
   return warnings;
 }
 
-export function starter(name: string, snapshot: Snapshot) {
-  const root = normalize(snapshot.root);
-  const siblings = root.kind === "frame" ? root.children : [];
-  const children = siblings.filter((el) => el.box[2] > 0 && el.box[3] > 0);
-  const top = children.length ? children : [root];
-  const counts = new Map<string, number>();
-
-  for (const el of siblings) for (const cls of el.cls) counts.set(cls, (counts.get(cls) ?? 0) + 1);
-
-  const keyOf = (el: El) => el.cls.find((cls) => counts.get(cls) === 1);
-
-  const names = top.map((el) => {
-    const key = keyOf(el);
-
-    return key?.includes("--") && !key.includes("__") ? titleCase(key.split("--").pop()!) : nameOf(el);
-  });
-
-  const unique = names.map((n, i) =>
-    names.indexOf(n) === i ? n : `${n} ${names.slice(0, i + 1).filter((m) => m === n).length}`,
-  );
-
-  const rule = (el: El) => {
-    if (el === root) return "(_el, parent) => !parent";
-    const key = keyOf(el);
-    const match = key ? `has(${JSON.stringify(key)})` : `at(${siblings.indexOf(el)}, ${JSON.stringify(el.tag)})`;
-
-    return `section(${match})`;
-  };
-
-  const helpers = [
-    children.length &&
-      `const section = (match: Match): Match => (el, parent) => parent?.tag === ${JSON.stringify(root.tag)} && match(el, parent);\n`,
-    children.some((el) => keyOf(el)) && "const has = (cls: string): Match => (el) => el.cls.includes(cls);\n",
-    children.some((el) => !keyOf(el)) &&
-      "const at = (index: number, tag: string): Match => (el, parent) => el.tag === tag && parent?.kind === 'frame' && parent.children[index] === el;\n",
-  ];
-
-  return `import { importDesign, type Match } from "figdriver";
-import { images, videos } from "./assets.gen";
-import snapshot from "./snapshot.json";
-
-${helpers.filter(Boolean).join("")}
-importDesign({
-  name: ${JSON.stringify(titleCase(name))},
-  snapshot,
-  images,
-  videos,
-  sections: [
-${top.map((el, i) => `    { name: ${JSON.stringify(unique[i])}, match: ${rule(el)} },\n`).join("")}  ],
-  components: [],
-});
-`;
-}
-
 const PAGE_HOOKS = `{
   const getContext = HTMLCanvasElement.prototype.getContext;
   HTMLCanvasElement.prototype.getContext = function (type, options) {
     return getContext.call(this, type, /webgl/.test(type) ? { ...options, preserveDrawingBuffer: true } : options);
   };
+  const created = (window.figdriverImages = []);
+  window.Image = new Proxy(Image, {
+    construct(target, args, newTarget) {
+      const image = Reflect.construct(target, args, newTarget);
+      created.push(image);
+      return image;
+    },
+  });
   const Observer = ResizeObserver;
   const frozen = Symbol.for("figdriver.frozen");
   window.ResizeObserver = class extends Observer {
@@ -386,6 +342,7 @@ async function makeEmbed(getTarget: () => Promise<Target>, wanted: string | unde
 
 type Captured = {
   dir: string;
+  root: string | null;
   viewport: [number, number];
   snapshot: string;
   tokens: number;
@@ -400,10 +357,13 @@ type Captured = {
 
 const SETTLE_RATE = 1e6;
 
+const mediaFor = (ownTab: boolean, motion: "reduce" | "no-preference") => [
+  { name: "prefers-reduced-motion", value: motion },
+  ...(ownTab ? [{ name: "prefers-color-scheme", value: "light" }] : []),
+];
+
 async function screenshotOf(page: Session) {
-  const [w, h] = await page.evaluate<[number, number]>(
-    "[document.documentElement.scrollWidth, document.documentElement.scrollHeight]",
-  );
+  const [left, top, w, h] = await page.evaluate<Box>("designClip()");
 
   await page.send("Animation.enable");
   await page.send("Animation.setPlaybackRate", { playbackRate: SETTLE_RATE });
@@ -413,7 +373,7 @@ async function screenshotOf(page: Session) {
       async (x, y, width, height) => {
         const { data } = await page.send<{ data: string }>(
           "Page.captureScreenshot",
-          { format: "png", captureBeyondViewport: true, clip: { x, y, width, height, scale: 1 } },
+          { format: "png", captureBeyondViewport: true, clip: { x: left + x, y: top + y, width, height, scale: 1 } },
           60,
         );
 
@@ -473,9 +433,13 @@ async function renderedFamilies(page: Session, fonts: string[]) {
   return families;
 }
 
-async function readPage(page: Session, screenshot: boolean) {
+async function readPage(page: Session, screenshot: boolean, root: string | undefined) {
   try {
-    await page.evaluate("Promise.race([designRead, designCapture])", 180);
+    await page.evaluate(`window.figdriverRoot = ${JSON.stringify(root)}`);
+    await page.evaluate(await bundle(`${SRC}/page/capture.ts`));
+    const problem = await page.evaluate<string | undefined>("Promise.race([designRead, designCapture])", 180);
+
+    if (problem) throw new InvalidArgument(problem);
     let shot = screenshot ? await screenshotOf(page) : undefined;
     await page.evaluate("designShot()");
     const { snapshot, bytes, skipped, notes, hasClips, fonts } = await page.evaluate<Capture>("designCapture", 180);
@@ -493,7 +457,7 @@ async function readPage(page: Session, screenshot: boolean) {
     if (hasClips) {
       await page.evaluate("designResume()");
       await page.send("Emulation.setEmulatedMedia", {
-        features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
+        features: mediaFor(screenshot, "no-preference"),
       });
       await sleep(1000);
       const clips = await page.evaluate<Clips>("designClips()", 120);
@@ -501,12 +465,14 @@ async function readPage(page: Session, screenshot: boolean) {
       if (screenshot && Object.values(clips.assets).some((a) => !a.mime.startsWith("video/")))
         shot = await screenshotOf(page);
       await page.send("Emulation.setEmulatedMedia", {
-        features: screenshot ? [{ name: "prefers-reduced-motion", value: "reduce" }] : [],
+        features: screenshot ? mediaFor(true, "reduce") : [],
       });
       Object.assign(snapshot.assets, clips.assets);
       Object.assign(bytes, clips.bytes);
       skipped.push(...clips.skipped);
     }
+
+    snapshot.root = withoutImages(snapshot.root, (name) => !snapshot.assets[name]);
 
     return { snapshot, bytes, skipped, notes, shot };
   } finally {
@@ -514,22 +480,18 @@ async function readPage(page: Session, screenshot: boolean) {
   }
 }
 
-async function captureInto(
+function writeCapture(
   dir: string,
-  page: Session,
-  screenshot: boolean,
+  { snapshot, bytes, skipped, notes, shot }: Awaited<ReturnType<typeof readPage>>,
+  root: string | undefined,
   stable: (text: string) => string,
   embed: string | undefined,
   say: (line: string) => void,
-): Promise<Captured> {
+): Captured {
   mkdirSync(dir, { recursive: true });
   const stage = mkdtempSync(join(dir, ".capture-"));
 
   try {
-    await page.evaluate(await bundle(`${SRC}/page/capture.ts`));
-    const { snapshot, bytes, skipped, notes, shot } = await readPage(page, screenshot);
-    snapshot.root = withoutImages(snapshot.root, (name) => !snapshot.assets[name]);
-
     const used = new Set<string>();
     walk(snapshot.root, (el) => {
       for (const name of el.style.mask?.images ?? []) used.add(name);
@@ -583,7 +545,7 @@ async function captureInto(
     say(
       `${dir}/snapshot.json  ${snapshot.viewport.join("×")}, ${media}, ${Object.keys(snapshot.tokens).length} tokens`,
     );
-    const reference = screenshot ? `${dir}/ref/page.png` : null;
+    const reference = shot ? `${dir}/ref/page.png` : null;
 
     if (reference) {
       files.push(reference);
@@ -602,11 +564,12 @@ async function captureInto(
 
     if (spec) {
       files.push(spec);
-      say(`${spec}  a starter spec. Next: figdriver import outline ${dir}, then fill in its sections and components`);
+      say(`${spec}  a starter spec. Next: figdriver import preview ${dir}, which lists the components it makes`);
     }
 
     return {
       dir,
+      root: root !== undefined && snapshot.root.kind === "frame" ? shortSelector(snapshot.root.children[0]) : null,
       viewport: snapshot.viewport,
       snapshot: `${dir}/snapshot.json`,
       tokens: Object.keys(snapshot.tokens).length,
@@ -628,6 +591,7 @@ export async function runCapture(
   source: string | undefined,
   viewport: string,
   embed: string | undefined,
+  root: string | undefined,
   getTarget: () => Promise<Target>,
   say: (line: string) => void,
 ): Promise<CaptureResult> {
@@ -657,20 +621,28 @@ export async function runCapture(
       await page.send("Page.enable");
       await page.send("Page.addScriptToEvaluateOnNewDocument", { source: PAGE_HOOKS });
 
-      for (const [i, [width, height]] of viewports.entries()) {
+      const reads: Awaited<ReturnType<typeof readPage>>[] = [];
+
+      for (const [width, height] of viewports) {
         await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
         await page.send("Emulation.setScrollbarsHidden", { hidden: true });
         await page.send("Emulation.setEmulatedMedia", {
-          features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+          features: mediaFor(true, "reduce"),
         });
         await navigate(page, server?.url ?? source);
-        const into = i === 0 ? dir : `${dir}/${width}x${height}`;
-        captured.push(await captureInto(into, page, true, server?.stable ?? ((text) => text), undefined, say));
+        reads.push(await readPage(page, true, root));
       }
+
+      const stable = server?.stable ?? ((text: string) => text);
+
+      for (const [i, read] of reads.entries())
+        captured.push(
+          writeCapture(i === 0 ? dir : `${dir}/${viewports[i].join("x")}`, read, root, stable, undefined, say),
+        );
     } else {
       const make = await makeEmbed(getTarget, embed);
       page = make.page;
-      captured.push(await captureInto(dir, page, false, (text) => text, make.embed, say));
+      captured.push(writeCapture(dir, await readPage(page, false, root), root, (text) => text, make.embed, say));
 
       if (make.warning) {
         notes.push(make.warning);
@@ -685,6 +657,7 @@ export async function runCapture(
       ok: true,
       dir,
       source: source ?? "Figma Make embed",
+      root: first.root,
       snapshot: first.snapshot,
       viewport: first.viewport,
       tokens: first.tokens,

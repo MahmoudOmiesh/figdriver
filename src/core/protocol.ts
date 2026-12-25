@@ -31,8 +31,29 @@ export type ImportSummary = {
   fallbackRules: string[];
   fallbackReasons: string[];
   unknownTextProperties: string[];
+  textMismatches: string[];
   dropped: string[];
   lost: string[];
+  warnings: string[];
+};
+
+export type PreviewVariant = { value: string; count: number; text: Record<string, string> };
+
+export type PreviewRule = {
+  name: string;
+  count: number;
+  property: string | null;
+  variants: PreviewVariant[];
+  gaps: { variant: string; selector: string; count: number; reason: string }[];
+};
+
+export type Preview = {
+  design: string;
+  sections: string[];
+  rules: PreviewRule[];
+  repeated: { name: string; selector: string; count: number; reason: string | null }[];
+  /** What besides `gaps` would make `import run` leave the build on a draft page. */
+  problems: string[];
   warnings: string[];
 };
 

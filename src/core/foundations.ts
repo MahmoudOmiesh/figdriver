@@ -1,5 +1,5 @@
 import { hexOf, parseColor, shadowsOf, type RGB } from "./css";
-import { textRole, titleCase } from "./naming";
+import { iconNameOf, isUtility, textRole, titleCase } from "./naming";
 import { walk, type El, type Run, type SvgEl } from "./snapshot";
 import type { ImportSpec } from "./spec";
 
@@ -143,6 +143,46 @@ export const typeKey = (r: Run) =>
   [r.weight, r.size, r.lineHeight, r.letterSpacing, r.upper, r.italic, r.fontFamily ?? ""].join("|");
 
 export const runKey = (r: Run) => `${typeKey(r)}|${r.color}|${r.underline}|${!!r.strike}|${r.href ?? ""}`;
+
+export function mergeRuns(runs: Run[]) {
+  const out: Run[] = [];
+
+  for (const r of runs) {
+    const prev = out[out.length - 1];
+
+    if (prev && (runKey(prev) === runKey(r) || r.text === "\n")) prev.text += r.text;
+    else out.push({ ...r });
+  }
+
+  return out;
+}
+
+function iconNamesOf(icons: Map<string, { el: SvgEl; context: string }>, given: Record<string, string> = {}) {
+  const numbered = (baseOf: (el: SvgEl, context: string) => string, owners = new Map<string, string>()) => {
+    const taken = new Map<string, string>();
+
+    for (const [key, { el, context }] of icons) {
+      const base = Object.entries(given).find(([fragment]) => key.includes(fragment))?.[1] ?? baseOf(el, context);
+      const isFree = (name: string) => !taken.has(name) && (owners.get(name) ?? key) === key;
+      let name = base;
+
+      for (let i = 2; !isFree(name); i++) name = `${base} ${i}`;
+      taken.set(name, key);
+    }
+
+    return taken;
+  };
+
+  const fromContext = (context: string) => titleCase(context.split("__").pop()!) || "Icon";
+  const v1Names = numbered((_, context) => fromContext(context));
+
+  const names = numbered(
+    (el, context) => iconNameOf(el) ?? (isUtility(context) ? "Icon" : fromContext(context)),
+    v1Names,
+  );
+
+  return new Map([...names].map(([name, key]) => [key, name]));
+}
 
 const svgInner = (svg: string) => svg.replace(/^<svg[^>]*>|<\/svg>$/g, "");
 
@@ -331,8 +371,7 @@ export function foundationsOf(
 
   const typeRuns = new Map<string, { run: Run; roles: Map<string, number> }>();
   const shadows = new Map<string, ElevationSpec>();
-  const icons = new Map<string, { name: string; el: SvgEl }>();
-  const iconNames = new Set<string>();
+  const icons = new Map<string, { el: SvgEl; context: string }>();
   walk(root, (el, parent, context) => {
     if (el.kind === "text") {
       for (const r of el.runs) {
@@ -356,19 +395,7 @@ export function foundationsOf(
       });
     }
 
-    if (el.kind === "svg" && isSimpleIcon(el) && !icons.has(iconKey(el))) {
-      const key = iconKey(el);
-
-      const base =
-        Object.entries(spec.icons ?? {}).find(([fragment]) => key.includes(fragment))?.[1] ??
-        (titleCase(context.split("__").pop()!) || "Icon");
-
-      let name = base;
-
-      for (let i = 2; iconNames.has(name); i++) name = `${base} ${i}`;
-      iconNames.add(name);
-      icons.set(key, { name, el });
-    }
+    if (el.kind === "svg" && isSimpleIcon(el) && !icons.has(iconKey(el))) icons.set(iconKey(el), { el, context });
   });
 
   const typeEntries = [...typeRuns.values()]
@@ -414,12 +441,14 @@ export function foundationsOf(
       elevations[css] = e;
     });
 
+  const iconNames = iconNamesOf(icons, spec.icons);
   const iconColorCounts = new Map<string, number>();
   const themeIcons: Record<string, IconSpec> = {};
   const svgs: Record<string, string> = {};
   let rawIconColor: RGB | undefined;
 
-  for (const { name, el } of icons.values()) {
+  for (const [key, name] of iconNames) {
+    const { el } = icons.get(key)!;
     const solid = filled(el);
     themeIcons[name] = { svg: name, filled: solid };
     const [w, h] = solid ? [el.box[2], el.box[3]] : [24, 24];
@@ -459,7 +488,7 @@ export function foundationsOf(
     guessedAmong,
     textStyleNames,
     missingFamilies: [...missingFamilies],
-    iconNames: new Map([...icons].map(([key, { name }]) => [key, name])),
+    iconNames,
   };
 }
 
