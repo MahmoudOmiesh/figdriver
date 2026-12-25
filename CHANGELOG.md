@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+## 1.1.0
+
+### Rebuild a page from its URL
+
+- `import capture` writes a starter spec that already makes components of the repeated elements that can be instances, with variants and default labels. `import run` builds it unchanged.
+- `import capture --root <selector>` captures one element of the page, with a reference image cropped to it.
+- `import preview <dir>` lists the components, variants and default labels a spec makes, without Figma. It exits 1 with `PREVIEW_FAILED` when the spec would make `import run` leave the build on a draft page, such as when a matched element cannot be an instance, and gives the reason.
+- `import run` reports `textMismatches`, the text that wraps differently from the page or sits more than 4 px from its place in its section.
+- Specs can match an element by its `data-slot` attribute with `el.slot`.
+- Regenerating `assets.gen.ts` replaces a symlink at that path and leaves its target untouched.
+
+### Closer imports
+
+- Capture checks another frame before treating a canvas as static. A looping animation could previously lose its video when two samples landed on the same frame.
+- Capture always reads the light color scheme, since the page's `:root` tokens hold the light values. Before, a debugging browser set to dark gave colors the wrong tokens.
+- Capture waits up to 5 seconds for late images and content, leaves out visually hidden elements, and draws CSS color filters into images. With several viewports, capture reads every page before it writes a file.
+- Images import from pages whose content security policy blocks `blob:` URLs. Before, capture left them all out.
+- Table rows with collapsed borders keep their height. Before, each row grew by its border and pushed the rows below it down.
+- Grid columns keep the page's `fr` weights and `auto` sizing, and single-line text no longer wraps when Figma draws it wider.
+- When each of two or more variants repeats a label of its own, such as `Done` and `In Process`, each gets its own text property and default. A link and a button drawn alike can share a component.
+- Icons keep their opacity, and wrapped text no longer wraps onto an extra line when Figma draws it slightly wider.
+- Layers without a BEM class are named after their `data-slot`, a descriptive class or their role, not a utility class such as `Flex`.
+
+### Rerunning a 1.0 import
+
+- A new capture leaves out visually hidden elements, such as a skip link. In a 1.0 starter spec, an `at(1, "main")` rule that counted one no longer matches. Lower its index, or match the section by class or tag.
+- Icons on utility-class pages get new names, such as `Icon/Trending Up` instead of `Icon/Flex 3`. If layers outside the output use an icon whose name changed, `import run` leaves the build on a draft page and lists them. Map each old name to its new one in the spec's `renames`.
+- After a new capture, text with a `data-slot` gets a text property named after it, such as `Card Title`. If a component's `text` uses only 1.0 names, such as `Label`, and one of them is gone, that component keeps its 1.0 names. Run `import preview` to see which text each name sets.
+
 ## 1.0.0
 
 1.0 commits to a stable CLI, `--json` results and error codes. See [Stability](https://github.com/MahmoudOmiesh/figdriver#stability). On eight held-out tasks with a new fixture and wording, GPT-6 Luna and Claude Haiku 5.5 left an exact final page on candidate `b82b9c0`, and GPT-6.1 Terra and Claude Sonnet 5.5 did on an earlier 1.0 candidate.

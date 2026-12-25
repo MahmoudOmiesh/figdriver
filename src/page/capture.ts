@@ -1,4 +1,4 @@
-import { parseColor } from "../core/css";
+import { parseColor, splitTop } from "../core/css";
 import { assetSlug, titleCase } from "../core/naming";
 import {
   BLOCK_LEVEL,
@@ -23,10 +23,23 @@ declare global {
   interface HTMLMediaElement {
     captureStream(): MediaStream;
   }
+
+  interface Window {
+    figdriverImages?: HTMLImageElement[];
+    figdriverRoot?: string;
+  }
 }
 
 const px = (v: string) => parseFloat(v) || 0;
-const boxOf = (r: DOMRect): Box => [round(r.x + scrollX), round(r.y + scrollY), round(r.width), round(r.height)];
+let origin: [x: number, y: number] = [0, 0];
+
+const boxOf = (r: DOMRect): Box => [
+  round(r.x + scrollX - origin[0]),
+  round(r.y + scrollY - origin[1]),
+  round(r.width),
+  round(r.height),
+];
+
 const transparent = (c: string) => (parseColor(c)?.a ?? 1) === 0;
 const PHRASING = /^(EM|STRONG|SPAN|B|I|SMALL|MARK|SUB|SUP|CODE|U|S)$/;
 const BG_URL = /url\("?([^")]+)"?\)/g;
@@ -58,6 +71,43 @@ const zoomOf = (e: Element) => (e.currentCSSZoom ?? 1) * scaleOf(e);
 
 const zoomed = (css: string, zoom: number) =>
   zoom === 1 ? css : css.replace(/(-?\d*\.?\d+)px/g, (_, n: string) => `${round(parseFloat(n) * zoom)}px`);
+
+const COLOR_FILTER = /(?:grayscale|sepia|saturate|hue-rotate|invert|brightness|contrast)\([^)]*\)/g;
+const NO_FILTER = /^(?:(?:grayscale|sepia|invert|hue-rotate)\(0(?:deg)?\)|(?:saturate|brightness|contrast)\(1\))$/;
+const colorFilters = new WeakMap<Element, string>();
+
+const colorFilterIn = (filter: string) =>
+  (filter.match(COLOR_FILTER) ?? []).filter((f) => !NO_FILTER.test(f)).join(" ");
+
+function colorFilterOf(e: Element): string {
+  const known = colorFilters.get(e);
+
+  if (known !== undefined) return known;
+  const outer = e.parentElement ? colorFilterOf(e.parentElement) : "";
+  const filter = `${colorFilterIn(getComputedStyle(e).filter)} ${outer}`.trim();
+  colorFilters.set(e, filter);
+
+  return filter;
+}
+
+const withoutColorFilter = (style: Style): Style => ({
+  ...style,
+  filter: style.filter?.replace(COLOR_FILTER, "").trim().replace(/\s+/g, " ") || undefined,
+});
+
+const paintsOnlyImages = (s: Style) =>
+  transparent(s.bg) &&
+  s.shadow === "none" &&
+  s.border.every((b) => b === 0) &&
+  splitTop(s.bgImage).every((layer) => layer === "none" || layer.startsWith("url("));
+
+const drawsOnlyImages = (el: El): boolean =>
+  el.kind === "image"
+    ? el.tag !== "video"
+    : el.kind === "frame" &&
+      paintsOnlyImages(el.style) &&
+      el.pseudos.every((p) => !p.text && paintsOnlyImages(p.style)) &&
+      el.children.every(drawsOnlyImages);
 
 function styleOf(cs: CSSStyleDeclaration, w: number, h: number, assetName: (url: string) => string, zoom = 1): Style {
   const len = (v: string) => px(v) * zoom;
@@ -157,6 +207,7 @@ const inlineStyle = (parent: Style): Style => ({
   display: "inline",
   position: "static",
   flexGrow: "0",
+  gridTemplate: undefined,
   maxWidth: "none",
   pad: [0, 0, 0, 0],
   margin: [0, 0, 0, 0],
@@ -246,7 +297,7 @@ function pseudoOf(
   box: Box,
   host: Style,
   hostEl: Element,
-  assetName: (url: string) => string,
+  assetName: (url: string, filter?: string) => string,
   fontProbes: FontProbes,
 ): Pseudo | undefined {
   if (cs.content === "none" || cs.content === "normal" || cs.display === "none") return;
@@ -255,9 +306,10 @@ function pseudoOf(
   if (m && (px(m[1]) === 0 || px(m[2]) === 0)) return;
   const zoom = zoomOf(hostEl);
   const [w, h] = [px(cs.width) * zoom, px(cs.height) * zoom];
-  const style = styleOf(cs, w, h, assetName, zoom);
+  const drawn = styleOf(cs, w, h, assetName, zoom);
   const flow = cs.position === "static" || cs.position === "relative";
   const text = flow ? undefined : pseudoText(cs);
+  const style = !text && paintsOnlyImages(drawn) ? withoutColorFilter(drawn) : drawn;
 
   if ((!paints(style) && !text) || !w || !h) return;
   const [x, y, bw, bh] = box;
@@ -275,7 +327,7 @@ function pseudoOf(
     flow,
     style,
     box: [round(at[0]), round(at[1]), round(w), round(h)],
-    bgImages: collectBgImages(style.bgImage, assetName),
+    bgImages: collectBgImages(style.bgImage, assetName, `${colorFilterIn(cs.filter)} ${colorFilterOf(hostEl)}`.trim()),
     text: text ? runOf(text, cs, hostEl, fontProbes) : undefined,
   };
 }
@@ -283,11 +335,52 @@ function pseudoOf(
 const isPicture = (e: Element) =>
   e instanceof HTMLImageElement || e instanceof HTMLCanvasElement || e instanceof HTMLVideoElement;
 
+function clippedAway(e: Element, cs: CSSStyleDeclaration) {
+  const inset = /^inset\((.*?)(?: round .*)?\)/.exec(cs.clipPath);
+
+  if (inset) {
+    const [width, height] = e instanceof HTMLElement ? [e.offsetWidth, e.offsetHeight] : sizeBeforeTransform(cs, 1);
+    const [top, right = top, bottom = top, left = right] = inset[1].split(" ");
+
+    const cutsAll = (from: string, to: string, size: number) => {
+      const cut = (v: string) => (v.endsWith("%") ? (size * px(v)) / 100 : px(v));
+
+      return (size > 0 || e instanceof HTMLElement) && cut(from) + cut(to) >= size;
+    };
+
+    if (cutsAll(top, bottom, height) || cutsAll(left, right, width)) return true;
+  }
+
+  if (!/absolute|fixed/.test(cs.position)) return false;
+  const rect = /^rect\((.*)\)/.exec(cs.clip);
+
+  if (rect) {
+    const [top, right, bottom, left] = rect[1].split(/,\s*/);
+    const edge = (v: string, auto: number) => (v === "auto" ? auto : px(v));
+
+    if (edge(bottom, Infinity) <= edge(top, 0) || edge(right, Infinity) <= edge(left, 0)) return true;
+  }
+
+  if (!(e instanceof HTMLElement) || isPicture(e) || cs.overflow.includes("visible")) return false;
+  const { width, height } = e.getBoundingClientRect();
+
+  return (
+    width <= 1 &&
+    height <= 1 &&
+    !paints(styleOf(cs, 0, 0, String)) &&
+    ![...e.querySelectorAll("*")].some((c) => getComputedStyle(c).position === "fixed")
+  );
+}
+
 const isVisible = (e: Element, cs: CSSStyleDeclaration) =>
   cs.display !== "none" &&
   cs.visibility !== "hidden" &&
   px(cs.opacity) > 0 &&
-  (e.getClientRects().length > 0 || cs.display === "contents" || cs.position === "absolute" || cs.position === "fixed");
+  (e.getClientRects().length > 0 ||
+    cs.display === "contents" ||
+    cs.position === "absolute" ||
+    cs.position === "fixed") &&
+  !clippedAway(e, cs);
 
 function isTextLeaf(e: Element): boolean {
   const layout = /flex|grid/.test(getComputedStyle(e).display);
@@ -359,12 +452,14 @@ function runsOf(e: Element, fontProbes: FontProbes): Run[] {
 
 function linesOf(e: Element): Box {
   const lines: DOMRect[] = [];
-  const texts = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+
+  const texts = document.createTreeWalker(e, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, (n) => {
+    if (!(n instanceof Element)) return NodeFilter.FILTER_ACCEPT;
+
+    return isVisible(n, getComputedStyle(n)) ? NodeFilter.FILTER_SKIP : NodeFilter.FILTER_REJECT;
+  });
 
   for (let t = texts.nextNode(); t; t = texts.nextNode()) {
-    const parent = t.parentElement;
-
-    if (!parent || !isVisible(parent, getComputedStyle(parent))) continue;
     const range = document.createRange();
     range.selectNodeContents(t);
     lines.push(...[...range.getClientRects()].filter((r) => r.width && r.height));
@@ -418,6 +513,62 @@ function textChild(t: Text, parent: Style, cs: CSSStyleDeclaration, fontProbes: 
   };
 }
 
+const FONT_PROPERTIES = [
+  "font-family",
+  "font-size",
+  "font-style",
+  "font-weight",
+  "font-stretch",
+  "font-kerning",
+  "font-feature-settings",
+  "font-variation-settings",
+  "font-variant-caps",
+  "font-variant-ligatures",
+  "font-variant-numeric",
+  "line-height",
+  "letter-spacing",
+  "word-spacing",
+  "text-transform",
+];
+
+function sizeOfText(text: string, cs: CSSStyleDeclaration, zoom: number, width?: number): [number, number] {
+  const mirror = document.body.appendChild(document.createElement("div"));
+  mirror.style.all = "initial";
+
+  for (const p of FONT_PROPERTIES) mirror.style.setProperty(p, cs.getPropertyValue(p));
+  Object.assign(mirror.style, {
+    position: "absolute",
+    visibility: "hidden",
+    display: "block",
+    whiteSpace: width === undefined ? "pre" : "pre-wrap",
+    overflowWrap: "break-word",
+    width: width === undefined ? "max-content" : `${width / zoom}px`,
+  });
+  mirror.textContent = text;
+  const rect = mirror.getBoundingClientRect();
+  mirror.remove();
+  const drawn = zoom / zoomOf(document.body);
+
+  return [rect.width * drawn, rect.height * drawn];
+}
+
+const FIELD_ALIGN = new Map([
+  ["center", 0.5],
+  ["-webkit-center", 0.5],
+  ["right", 1],
+  ["-webkit-right", 1],
+]);
+
+function fieldAlign(cs: CSSStyleDeclaration) {
+  const rtl = cs.direction === "rtl";
+
+  if (/^(start|justify)$/.test(cs.textAlign)) return rtl ? 1 : 0;
+
+  if (cs.textAlign === "end") return rtl ? 0 : 1;
+
+  return FIELD_ALIGN.get(cs.textAlign) ?? 0;
+}
+
 function measureFieldText(
   e: HTMLInputElement | HTMLTextAreaElement,
   box: Box,
@@ -434,34 +585,22 @@ function measureFieldText(
   const left = (px(cs.paddingLeft) + px(cs.borderLeftWidth)) * zoom;
   const right = (px(cs.paddingRight) + px(cs.borderRightWidth)) * zoom;
   const width = box[2] - left - right;
+  let content: Box;
 
-  let content: Box = [
-    round(box[0] + left),
-    round(box[1] + (box[3] - run.lineHeight) / 2),
-    round(width),
-    run.lineHeight,
-  ];
-
-  if (e instanceof HTMLTextAreaElement) {
-    const mirror = document.createElement("div");
-    Object.assign(mirror.style, {
-      position: "absolute",
-      visibility: "hidden",
-      whiteSpace: "pre-wrap",
-      width: `${width / zoom}px`,
-      font: runCs.font,
-      lineHeight: runCs.lineHeight,
-      letterSpacing: runCs.letterSpacing,
-    });
-    mirror.textContent = shown;
-    document.body.append(mirror);
-    const height = mirror.getBoundingClientRect().height * zoom;
-    mirror.remove();
+  if (e instanceof HTMLTextAreaElement)
     content = [
       round(box[0] + left),
       round(box[1] + (px(cs.paddingTop) + px(cs.borderTopWidth)) * zoom),
       round(width),
-      round(height),
+      round(sizeOfText(shown, runCs, zoom, width)[1]),
+    ];
+  else {
+    const drawn = Math.min(width, sizeOfText(shown, runCs, zoom)[0]);
+    content = [
+      round(box[0] + left + (width - drawn) * fieldAlign(runCs)),
+      round(box[1] + (box[3] - run.lineHeight) / 2),
+      round(drawn),
+      run.lineHeight,
     ];
   }
 
@@ -557,7 +696,7 @@ function inlineUse(target: SVGUseElement, source: SVGUseElement, depth = 0) {
   target.replaceWith(wrapper);
 }
 
-const settled = (e: HTMLElement, ready: string) =>
+const settled = (e: HTMLElement, ready: string, limit: number) =>
   new Promise<void>((resolve) => {
     const done = () => {
       clearTimeout(timer);
@@ -566,19 +705,64 @@ const settled = (e: HTMLElement, ready: string) =>
       resolve();
     };
 
-    const timer = setTimeout(done, 8000);
+    const timer = setTimeout(done, limit);
     e.addEventListener(ready, done, { once: true });
     e.addEventListener("error", done, { once: true });
   });
 
-async function waitForPageMedia() {
-  for (const img of document.images) img.loading = "eager";
-  await Promise.all([
-    ...[...document.images].flatMap((i) => (i.complete && i.naturalWidth ? [] : [settled(i, "load")])),
-    ...[...document.querySelectorAll("video")].flatMap((v) =>
-      v.autoplay && v.readyState < HTMLMediaElement.HAVE_CURRENT_DATA ? [settled(v, "loadeddata")] : [],
+const MEDIA_LIMIT_MS = 8000;
+const QUIET_MS = 500;
+const QUIET_LIMIT_MS = 5000;
+const waited = new Set<Element>();
+
+async function loadMedia(limit: number) {
+  const created = window.figdriverImages?.filter((i) => !i.complete) ?? [];
+  const images = [...document.images, ...created];
+
+  for (const img of images) img.loading = "eager";
+
+  const loading = [
+    ...images.flatMap((e) => (e.complete && e.currentSrc ? [] : [{ e, ready: "load" }])),
+    ...[...document.querySelectorAll("video")].flatMap((e) =>
+      e.autoplay && e.readyState < HTMLMediaElement.HAVE_CURRENT_DATA ? [{ e, ready: "loadeddata" }] : [],
     ),
-  ]);
+  ].filter(({ e }) => !waited.has(e));
+
+  for (const { e } of loading) waited.add(e);
+  await Promise.all(loading.map(({ e, ready }) => settled(e, ready, limit)));
+
+  return loading.length > 0;
+}
+
+const quietDom = (until: number) =>
+  new Promise<void>((done) => {
+    const finish = () => {
+      observer.disconnect();
+      clearTimeout(quiet);
+      clearTimeout(limit);
+      done();
+    };
+
+    const observer = new MutationObserver((records) => {
+      if (!records.some((r) => [...r.addedNodes].some((n) => n instanceof Element))) return;
+      clearTimeout(quiet);
+      quiet = setTimeout(finish, QUIET_MS);
+    });
+
+    let quiet = setTimeout(finish, QUIET_MS);
+    const limit = setTimeout(finish, until - performance.now());
+    observer.observe(document, { childList: true, subtree: true });
+  });
+
+async function waitForPageMedia() {
+  await loadMedia(MEDIA_LIMIT_MS);
+  const until = performance.now() + QUIET_LIMIT_MS;
+  const left = () => Math.max(0, until - performance.now());
+  const isFilled = (e: Element) => isPicture(e) || e.childElementCount > 0 || !!e.textContent?.trim();
+  const awaitsRoot = () => wantedRoot !== undefined && !rootsNamed(wantedRoot).some((e) => isDrawn(e) && isFilled(e));
+
+  do await quietDom(until);
+  while (((await loadMedia(left())) || awaitsRoot()) && left());
   await document.fonts.ready;
   scrollTo(0, 0);
 }
@@ -639,8 +823,8 @@ function collectThemes() {
   return themes;
 }
 
-const collectBgImages = (bgImage: string, assetName: (url: string) => string) =>
-  [...bgImage.matchAll(BG_URL)].map((m) => assetName(m[1]));
+const collectBgImages = (bgImage: string, assetName: (url: string, filter: string) => string, filter: string) =>
+  [...bgImage.matchAll(BG_URL)].map((m) => assetName(m[1], filter));
 
 type Raster = { blob: Blob; size: [number, number] };
 
@@ -703,8 +887,8 @@ const paused: Animation[] = [];
 const FROZEN = Symbol.for("figdriver.frozen");
 const holdResize = (e: Event) => e.stopImmediatePropagation();
 let frozen = false;
-let markRead = () => {};
-const read = new Promise<void>((done) => (markRead = done));
+let markRead: (problem?: string) => void = () => {};
+const read = new Promise<string | undefined>((done) => (markRead = done));
 let fetchAfterShot = () => {};
 const shot = new Promise<void>((done) => (fetchAfterShot = done));
 
@@ -743,10 +927,147 @@ function thawMotion() {
   for (const a of paused.splice(0)) a.play();
 }
 
+const wantedRoot = window.figdriverRoot;
+let clip: Box | undefined;
+
+function isDrawn(e: Element) {
+  const { width, height } = e.getBoundingClientRect();
+
+  if (!width || !height || !e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+
+  for (let at: Element | null = e; at; at = at.parentElement) if (clippedAway(at, getComputedStyle(at))) return false;
+
+  return true;
+}
+
+type Drawn = { element: Element; cutOff: boolean };
+
+async function drawn(candidates: Element[]) {
+  const elements = candidates.filter(
+    (e) => (e instanceof HTMLElement || (e instanceof SVGSVGElement && !e.ownerSVGElement)) && isDrawn(e),
+  );
+
+  if (!elements.length) return [];
+  const { scrollWidth, scrollHeight } = document.documentElement;
+  const right = Math.max(0, scrollWidth - innerWidth);
+  const bottom = Math.max(0, scrollHeight - innerHeight);
+
+  return new Promise<Drawn[]>((resolve) => {
+    const observer = new IntersectionObserver(
+      (entries) => {
+        observer.disconnect();
+        resolve(
+          entries.flatMap(({ target, intersectionRect: r, boundingClientRect: b }) =>
+            r.width > 0 && r.height > 0
+              ? [{ element: target, cutOff: r.width < b.width - 1 || r.height < b.height - 1 }]
+              : [],
+          ),
+        );
+      },
+      { rootMargin: `0px ${right}px ${bottom}px 0px` },
+    );
+
+    for (const element of elements) observer.observe(element);
+  });
+}
+
+function outlined(selector: string) {
+  const [, path, cut, slot] = /^(.*?)(…)?(?:\[data-slot=(".*")\])?$/.exec(selector) ?? [];
+
+  return (e: Element) => {
+    const own = selectorOf({ tag: e.tagName.toLowerCase(), cls: [...e.classList] });
+
+    return (
+      `${own}${cut ? "" : "."}`.startsWith(`${path}.`) &&
+      (!slot || JSON.stringify(e.getAttribute("data-slot")) === slot)
+    );
+  };
+}
+
+function rootsNamed(selector: string) {
+  try {
+    const found = [...document.querySelectorAll(selector)];
+
+    if (found.some(isDrawn)) return found;
+  } catch {}
+
+  return [...document.querySelectorAll("*")].filter(outlined(selector));
+}
+
+async function findRoot(selector: string): Promise<Drawn | { problem: string }> {
+  const selectorIn = (e: Element) => selectorOf({ tag: e.tagName.toLowerCase(), cls: [...e.classList] });
+
+  const found = await drawn(rootsNamed(selector));
+
+  if (found.length === 1) return found[0];
+  const named = `At ${innerWidth}×${innerHeight}, --root ${JSON.stringify(selector)}`;
+
+  if (!found.length)
+    return {
+      problem: `${named} matches no element that the page draws. Pass a CSS selector, or an element's selector as \`figdriver import outline\` prints it.`,
+    };
+  const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
+
+  const samples = found.map(({ element: e }) => {
+    const [x, y, w, h] = boxOf(e.getBoundingClientRect()).map(Math.round);
+    const text = e instanceof HTMLElement ? cut(e.innerText.trim().replace(/\s+/g, " "), 40) : "";
+
+    return `${cut(selectorIn(e), 80)} ${w}×${h} at ${x},${y}${text && ` ${JSON.stringify(text)}`}`;
+  });
+
+  return {
+    problem: `${named} matches ${found.length} elements. Narrow it to one of them: ${truncateList(samples, 5, "; ")}`,
+  };
+}
+
+function plainBody(child: El, [, , w, h]: Box, bg: string): El {
+  const plain = document.body.appendChild(document.createElement("div"));
+  plain.style.cssText = "all: initial !important; display: block !important";
+  const style = styleOf(getComputedStyle(plain), 0, 0, String);
+  plain.remove();
+  child.style = {
+    ...child.style,
+    margin: [0, 0, 0, 0],
+    position: child.style.position === "static" ? "static" : "relative",
+    transform: child.style.transform.startsWith("matrix(1, 0, 0, 1,") ? "none" : child.style.transform,
+  };
+
+  return {
+    kind: "frame",
+    tag: "body",
+    cls: [...document.body.classList],
+    box: [0, 0, w, h],
+    style: { ...style, bg },
+    children: [child],
+    pseudos: [],
+    bgImages: [],
+  };
+}
+
 async function capture(): Promise<Capture> {
   await waitForPageMedia();
   await holdAnimations();
   freezeMotion();
+  const found = wantedRoot === undefined ? { element: document.body, cutOff: false } : await findRoot(wantedRoot);
+
+  if ("problem" in found) {
+    markRead(found.problem);
+    throw new Error(found.problem);
+  }
+
+  const target = found.element;
+
+  if (wantedRoot !== undefined) {
+    const { x, y, width, height } = target.getBoundingClientRect();
+    origin = [x + scrollX, y + scrollY];
+    clip = [
+      Math.round(origin[0]),
+      Math.round(origin[1]),
+      Math.max(1, Math.round(width)),
+      Math.max(1, Math.round(height)),
+    ];
+  }
+
   const tokens = collectRootTokens();
   const themes = collectThemes();
   const sources = new Map<string, Source>();
@@ -769,18 +1090,24 @@ async function capture(): Promise<Capture> {
     return name;
   };
 
-  const assetName = (url: string) => nameOf(url, url, { url, read: () => imageOf(url) });
+  const assetName = (url: string, filter = "") =>
+    nameOf(filter ? `${url} ${filter}` : url, url, {
+      url,
+      read: async () => tinted(await imageOf(url), filter),
+    });
 
   const pictureOf = (e: HTMLImageElement | HTMLCanvasElement | HTMLVideoElement, selector: string) => {
-    if (e instanceof HTMLImageElement) return { image: assetName(e.currentSrc) };
+    const filter = colorFilterOf(e);
+
+    if (e instanceof HTMLImageElement) return { image: assetName(e.currentSrc, filter) };
     const tag = e.tagName.toLowerCase();
 
     const image =
       e instanceof HTMLVideoElement && e.readyState < HTMLMediaElement.HAVE_CURRENT_DATA && e.poster
-        ? assetName(e.poster)
+        ? assetName(e.poster, filter)
         : nameOf(e, tag, {
             url: selector,
-            read: () => stillOf(e),
+            read: async () => tinted(await stillOf(e), filter),
             retryWithMotion: e instanceof HTMLCanvasElement,
           });
 
@@ -794,7 +1121,7 @@ async function capture(): Promise<Capture> {
         url: e instanceof HTMLVideoElement ? e.currentSrc || selector : selector,
         async read() {
           try {
-            return await (e instanceof HTMLVideoElement ? videoOf(e) : clipOf(e));
+            return await (e instanceof HTMLVideoElement ? videoOf(e) : clipOf(e, filter));
           } catch (err) {
             throw new Error(`${messageOf(err)}, so its still frame stands in`);
           }
@@ -813,6 +1140,12 @@ async function capture(): Promise<Capture> {
   let recordNotes = true;
 
   const captureElement = (e: Element): El | undefined => {
+    const el = readElement(e);
+
+    return el?.style.filter && drawsOnlyImages(el) ? { ...el, style: withoutColorFilter(el.style) } : el;
+  };
+
+  const readElement = (e: Element): El | undefined => {
     if (e.tagName === "BR") return;
     const cs = getComputedStyle(e);
 
@@ -820,12 +1153,16 @@ async function capture(): Promise<Capture> {
     const zoom = zoomOf(e);
     const box = boxOf(e.getBoundingClientRect());
     const style = styleOf(cs, box[2], box[3], assetName, zoom);
+    const gridTemplate = cs.display.endsWith("grid") && e.computedStyleMap().get("grid-template-columns")?.toString();
+
+    if (gridTemplate && gridTemplate !== "none") style.gridTemplate = zoomed(gridTemplate, zoom);
 
     const base = {
       tag: e.tagName.toLowerCase(),
       cls: [...e.classList],
       box,
       style,
+      slot: e.getAttribute("data-slot") || undefined,
       label: e.getAttribute("aria-label") ?? e.getAttribute("alt") ?? undefined,
       size: /^matrix\([^,]+, (?!0,)/.test(cs.transform) ? sizeBeforeTransform(cs, zoom) : undefined,
     };
@@ -842,10 +1179,11 @@ async function capture(): Promise<Capture> {
         if (recordNotes && e.querySelector("mask text")) {
           const image = nameOf(e, "svg-mask", {
             url: selectorOf(base),
-            read: () => imageOf("data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg)),
+            read: async () =>
+              tinted(await imageOf("data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg)), colorFilterOf(e)),
           });
 
-          cutouts.set(vector, { ...base, kind: "image", image });
+          cutouts.set(vector, { ...base, style: withoutColorFilter(style), kind: "image", image });
         }
 
         return vector;
@@ -868,6 +1206,11 @@ async function capture(): Promise<Capture> {
     if (e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement) {
       return {
         ...base,
+        style: {
+          ...style,
+          display: style.display.startsWith("inline") ? "inline-block" : "block",
+          gridTemplate: undefined,
+        },
         kind: "frame",
         children: measureFieldText(e, box, style, cs, fontProbes),
         pseudos: [],
@@ -923,7 +1266,7 @@ async function capture(): Promise<Capture> {
             kind: "frame",
             children: [text],
             pseudos,
-            bgImages: collectBgImages(style.bgImage, assetName),
+            bgImages: collectBgImages(style.bgImage, assetName, colorFilterOf(e)),
           };
         }
       }
@@ -951,12 +1294,30 @@ async function capture(): Promise<Capture> {
 
     appendChildren(e, style, cs);
 
-    return { ...base, kind: "frame", children, pseudos, bgImages: collectBgImages(style.bgImage, assetName) };
+    return {
+      ...base,
+      kind: "frame",
+      children,
+      pseudos,
+      bgImages: collectBgImages(style.bgImage, assetName, colorFilterOf(e)),
+    };
   };
 
-  const root = captureElement(document.body)!;
+  const captureRoot = () => {
+    const el = captureElement(target)!;
+
+    if (!clip) return el;
+    const root = plainBody(el, clip, backdropOf(target.parentElement));
+    const cutout = cutouts.get(el);
+
+    if (cutout) cutouts.set(el, { ...cutout, style: withoutColorFilter(el.style) });
+
+    return root;
+  };
+
+  const root = captureRoot();
   recordNotes = false;
-  recordVars(root, Object.keys(tokens), () => captureElement(document.body)!);
+  recordVars(root, Object.keys(tokens), captureRoot);
   markRead();
   await shot;
   const { assets, bytes, skipped } = await fetchAssets(sources, true);
@@ -980,7 +1341,10 @@ async function capture(): Promise<Capture> {
 
   const snapshot = {
     url: location.href,
-    viewport: [innerWidth, document.documentElement.scrollHeight] satisfies [number, number],
+    viewport: (clip ? [clip[2], clip[3]] : [innerWidth, document.documentElement.scrollHeight]) satisfies [
+      number,
+      number,
+    ],
     tokens,
     root: withoutImages(root, (name) => !assets[name] && !clips.has(name)),
     assets,
@@ -992,6 +1356,11 @@ async function capture(): Promise<Capture> {
         `Pseudo-element text outside a line of text is dropped (make it inline, position it absolutely, or put the text in a real element instead): ${truncateList([...pseudoTextHosts], 8)}`,
       ]
     : [];
+
+  if (found.cutOff)
+    notes.push(
+      `Part of ${selectorOf({ tag: target.tagName.toLowerCase(), cls: [...target.classList] })} is cut off on the page, so the snapshot holds more than the reference image shows. Capture with a taller or wider --viewport, or capture the element that cuts it off.`,
+    );
 
   if (rasterized.length)
     notes.push(`SVG text masks captured as images to preserve the cutout lettering: ${truncateList(rasterized, 8)}`);
@@ -1205,24 +1574,45 @@ async function recorded(stream: MediaStream) {
   }
 }
 
-function backdropOf(e: Element) {
-  for (let at: Element | null = e; at; at = at.parentElement) {
-    const bg = getComputedStyle(at).backgroundColor;
+function backdropOf(e: Element | null) {
+  const layers: string[] = [];
 
-    if (!transparent(bg)) return bg;
+  for (let at = e; at; at = at.parentElement) {
+    const bg = getComputedStyle(at).backgroundColor;
+    const alpha = parseColor(bg)?.a ?? 1;
+
+    if (alpha > 0) layers.push(bg);
+
+    if (alpha < 1) continue;
+
+    if (layers.length === 1) return bg;
+    break;
   }
 
-  return "white";
+  if (!layers.length) return "rgb(255, 255, 255)";
+  const pixel = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d")!;
+
+  for (const color of ["white", ...layers.reverse()]) {
+    pixel.fillStyle = color;
+    pixel.fillRect(0, 0, 1, 1);
+  }
+
+  return `rgb(${[...pixel.getImageData(0, 0, 1, 1).data.subarray(0, 3)].join(", ")})`;
 }
 
-async function clipOf(c: HTMLCanvasElement): Promise<Raster | undefined> {
+async function clipOf(c: HTMLCanvasElement, filter: string): Promise<Raster | undefined> {
   const before = (await frameOf(c)).data;
   await new Promise((done) => setTimeout(done, 250));
-  const after = (await frameOf(c)).data;
+  let after = (await frameOf(c)).data;
+  const unchanged = () => before.length === after.length && before.every((v, i) => v === after[i]);
 
-  if (before.every((v, i) => v === after[i])) return;
+  if (unchanged()) {
+    after = (await frameOf(c)).data;
 
-  if (after.every((v, i) => i % 4 !== 3 || v === 255))
+    if (unchanged()) return;
+  }
+
+  if (!filter && after.every((v, i) => i % 4 !== 3 || v === 255))
     return { blob: await recorded(c.captureStream(30)), size: sizeOf(c) };
   const flat = Object.assign(document.createElement("canvas"), { width: c.width, height: c.height });
   const context = flat.getContext("2d")!;
@@ -1232,7 +1622,9 @@ async function clipOf(c: HTMLCanvasElement): Promise<Raster | undefined> {
   const draw = () => {
     if (!live) return;
     context.fillStyle = backdrop;
+    context.filter = "none";
     context.fillRect(0, 0, c.width, c.height);
+    context.filter = filter || "none";
     context.drawImage(c, 0, 0);
     raf(draw);
   };
@@ -1280,7 +1672,17 @@ async function videoOf(v: HTMLVideoElement): Promise<Raster | undefined> {
   return { blob: await recorded(v.captureStream()), size };
 }
 
-async function imageOf(url: string) {
+async function decoded(src: string) {
+  const img = new Image();
+
+  if (/^https?:/.test(src) && new URL(src).origin !== location.origin) img.crossOrigin = "anonymous";
+  img.src = src;
+  await img.decode();
+
+  return img;
+}
+
+async function imageOf(url: string): Promise<Raster> {
   const response = await fetch(url).catch(() => undefined);
 
   if (response && !response.ok) throw new Error(`HTTP ${response.status}`);
@@ -1288,14 +1690,11 @@ async function imageOf(url: string) {
   const local = blob ? URL.createObjectURL(blob) : url;
 
   try {
-    const img = new Image();
-
-    if (!blob && /^https?:/.test(url) && new URL(url).origin !== location.origin) img.crossOrigin = "anonymous";
-    img.src = local;
-    await img.decode();
+    const fetched = await decoded(local).catch(() => undefined);
+    const img = fetched ?? (await decoded(url));
     const size: [number, number] = [img.naturalWidth, img.naturalHeight];
 
-    if (blob && /^image\/(png|jpeg)$/.test(blob.type)) return { blob, size };
+    if (fetched && blob && /^image\/(png|jpeg)$/.test(blob.type)) return { blob, size };
 
     if (!size[0] || !size[1]) throw new Error("it has no intrinsic size to draw it at");
     const canvas = Object.assign(document.createElement("canvas"), { width: size[0], height: size[1] });
@@ -1307,9 +1706,22 @@ async function imageOf(url: string) {
   }
 }
 
+async function tinted(raster: Raster, filter: string): Promise<Raster> {
+  if (!filter) return raster;
+  const [width, height] = raster.size;
+  const canvas = Object.assign(document.createElement("canvas"), { width, height });
+  const context = canvas.getContext("2d")!;
+  const image = await createImageBitmap(raster.blob);
+  context.filter = filter;
+  context.drawImage(image, 0, 0);
+
+  return { blob: await pngOf(canvas), size: raster.size };
+}
+
 Object.assign(globalThis, {
   designCapture: capture(),
   designRead: read,
+  designClip: (): Box => clip ?? [0, 0, document.documentElement.scrollWidth, document.documentElement.scrollHeight],
   designShot: () => fetchAfterShot(),
   designClips: () => {
     thawMotion();

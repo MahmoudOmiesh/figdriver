@@ -15,6 +15,7 @@ import type {
   Layer,
   Outcome,
   OwnedAudit,
+  Preview,
   RawImageFormat,
   RunPage,
   SectionPlanEntry,
@@ -32,6 +33,7 @@ export type {
   FindQuery,
   Imported,
   ImportSummary,
+  Preview,
   RawImageFormat,
   RunPage,
   SectionPlanEntry,
@@ -43,7 +45,12 @@ export type FileRef = { name: string; key: string; url: string };
 export type PageRef = { name: string; id: string };
 
 /** A completed check that found problems. The command exits 1 with ok false. */
-export type CheckCode = "VERIFICATION_FAILED" | "PARITY_FAILED" | "AUDIT_FAILED" | "IMPORT_INCOMPLETE";
+export type CheckCode =
+  | "VERIFICATION_FAILED"
+  | "PARITY_FAILED"
+  | "AUDIT_FAILED"
+  | "IMPORT_INCOMPLETE"
+  | "PREVIEW_FAILED";
 
 type Common<Code extends CheckCode = never> = { warnings: string[]; files: string[] } & (
   | { ok: true; code?: never }
@@ -110,6 +117,8 @@ export type CaptureResult = Common & {
   command: "import capture";
   dir: string;
   source: string;
+  /** The `--root` element captured, as `import outline` names it, or null for the whole page. */
+  root: string | null;
   snapshot: string;
   viewport: [number, number];
   tokens: number;
@@ -120,6 +129,9 @@ export type CaptureResult = Common & {
   starter: string | null;
   viewports?: CapturedViewport[];
 };
+
+/** `ok` is false when the spec would make `import run` leave the build on a draft page. Each rule's `gaps` and `problems` say why. */
+export type PreviewResult = Common<"PREVIEW_FAILED"> & Preview & { command: "import preview"; dir: string };
 
 /**
  * `outcome` is "replace" when the build replaced its name's output on `page`; otherwise the build is on `draft`, `reason` says why,
@@ -369,5 +381,6 @@ export type Result =
   | InspectResult
   | FindResult
   | TokensResult
+  | PreviewResult
   | PluginResult
   | VersionResult;

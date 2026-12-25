@@ -22,6 +22,7 @@ const NOTHING: ImportSummary = {
   fallbackRules: [],
   fallbackReasons: [],
   unknownTextProperties: [],
+  textMismatches: [],
   dropped: [],
   lost: [],
   warnings: [],

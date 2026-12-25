@@ -1,17 +1,14 @@
 import { iconKey, isSimpleIcon } from "../src/core/foundations";
 import { textName } from "../src/core/naming";
+import { shortSelector } from "../src/core/preview";
 import { selectorOf, textOf, walk, type El, type Snapshot, type SvgEl } from "../src/core/snapshot";
 
 const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}…` : s);
 
-const signature = (el: El): string =>
-  el.kind === "frame"
-    ? `${selectorOf(el)}(${el.children.map(signature).join(",")})`
-    : el.kind === "text"
-      ? `text:${selectorOf(el)}`
-      : el.kind === "svg"
-        ? iconKey(el)
-        : selectorOf(el);
+const contentOf = (el: El) =>
+  el.kind === "frame" ? el.children.map(signature).join() : el.kind === "svg" ? iconKey(el) : "";
+
+const signature = (el: El): string => `${el.kind}:${selectorOf(el)}[${el.slot}](${contentOf(el)})`;
 
 const iconFragment = (el: SvgEl) => clip(iconKey(el).match(/ d="([^"]*)"/)?.[1] ?? iconKey(el), 28);
 
@@ -36,7 +33,7 @@ export function outline(snapshot: Snapshot, maxDepth = Infinity) {
   const visit = (el: El, depth: number, parent?: El) => {
     const pad = "  ".repeat(depth);
     lines.push(
-      `${pad}${el.kind === "text" && el.tag === "#text" ? "" : `${selectorOf(el)}  `}${Math.round(el.box[2])}×${Math.round(el.box[3])}  ${detail(el, parent)}`.trimEnd(),
+      `${pad}${el.kind === "text" && el.tag === "#text" ? "" : `${shortSelector(el)}  `}${Math.round(el.box[2])}×${Math.round(el.box[3])}  ${detail(el, parent)}`.trimEnd(),
     );
 
     if (el.kind !== "frame" || !el.children.length) return;

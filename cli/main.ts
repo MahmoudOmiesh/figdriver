@@ -21,6 +21,7 @@ import {
   runImportOutline,
   runImportParityCommand,
   runImportPlugin,
+  runImportPreview,
 } from "./commands/import";
 import { runEdit } from "./commands/layer";
 import { runFind, runInspect, runTree } from "./commands/read";
@@ -80,6 +81,7 @@ const OPTIONS = {
   "max-mismatch": { type: "string" },
   "max-local-mismatch": { type: "string" },
   embed: { type: "string" },
+  root: { type: "string" },
   "new-window": { type: "boolean" },
   help: { type: "boolean", short: "h" },
   version: { type: "boolean", short: "v" },
@@ -526,21 +528,23 @@ export const COMMANDS = {
   },
   import: {
     kind: "group",
-    summary: "Web-to-Figma rebuild pipeline (capture, outline, run, audit, parity, plugin)",
+    summary: "Web-to-Figma rebuild pipeline (capture, outline, preview, run, audit, parity, plugin)",
     details:
-      "Capture a web page or Figma Make embed, inspect its DOM outline, rebuild it into Figma, and verify parity.",
+      "Capture a web page or Figma Make embed, inspect its DOM outline, preview its components, rebuild it into Figma, and verify parity.",
     subcommands: {
       capture: {
         kind: "leaf",
-        args: `<dir> [url | file.html[#hash]] [--viewport 1440x900[,390x844...]] [--embed <node-id>] ${FILE} [--json]`,
+        args: `<dir> [url | file.html[#hash]] [--root <selector>] [--viewport 1440x900[,390x844...]] [--embed <node-id>] ${FILE} [--json]`,
         most: 2,
-        flags: ["viewport", "embed", "file", "json"],
+        flags: ["root", "viewport", "embed", "file", "json"],
         summary: "Capture a URL, HTML file, or Figma Make embed into <dir>/snapshot.json",
         details:
           "Renders a URL or local HTML file into <dir>/snapshot.json, assets, <dir>/ref/page.png, and a starter <dir>/index.ts. Runs headless when no debugging browser is up. " +
-          "Comma-separated --viewport sizes write the first to <dir> and extras to <dir>/<w>x<h>/. Omit the source to capture a Figma Make embed (--embed selects one CODE_INSTANCE).",
+          "Comma-separated --viewport sizes write the first to <dir> and extras to <dir>/<w>x<h>/. Omit the source to capture a Figma Make embed (--embed selects one CODE_INSTANCE). " +
+          "--root captures one element of the page, named by a CSS selector or as `import outline` prints it, with a reference image cropped to it. The starter spec makes components of the repeated elements that can be instances.",
         examples: [
           "figdriver import capture ./landing https://example.com",
+          "figdriver import capture ./dashboard https://example.com/app --root 'main .dashboard'",
           "figdriver import capture ./landing ./page.html --viewport 1440x900,390x844",
         ],
         run: ([dir, source], { flags, say }) => runImportCapture(dir, source, flags, say),
@@ -555,6 +559,17 @@ export const COMMANDS = {
           "Prints the captured snapshot in <dir>/snapshot.json as a compact tree of tags, classes, tokens, and distinct icon SVG fragments to write spec match rules against. Use text= for component text property names. Omit --depth to sample repeated content.",
         examples: ["figdriver import outline ./landing --depth 4"],
         run: async ([dir], { flags, say }) => runImportOutline(dir, flags, say),
+      },
+      preview: {
+        kind: "leaf",
+        args: "<dir> [--json]",
+        most: 1,
+        flags: ["json"],
+        summary: "Check a spec's components, variants and default labels without Figma",
+        details:
+          "Applies <dir>/index.ts to the captured page in a blank browser tab and lists each component's variants, instance counts and default text, the elements that cannot be instances and why, and repeated groups that no rule matches. Exits 1 when the spec would make `import run` leave the build on a draft page, such as when a rule matches an element that cannot be an instance.",
+        examples: ["figdriver import preview ./dashboard --json"],
+        run: ([dir], { say }) => runImportPreview(dir, say),
       },
       run: {
         kind: "leaf",

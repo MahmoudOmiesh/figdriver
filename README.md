@@ -5,7 +5,13 @@
 [![node](https://img.shields.io/node/v/figdriver)](https://nodejs.org)
 [![license](https://img.shields.io/npm/l/figdriver)](https://github.com/MahmoudOmiesh/figdriver/blob/main/LICENSE)
 
-Inspect, edit and verify Figma, FigJam and Slides files from a terminal or coding agent. You can also turn a web page into editable Figma layers.
+Turn a live web page into editable Figma components with a coding agent. You can also inspect, edit and verify Figma, FigJam and Slides files from the terminal.
+
+> Use figdriver to rebuild the dashboard at https://ui.shadcn.com/examples/dashboard as editable components in a new Figma draft. Leave out the site around it.
+
+[![Figma export of the shadcn/ui dashboard with four metric cards, a visitor chart and a document table](https://raw.githubusercontent.com/MahmoudOmiesh/figdriver/main/docs/shadcn-dashboard.png)](#rebuild-a-web-page-in-figma)
+
+In this [shadcn/ui example](https://ui.shadcn.com/examples/dashboard), all four metric cards are instances of one component. Changing its fill updated all four cards without moving any layers. The agent used a 1728 px browser width so the labels fit on one line. [Rebuild a page](#rebuild-a-web-page-in-figma) · [Example license](https://github.com/MahmoudOmiesh/figdriver/blob/main/docs/SHADCN-LICENSE)
 
 figdriver runs the Plugin API in a signed-in Chromium tab over the Chrome DevTools Protocol. You need Node.js 22.1+, a Chromium-based browser and edit access to the file. No API token, paid plan, MCP server or published plugin is required.
 
@@ -17,7 +23,7 @@ Install the [agent skill](https://github.com/MahmoudOmiesh/figdriver/blob/main/s
 npx skills add MahmoudOmiesh/figdriver
 ```
 
-Then give your agent the file URL and a specific change.
+Use the dashboard prompt above to start a new draft. To edit an existing file, give your agent the file URL and a specific change.
 
 > Use figdriver on <file URL>. On the Landing Page screen, change the Pro price from “$29/mo” to “$59/mo”. Keep the card linked to its component. Verify the rest of the page stayed unchanged and check the exported screen.
 
@@ -131,16 +137,27 @@ For visual review, add `--out <new-dir>` to `--verify`. It exports the smallest 
 
 ```bash
 npx figdriver import capture ./landing https://example.com
-npx figdriver import outline ./landing
-# define sections, components, variants, and icons in ./landing/index.ts
+npx figdriver import preview ./landing
 npx figdriver import run ./landing
 npx figdriver import audit ./landing
 npx figdriver import parity ./landing
 ```
 
-Run `import outline` to see repeated content and suggested property names. Run `npm install -D figdriver` for TypeScript spec types. For offline use, `import plugin ./landing` builds a plugin and prints the output paths.
+`import capture` writes `./landing/index.ts`, a spec that already makes components of the repeated elements it finds, with variants and default labels. `import run` accepts it unchanged. Edit it to rename components or change what they match. `import preview` lists the components, variants and labels the spec makes without opening Figma. It exits 1 if the spec would make `import run` leave the build on a draft page, and names each element that cannot be an instance and the reason.
 
-The importer uses the captured font family when available and falls back to Inter. Review warnings for missing fonts and media. A rerun replaces a clean, unedited build. Otherwise it leaves a draft for review. See the [import guide](https://github.com/MahmoudOmiesh/figdriver/blob/main/skills/figdriver/references/import.md) for responsive captures, components, themes, masks and media.
+Preview regenerates `assets.gen.ts` and runs the bundled spec in a blank browser tab. Only preview specs you trust.
+
+To capture one part of a page, pass `--root` with a CSS selector or a selector from `import outline`.
+
+```bash
+npx figdriver import capture ./dashboard https://example.com/app --root 'main .dashboard' --viewport 1728x1100
+```
+
+Capture records moving canvases as 5-second WebM clips. If Figma cannot add a video fill, the import keeps a still image.
+
+Run `npm install -D figdriver` for TypeScript spec types. For offline use, `import plugin ./landing` builds a plugin and prints the output paths.
+
+The importer uses the captured font family when available and falls back to Inter. Review warnings for missing fonts and media. `textMismatches` lists text that wraps differently from the page or sits more than 4 px away from its place in its section. A rerun replaces a clean, unedited build. Otherwise it leaves a draft for review. See the [import guide](https://github.com/MahmoudOmiesh/figdriver/blob/main/skills/figdriver/references/import.md) for responsive captures, components, themes, masks and media.
 
 ## Inspect large files and compare images
 

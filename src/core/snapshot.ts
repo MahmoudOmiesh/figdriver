@@ -59,6 +59,7 @@ function withoutMissing(e: El, missing: (name: string) => boolean): El {
       box: e.box,
       size: e.size,
       style: e.style,
+      slot: e.slot,
       label: e.label,
       vars: e.vars,
       kind: "frame",

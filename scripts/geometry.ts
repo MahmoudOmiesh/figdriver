@@ -33,7 +33,7 @@ for (const dir of dirs) {
 
         const how =
           c.mode === "GRID"
-            ? `cols ${c.cols.map((t) => `${Math.round(t.px)}${t.type === "FLEX" ? "fr" : ""}`).join(" ")}`
+            ? `cols ${c.cols.map((t) => `${Math.round(t.px)}${t.type === "FLEX" ? `=${t.fr}fr` : t.type === "HUG" ? "=hug" : ""}`).join(" ")}`
             : `gap ${c.gap} main ${c.main} cross ${c.cross}${c.wrap ? " wrap" : ""}`;
 
         const why = first

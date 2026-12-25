@@ -26,6 +26,19 @@ const derive = (
     familyIn,
   );
 
+test("an icon never takes a name figdriver 1.0 gave another icon of the page, so a rerun cannot swap them", () => {
+  const lucide = (path: string, name: string): SvgEl => ({ ...icon(path), cls: ["lucide", `lucide-${name}`] });
+
+  const root = block("body", [
+    block("div.flex", [icon("M1 1")]),
+    block("div", [icon("M2 2")]),
+    block("div.toolbar", [lucide("M3 3", "x"), icon("M4 4")]),
+  ]);
+
+  // 1.0 named these Flex, Icon, Toolbar and Toolbar 2.
+  expect([...derive(root).iconNames.values()]).toEqual(["Icon 2", "Icon", "X", "Toolbar 2"]);
+});
+
 const svg = (markup: string, px = 24): SvgEl => ({ ...icon("M0 0"), box: [0, 0, px, px], svg: markup });
 
 describe("colorTokens", () => {
@@ -121,6 +134,24 @@ describe("icons", () => {
       "Toolbar 2",
     ]);
     expect(Object.keys(derive(block("nav", [icon("M5 12h14")])).theme.icons)).toEqual(["Icon"]);
+  });
+
+  test("are named by the class that extends their library's class, whatever the library, leaving out size classes", () => {
+    const classed = (path: string, ...cls: string[]) => ({ ...icon(path), cls });
+
+    const root = block("nav.toolbar", [
+      classed("M1 1h2", "lucide", "lucide-arrow-right-icon", "lucide-arrow-right", "size-4"),
+      classed("M2 2h2", "tabler-icon", "tabler-icon-copy"),
+      classed("M3 3h2", "bi", "bi-x"),
+      classed("M4 4h2", "icon", "icon-sm"),
+    ]);
+
+    expect(Object.keys(derive(root).theme.icons)).toEqual(["Arrow Right", "Copy", "X", "Toolbar 4"]);
+    expect(Object.keys(derive(root, { icons: { "M2 2h2": "Duplicate" } }).theme.icons)).toContain("Duplicate");
+  });
+
+  test("never take a utility class of what holds them for a name", () => {
+    expect(Object.keys(derive(block("div.flex.items-center", [icon("M1 1h2")])).theme.icons)).toEqual(["Icon"]);
   });
 
   test("one drawing at two sizes or colors is one icon", () => {

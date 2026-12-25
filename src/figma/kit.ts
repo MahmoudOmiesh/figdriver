@@ -15,7 +15,7 @@ import {
   filled,
   iconKey,
   isSimpleIcon,
-  runKey,
+  mergeRuns,
   strokeWidth,
   svgColor,
   typeKey,
@@ -23,7 +23,7 @@ import {
   type Foundations,
   type PaintUse,
 } from "../core/foundations";
-import { isAbsolute, type Container } from "../core/layout";
+import { bordersOverlay, isAbsolute, type Container } from "../core/layout";
 import {
   messageOf,
   ownSize,
@@ -31,7 +31,6 @@ import {
   type Box,
   type El,
   type FrameEl,
-  type Run,
   type SvgEl,
   type TextEl,
 } from "../core/snapshot";
@@ -39,19 +38,6 @@ import type { ImportSpec } from "../core/spec";
 import { own, write } from "./owned";
 
 type Theme = Foundations["theme"];
-
-function mergeRuns(runs: Run[]) {
-  const out: Run[] = [];
-
-  for (const r of runs) {
-    const prev = out[out.length - 1];
-
-    if (prev && (runKey(prev) === runKey(r) || r.text === "\n")) prev.text += r.text;
-    else out.push({ ...r });
-  }
-
-  return out;
-}
 
 const covers = (a: El, b: El) =>
   a.box[0] <= b.box[0] &&
@@ -747,20 +733,20 @@ export function createKit(
     }
   }
 
-  function applyContainer(f: FrameNode | ComponentNode, c: Container) {
+  function applyContainer(f: FrameNode | ComponentNode, c: Container, el: FrameEl) {
     f.layoutMode = c.mode;
     [f.paddingTop, f.paddingRight, f.paddingBottom, f.paddingLeft] = c.pad;
     (["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"] as const).forEach((field, i) =>
       bindSpace(f, field, c.pad[i]),
     );
-    f.strokesIncludedInLayout = true;
+    f.strokesIncludedInLayout = !bordersOverlay(el);
 
     if (c.mode === "GRID") {
       f.layoutSizingHorizontal = f.layoutSizingVertical = "FIXED";
       f.gridColumnCount = c.cols.length;
       f.gridRowCount = c.rows.length;
       f.gridColumnSizes = c.cols.map((t) =>
-        t.type === "FIXED" ? { type: "FIXED", value: t.px } : { type: "FLEX", value: 1 },
+        t.type === "HUG" ? { type: "HUG" } : { type: t.type, value: t.type === "FLEX" ? t.fr : t.px },
       );
       f.gridRowSizes = c.rows.map((t) => ({ type: "FIXED", value: t.px }));
       f.gridRowGap = c.gap[0];
@@ -805,6 +791,7 @@ export function createKit(
     write(f, "artwork", "svg");
     f.resize(Math.max(el.box[2], 0.01), Math.max(el.box[3], 0.01));
     f.fills = [];
+    f.opacity = el.style.opacity;
 
     const bind = (paints: readonly Paint[], use: PaintUse) => {
       const bound = paints.map((p) =>

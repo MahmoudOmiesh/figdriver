@@ -7,18 +7,20 @@ import {
   linesCut,
   normalize,
   paintOrder,
+  textMismatch,
   type Layout,
   type Parent,
   type Place,
 } from "../core/layout";
 import { nameOf, textName } from "../core/naming";
 import type { Imported, ImportSummary } from "../core/protocol";
-import { counterpart, optionalIn, reuseGap } from "../core/reuse";
+import { counterpart, namedLayers, optionalIn, reuseGap, textDefaults, type TextDefault } from "../core/reuse";
 import {
   messageOf,
   ownSize,
   selectorOf,
   textOf,
+  truncateList,
   walk,
   type El,
   type FrameEl,
@@ -39,6 +41,8 @@ type Variant = { comp: ComponentNode; el: El; paths: Map<string, number[]> };
 type BuiltRule = { node: ComponentNode | ComponentSetNode; variants: Map<string, Variant> };
 
 type Scope = { root: El; component: boolean; library: boolean; paths: Map<string, number[]> };
+
+type Screen = { node: Built; el: El; paths: Map<string, number[]>; page: FrameNode; left: number };
 
 type Built = FrameNode | ComponentNode | InstanceNode | TextNode | RectangleNode;
 
@@ -87,9 +91,11 @@ function size(node: FrameNode | ComponentNode | InstanceNode | RectangleNode, el
     node.resize(w === "FIXED" ? width : node.width, h === "FIXED" ? height : node.height);
 }
 
+const WRAP_SLACK = 1.05;
+
 function fitWrappedText(node: TextNode, el: TextEl) {
   const [, , width, height] = el.box;
-  let high = Math.floor(el.wrapWidth ?? 0);
+  let high = Math.floor(el.wrapWidth ?? width * WRAP_SLACK);
 
   if (high <= width || node.height <= height + 1) return;
   let low = width;
@@ -215,6 +221,7 @@ function layoutComponentsPage(parent: BaseNode & ChildrenMixin, groups: Record<s
 
 function exposeProperties(
   rule: ComponentRule,
+  rules: ReturnType<typeof assignRules>,
   owner: ComponentNode | ComponentSetNode,
   comps: ComponentNode[],
   iconComps: Map<string, ComponentNode>,
@@ -222,21 +229,20 @@ function exposeProperties(
   unknownTextProperties: string[],
   elOf: (n: SceneNode) => { el: El; parent?: El } | undefined,
 ) {
-  const text = rule.text ?? {};
+  const named = [...rules.mains.get(rule)!.values()].flatMap((main) => namedLayers(main, rules));
+  const names = new Map<El, string>(named.map((l) => [l.el, l.name]));
+  const defaults = new Map<El, TextDefault>([...textDefaults(rule, rules).values()].flat().map((t) => [t.el, t]));
   const keys = new Map<string, string>();
   const preferredValues = [...iconComps.values()].map((c) => ({ type: "COMPONENT" as const, key: c.key }));
 
   const layers = comps.flatMap((comp) => {
-    const out: { n: SceneNode; name: string; id: string }[] = [];
-    const seen = new Map<string, number>();
+    const out: { n: SceneNode; el: El; name: string }[] = [];
 
     const visit = (n: SceneNode) => {
-      if (n.type === "TEXT" || iconOf.has(n.id)) {
-        const count = (seen.get(n.name) ?? 0) + 1;
-        seen.set(n.name, count);
-        const name = count > 1 ? `${n.name} ${count}` : n.name;
-        out.push({ n, name, id: `${n.type}:${name}` });
-      }
+      const el = n.type === "TEXT" || iconOf.has(n.id) ? elOf(n)?.el : undefined;
+      const name = el && names.get(el);
+
+      if (el && name) out.push({ n, el, name });
 
       if (n.type !== "INSTANCE" && "children" in n) n.children.forEach(visit);
     };
@@ -248,19 +254,24 @@ function exposeProperties(
 
   const iconsAt = new Map<string, Set<string>>();
 
-  for (const { n, id } of layers) {
+  for (const { n, name } of layers) {
     const icon = iconOf.get(n.id);
 
-    if (icon) iconsAt.set(id, (iconsAt.get(id) ?? new Set()).add(icon.id));
+    if (icon) iconsAt.set(name, (iconsAt.get(name) ?? new Set()).add(icon.id));
   }
 
-  for (const { n, name, id } of layers) {
+  for (const { n, el, name } of layers) {
     if (n.type === "TEXT") {
-      if (n.getStyledTextSegments(["fills", "textStyleId", "textDecoration"]).length > 1) continue;
-      const key = keys.get(id) ?? owner.addComponentProperty(name, "TEXT", text[name] ?? n.characters);
+      const text = defaults.get(el);
+
+      if (!text) continue;
+      const id = `TEXT:${text.property}`;
+      const key = keys.get(id) ?? owner.addComponentProperty(text.property, "TEXT", text.text);
       n.componentPropertyReferences = { characters: key };
       keys.set(id, key);
-    } else if (iconsAt.get(id)!.size === 1) {
+    } else if (iconsAt.get(name)!.size === 1) {
+      const id = `ICON:${name}`;
+
       const key =
         keys.get(id) ?? owner.addComponentProperty(name, "INSTANCE_SWAP", iconOf.get(n.id)!.id, { preferredValues });
 
@@ -271,9 +282,9 @@ function exposeProperties(
 
   exposeBooleans(rule, owner, comps, elOf);
 
-  const textLayers = new Set(layers.flatMap((l) => (l.n.type === "TEXT" ? [l.name] : [])));
+  const textLayers = new Set(named.flatMap((l) => (l.el.kind === "text" ? [l.name] : [])));
 
-  for (const name of Object.keys(text)) {
+  for (const name of Object.keys(rule.text ?? {})) {
     if (!textLayers.has(name))
       unknownTextProperties.push(
         `${rule.name} has no text layer "${name}". Its text layers: ${[...textLayers].join(", ")}`,
@@ -483,6 +494,7 @@ function buildImportSummary(
   reached: Set<El>,
   fallbacks: { rule: string; reason: string }[],
   unknownTextProperties: string[],
+  textMismatches: string[],
   warnings: Set<string>,
 ): ImportSummary {
   const all = ours.flatMap((s) => s.findAll(() => true));
@@ -500,6 +512,7 @@ function buildImportSummary(
     fallbackRules: [...new Set(fallbacks.map((f) => f.rule))],
     fallbackReasons: [...new Set(fallbacks.map((f) => `${f.rule}: ${f.reason}`))],
     unknownTextProperties,
+    textMismatches,
     dropped: dropped.sections,
     lost: dropped.elements,
     warnings: [...warnings, ...dropped.sections, ...dropped.elements],
@@ -602,6 +615,7 @@ async function importInto(
     inst.name = "Icon";
     inst.resize(el.box[2], el.box[3]);
     kit.tintIcon(inst, el);
+    inst.opacity = el.style.opacity;
     iconOf.set(inst.id, comp);
 
     return inst;
@@ -631,7 +645,7 @@ async function importInto(
     await kit.applyBox(f, el);
     f.clipsContent = /hidden|clip|auto|scroll/.test(el.style.overflow);
     const container = layout.container!;
-    kit.applyContainer(f, container);
+    kit.applyContainer(f, container, el);
     size(f, el, "FIXED", "FIXED");
     const self: Parent = { el, container, flow: layout.flow, w: layout.place.w, h: layout.place.h };
     const nodes: SceneNode[] = [];
@@ -747,10 +761,10 @@ async function importInto(
       const v = [...variants.values()].find((x) => x.paths.has(n.id));
       const path = v?.paths.get(n.id);
 
-      return v && path?.length ? { el: at(v.el, path), parent: at(v.el, path.slice(0, -1)) } : undefined;
+      return v && path && { el: at(v.el, path), parent: path.length ? at(v.el, path.slice(0, -1)) : undefined };
     };
 
-    if (library) exposeProperties(rule, node, comps, kit.iconComps, iconOf, unknownTextProperties, elOf);
+    if (library) exposeProperties(rule, rules, node, comps, kit.iconComps, iconOf, unknownTextProperties, elOf);
     else exposeBooleans(rule, node, comps, elOf);
 
     return { node, variants };
@@ -816,6 +830,8 @@ async function importInto(
 
       if (swap || svgColor(s) !== svgColor(w) || strokeWidth(s) !== strokeWidth(w) || varsKey(s) !== varsKey(w))
         kit.tintIcon(n, w);
+
+      if (s.style.opacity !== w.style.opacity) n.opacity = w.style.opacity;
 
       return;
     }
@@ -895,6 +911,61 @@ async function importInto(
     return inst;
   }
 
+  async function checkTexts(screens: Screen[]) {
+    const out: string[] = [];
+
+    for (const { node, el, paths, page, left } of screens) {
+      const pageX = page.absoluteTransform[0][2];
+      const top = node.absoluteTransform[1][2];
+
+      const instance = async (inst: InstanceNode, want: El) => {
+        const a = assignments.get(want);
+
+        if (!a) return;
+        const v = await variantOf(a);
+
+        for (const c of inst.children) await visit(c, v.el, want, v.paths, optionalIn(a.rule));
+      };
+
+      const visit = async (
+        n: SceneNode,
+        main: El,
+        want: El,
+        paths: Map<string, number[]>,
+        optional: ReturnType<typeof optionalIn>,
+      ): Promise<void> => {
+        if (!n.visible) return;
+
+        if (n.type !== "TEXT" && n.type !== "INSTANCE") {
+          if ("children" in n) for (const c of n.children) await visit(c, main, want, paths, optional);
+
+          return;
+        }
+
+        const path = paths.get(mainIdOf(n.id));
+        const w = path && counterpart(main, want, path, optional);
+
+        if (n.type === "INSTANCE") return w && instance(n, w);
+        const rotated = Math.abs(n.absoluteTransform[1][0]) > 0.001;
+
+        if (w?.kind !== "text" || rotated || n.textTruncation === "ENDING") return;
+        const holder = path?.length ? counterpart(main, want, path.slice(0, -1), optional) : undefined;
+
+        if (holder?.tag.startsWith("::")) return;
+        const ink = n.absoluteRenderBounds;
+        const middle = n.absoluteTransform[1][2] + n.height / 2 - top - (w.content[1] + w.content[3] / 2 - el.box[1]);
+        const problem = ink && textMismatch(w, [ink.x - pageX, ink.y, ink.width, ink.height], left, middle);
+
+        if (problem) out.push(`"${textOf(w).replace(/\s+/g, " ").slice(0, 40)}" ${problem}`);
+      };
+
+      if (node.type === "INSTANCE") await instance(node, el);
+      else await visit(node, el, el, paths, () => false);
+    }
+
+    return out;
+  }
+
   const sectionEls: { el: El; rule: ComponentRule }[] = [];
   walk(root, (el) => {
     const a = assignments.get(el);
@@ -908,7 +979,9 @@ async function importInto(
   kit.fitInlineWords();
   const background = resolvePageBackground(root, spec.snapshot.viewport, kit);
 
-  const frameOf = async (name: string, els: typeof sectionEls, width: number) => {
+  const drawn: Screen[] = [];
+
+  const frameOf = async (name: string, els: typeof sectionEls, left: number, width: number) => {
     const page = tag(figma.createFrame());
     page.name = name;
     page.layoutMode = "VERTICAL";
@@ -918,13 +991,16 @@ async function importInto(
     const ordered = [...els.filter(({ el }) => !isAbsolute(el)), ...els.filter(({ el }) => isAbsolute(el))];
 
     for (const { el } of ordered) {
+      const paths = new Map<string, number[]>();
+
       const node = await instanceNode(el, assignments.get(el)!, undefined, [], {
         root: el,
         component: false,
         library: false,
-        paths: new Map(),
+        paths,
       });
 
+      drawn.push({ node, el, paths, page, left });
       write(node, "box", JSON.stringify(el.box));
       const under = kit.backdropOf(el) ?? background.find((p): p is SolidPaint => p.type === "SOLID");
 
@@ -961,8 +1037,10 @@ async function importInto(
 
   const pages: FrameNode[] = [];
 
-  if (!spec.screens) pages.push(await frameOf("Landing Page", sectionEls, spec.snapshot.viewport[0]));
-  else for (const s of sectionEls) pages.push(await frameOf(s.rule.name.slice("Section/".length), [s], s.el.box[2]));
+  if (!spec.screens) pages.push(await frameOf("Landing Page", sectionEls, root.box[0], spec.snapshot.viewport[0]));
+  else
+    for (const s of sectionEls)
+      pages.push(await frameOf(s.rule.name.slice("Section/".length), [s], s.el.box[0], s.el.box[2]));
 
   if (spec.slides) await slidesOf(sectionEls);
 
@@ -989,10 +1067,17 @@ async function importInto(
 
   const { ours, source } = arrangeCanvas(spec, kit, pages, sectionEls, libraryRules, resolved, others, kept, warnings);
 
+  const textMismatches = await checkTexts(drawn);
+
+  if (textMismatches.length)
+    warnings.add(
+      `${textMismatches.length} text layer${textMismatches.length > 1 ? "s differ" : " differs"} from the page: ${truncateList(textMismatches, 5, "; ")}.`,
+    );
+
   if (spec.links) await linkScreens(spec.name, spec.links, pages, sectionRules, resolved);
 
   return {
-    summary: buildImportSummary(kit, ours, root, reached, fallbacks, unknownTextProperties, warnings),
+    summary: buildImportSummary(kit, ours, root, reached, fallbacks, unknownTextProperties, textMismatches, warnings),
     source,
   };
 }

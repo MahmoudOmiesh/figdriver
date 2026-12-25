@@ -9,7 +9,7 @@ Run `npx figdriver` (or `pnpm exec`, `yarn`, `bunx`). Use `npx figdriver <comman
 
 ## Connect
 
-1. Run `npx figdriver browser open "<file URL>"` with the full URL, including `https://`. Ask the user to sign in if prompted. Keep the window visible, since Figma returns 403 to headless browsers and Chromium throttles hidden tabs.
+1. Run `npx figdriver browser open "<file URL>"` with the full URL, including `https://`. Ask the user to sign in if prompted. Keep the window visible, since Figma returns 403 to headless browsers and Chromium throttles hidden tabs. For a new draft, open `https://www.figma.com/design/new` with `--new-window` and run `browser tabs` until the new file's key appears.
 2. Run `export FIGDRIVER_FILE="<file URL>"` or pass `--file` to each command. Use layer URLs from the same file.
 3. Run `npx figdriver doctor --json`. Ready when `ok` is `true`, `warnings` is empty, and `capabilities.write` is `true`. Ask the user before editing if `users` is non-empty. Pass `--wait` if `writing` is non-null.
 
@@ -68,7 +68,12 @@ Use `audit --ruleset authored` for page and navigation issues. With a reference 
 
 ## Rebuild a web page or Make embed
 
-Follow [the import guide](references/import.md). Run `import run`, `import audit` and `import parity`. Open the screen exports and the comparison PNGs listed by this run. Check every button label. Without thresholds, a successful parity command only confirms the comparison ran.
+A URL and a Figma file are enough. Do not ask the user for a spec, a selector or a snapshot. Follow [the import guide](references/import.md).
+
+1. If the user wants one part of the page, capture the page, find that part in `import outline`, and capture it again into a new folder with `--root`.
+2. Run `import preview`. If elements that a person would edit together, such as metric cards, cannot share a component, capture again with a wider `--viewport`. Rename components in the starter `index.ts` after what they show, such as `Metric Card`, and preview again.
+3. Run `import run`, `import audit` and `import parity`.
+4. Open the screen exports and the comparison PNGs listed by this run. Check every button label and read `built.textMismatches`. Without thresholds, a successful parity command only confirms the comparison ran.
 
 ## Guardrails
 
