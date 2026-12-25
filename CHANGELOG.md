@@ -15,6 +15,7 @@
 
 ### Closer imports
 
+- Capture checks another frame before treating a canvas as static. A looping animation could previously lose its video when two samples landed on the same frame.
 - Capture always reads the light color scheme, since the page's `:root` tokens hold the light values. Before, a debugging browser set to dark gave colors the wrong tokens.
 - Capture waits up to 5 seconds for late images and content, leaves out visually hidden elements, and draws CSS color filters into images. With several viewports, capture reads every page before it writes a file.
 - Images import from pages whose content security policy blocks `blob:` URLs. Before, capture left them all out.

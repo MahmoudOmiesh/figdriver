@@ -153,6 +153,8 @@ To capture one part of a page, pass `--root` with a CSS selector or a selector f
 npx figdriver import capture ./dashboard https://example.com/app --root 'main .dashboard' --viewport 1728x1100
 ```
 
+Capture records moving canvases as 5-second WebM clips. If Figma cannot add a video fill, the import keeps a still image.
+
 Run `npm install -D figdriver` for TypeScript spec types. For offline use, `import plugin ./landing` builds a plugin and prints the output paths.
 
 The importer uses the captured font family when available and falls back to Inter. Review warnings for missing fonts and media. `textMismatches` lists text that wraps differently from the page or sits more than 4 px away from its place in its section. A rerun replaces a clean, unedited build. Otherwise it leaves a draft for review. See the [import guide](https://github.com/MahmoudOmiesh/figdriver/blob/main/skills/figdriver/references/import.md) for responsive captures, components, themes, masks and media.

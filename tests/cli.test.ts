@@ -1001,12 +1001,12 @@ describe("CLI contract", () => {
 
     const rm = document.getElementById("rm-canvas").getContext("2d");
     const mq = matchMedia("(prefers-reduced-motion: reduce)");
-    let x = 0;
+    let frame = 0;
     function loop3() {
       if (!mq.matches) {
         rm.clearRect(0, 0, 120, 80);
         rm.fillStyle = "#f43f5e";
-        rm.fillRect((x += 2) % 100, 20, 20, 40);
+        rm.fillRect((frame++ % 16) * 6, 20, 20, 40);
       }
       requestAnimationFrame(loop3);
     }
@@ -1028,7 +1028,6 @@ describe("CLI contract", () => {
 
       expect(parsed.ok).toBe(true);
       expect(parsed.images).toHaveLength(3);
-      expect(parsed.videos).toHaveLength(2);
       expect(parsed.skippedImages).toEqual([]);
 
       const snapshot: {
@@ -1045,6 +1044,7 @@ describe("CLI contract", () => {
         ["div", "text", false, false],
         ["div", "frame", false, false],
       ]);
+      expect(parsed.videos).toHaveLength(2);
       expect(snapshot.root.children[4].children?.map((c) => c.kind)).toEqual(["svg"]);
       expect(Object.keys(snapshot.assets)).toHaveLength(5);
     } finally {

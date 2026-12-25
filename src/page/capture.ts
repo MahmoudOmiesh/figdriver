@@ -1603,9 +1603,14 @@ function backdropOf(e: Element | null) {
 async function clipOf(c: HTMLCanvasElement, filter: string): Promise<Raster | undefined> {
   const before = (await frameOf(c)).data;
   await new Promise((done) => setTimeout(done, 250));
-  const after = (await frameOf(c)).data;
+  let after = (await frameOf(c)).data;
+  const unchanged = () => before.length === after.length && before.every((v, i) => v === after[i]);
 
-  if (before.every((v, i) => v === after[i])) return;
+  if (unchanged()) {
+    after = (await frameOf(c)).data;
+
+    if (unchanged()) return;
+  }
 
   if (!filter && after.every((v, i) => i % 4 !== 3 || v === 255))
     return { blob: await recorded(c.captureStream(30)), size: sizeOf(c) };
