@@ -66,7 +66,7 @@ export function starter(name: string, snapshot: Snapshot) {
   const helpers = [
     ...(children.length
       ? [
-          `const section = (match: Match): Match => (el, parent) => parent?.tag === ${JSON.stringify(root.tag)} && match(el, parent);`,
+          "const section = (match: Match): Match => (el, parent) => parent?.tag === snapshot.root.tag && match(el, parent);",
         ]
       : []),
     ...(sections.includes("section(at(")
