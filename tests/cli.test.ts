@@ -529,13 +529,12 @@ describe("CLI contract", () => {
       const { stdout, status } = figdriver("import", "plugin", dir, "--json");
       expect(status).toBe(0);
       expect(JSON.parse(stdout)).toMatchObject({ command: "import plugin", ok: true });
-      expect(figdriver("import", "plugin", dir).stdout).toContain(join(dir, "out", "plugin", "manifest.json"));
       expect(readFileSync(join(dir, "out", `${basename(dir)}.js`), "utf8")).toContain("spec ran");
       expect(existsSync(join(dir, "out", "design.json"))).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 
   test("refuses a non-figdriver server on the debugging port", async () => {
     const server = Bun.serve({
@@ -1364,13 +1363,16 @@ describe("Grouped CLI flags", () => {
           join(dir, "index.ts"),
           `import { importDesign } from "figdriver";\nimportDesign(${spec} as never);\n`,
         );
-        expect(figdriver("import", "plugin", dir, "--json").status).toBe(0);
-        const manifest = JSON.parse(readFileSync(join(dir, "out", "plugin", "manifest.json"), "utf8"));
+        const { stdout, status } = figdriver("import", "plugin", dir);
+        expect(status).toBe(0);
+        const path = join(dir, "out", "plugin", "manifest.json");
+        expect(stdout).toContain(path);
+        const manifest = JSON.parse(readFileSync(path, "utf8"));
         expect(manifest.editorType).toEqual(expected);
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
-    });
+    }, 30_000);
   }
 });
 

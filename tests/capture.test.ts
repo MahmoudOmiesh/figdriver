@@ -117,7 +117,7 @@ describe("import capture --root", () => {
   <div class="off" style="display: none">Off</div>
   <div class="wide-only">Wide</div><style>@media (max-width: 500px) { .wide-only { display: none } }</style>`;
 
-  test.concurrent("holds one element at 0,0 over its real backdrop, with a matching reference, at every viewport", async () => {
+  test("holds one element at 0,0 over its real backdrop, with a matching reference, at every viewport", async () => {
     const { out, stdout, missing } = await run(
       "panel",
       page("panel", PANEL),
@@ -169,7 +169,7 @@ describe("import capture --root", () => {
     expect(word.kind === "text" && Math.abs(word.content[0] + word.content[2] - right)).toBeLessThan(2);
   }, 30_000);
 
-  test.concurrent("takes a selector as import outline prints it, with a slot and classes cut short", async () => {
+  test("takes a selector as import outline prints it, with a slot and classes cut short", async () => {
     const first = "panel".repeat(12);
     const html = `<div style="height: 1800px"></div><main class="${first} wide" data-slot="dashboard">Mine</main><main class="${first}-2 wide" data-slot="dashboard">Other</main>`;
     const whole = await run("whole", page("whole", html));
@@ -182,7 +182,7 @@ describe("import capture --root", () => {
     expect(opened(out).all.flatMap((el) => (el.kind === "text" ? [textOf(el)] : []))).toEqual(["Mine"]);
   }, 30_000);
 
-  test.concurrent("a selector the outline cut short leaves out an element with only the classes it shows", async () => {
+  test("a selector the outline cut short leaves out an element with only the classes it shows", async () => {
     const shown = "panel".repeat(12);
     const html = page("shorter", `<div class="${shown}">Short</div><div class="${shown} wide">Long</div>`);
     const { stdout, missing } = await run("shorter", html, "--root", `div.${shown}…`);
@@ -191,7 +191,7 @@ describe("import capture --root", () => {
     expect(JSON.parse(stdout)).toMatchObject({ ok: true, root: `div.${shown}…` });
   }, 30_000);
 
-  test.concurrent("waits for an element that the page fills in after it loads", async () => {
+  test("waits for an element that the page fills in after it loads", async () => {
     const html = page(
       "filled",
       `<div id="app" style="min-height: 300px"></div><script>setTimeout(() => { app.innerHTML = "<p>Ready</p>"; }, 4000)</script>`,
@@ -203,7 +203,7 @@ describe("import capture --root", () => {
     expect(opened(out).all.flatMap((el) => (el.kind === "text" ? [textOf(el)] : []))).toEqual(["Ready"]);
   }, 30_000);
 
-  test.concurrent("warns when what holds the element cuts it off, since its reference shows only the drawn part", async () => {
+  test("warns when what holds the element cuts it off, since its reference shows only the drawn part", async () => {
     const html = page(
       "scrolled",
       `<div style="height: 100px; overflow: auto"><main style="height: 300px; background: red">Main</main></div>`,
@@ -220,7 +220,7 @@ describe("import capture --root", () => {
     expect(JSON.parse(box.stdout).warnings).not.toContainEqual(cutOff);
   }, 30_000);
 
-  test.concurrent("keeps the lettering an SVG's text mask cuts out when the SVG is the element", async () => {
+  test("keeps the lettering an SVG's text mask cuts out when the SVG is the element", async () => {
     const svg = `<svg width="200" height="80" style="margin: 9px"><mask id="m"><rect width="200" height="80" fill="white"/><text x="20" y="50" font-size="40">CUT</text></mask><rect width="200" height="80" fill="red" mask="url(#m)"/></svg>`;
     const { out, missing } = await run("mask", page("mask", svg), "--root", "svg");
 
@@ -232,36 +232,28 @@ describe("import capture --root", () => {
     });
   }, 30_000);
 
-  test.concurrent("refuses a selector that names no drawn element, or several, before it writes anything", async () => {
-    const html = page("refused", PANEL);
+  const clipped = `<div style="width: 100px; height: 50px; overflow: hidden"><p style="height: 400px"></p><p class="cut">Cut</p></div>
+    <div style="height: 100px; clip-path: inset(0 0 80% 0)"><div class="cut" style="position: relative; top: 60px">Hidden</div></div>
+    <div class="cut" style="position: absolute; left: -1000px; width: 40px">Outside</div>`;
 
-    const cut = page(
-      "cut",
-      `<div style="width: 100px; height: 50px; overflow: hidden"><p style="height: 400px"></p><p class="cut">Cut</p></div>
-      <div style="height: 100px; clip-path: inset(0 0 80% 0)"><div class="cut" style="position: relative; top: 60px">Hidden</div></div>
-      <div class="cut" style="position: absolute; left: -1000px; width: 40px">Outside</div>`,
-    );
+  test.each([
+    ["clipped", clipped, ".cut", /matches no element/, []],
+    ["invisible", PANEL, ".off", /matches no element/, []],
+    ["multiple", PANEL, ".item", /2 elements.*1380×20 .*"First card".*"Second card"/, []],
+    ["narrow", PANEL, ".wide-only", /400×600.*matches no element/, ["--viewport", "800x600,400x600"]],
+  ])(
+    "rejects %s root matches before writing anything",
+    async (name, html, selector, message, flags) => {
+      const { out, stdout, missing } = await run(name, page(name, html), "--root", selector, ...flags);
 
-    const [clipped, none, several, narrow] = await Promise.all([
-      run("clipped", cut, "--root", ".cut"),
-      run("none", html, "--root", ".off"),
-      run("several", html, "--root", ".item"),
-      run("narrow", html, "--root", ".wide-only", "--viewport", "800x600,400x600"),
-    ]);
-
-    if (none.missing) return;
-
-    for (const { out, stdout } of [clipped, none, several, narrow]) {
-      expect(JSON.parse(stdout)).toMatchObject({ ok: false, code: "INVALID_ARGUMENT" });
+      if (missing) return;
+      const result: ErrorResult = JSON.parse(stdout);
+      expect(result).toMatchObject({ ok: false, code: "INVALID_ARGUMENT" });
+      expect(result.error).toMatch(message);
       expect(existsSync(out)).toBe(false);
-    }
-
-    expect(JSON.parse(clipped.stdout).error).toContain("matches no element");
-    const { error }: ErrorResult = JSON.parse(several.stdout);
-    expect(error).toContain("2 elements");
-    expect(error).toMatch(/1380×20 .*"First card".*"Second card"/);
-    expect(JSON.parse(narrow.stdout).error).toContain("400×600");
-  }, 30_000);
+    },
+    30_000,
+  );
 });
 
 test("waits for content that arrives after load, and gives up on a page that never settles", async () => {
