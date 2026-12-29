@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 1.1.1
+
+- The figdriver skill now guides agents through designing a screen from scratch with variables, text styles and reusable components, then reviewing the exported screenshot.
+- `import run` waits until every new image can be drawn before it exports the screens. Before, the exports left out images that Figma was still loading, and the run still reported success. It names any image that draws nothing.
+- The command reference moved from the README to [docs/commands.md](docs/commands.md).
+
 ## 1.1.0
 
 ### Rebuild a page from its URL
@@ -33,7 +39,7 @@
 
 ## 1.0.0
 
-1.0 commits to a stable CLI, `--json` results and error codes. See [Stability](https://github.com/MahmoudOmiesh/figdriver#stability). On eight held-out tasks with a new fixture and wording, GPT-6 Luna and Claude Haiku 5.5 left an exact final page on candidate `b82b9c0`, and GPT-6.1 Terra and Claude Sonnet 5.5 did on an earlier 1.0 candidate.
+1.0 commits to a stable CLI, `--json` results and error codes. See [Stability](https://github.com/MahmoudOmiesh/figdriver/blob/main/docs/commands.md#stability). On eight held-out tasks with a new fixture and wording, GPT-6 Luna and Claude Haiku 5.5 left an exact final page on candidate `b82b9c0`, and GPT-6.1 Terra and Claude Sonnet 5.5 did on an earlier 1.0 candidate.
 
 ### Target layers
 

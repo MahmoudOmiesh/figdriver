@@ -21,7 +21,7 @@ Run the CLI locally with `bun cli/main.ts --help` (or `bun run --silent figdrive
 
 1. Run `bun run check` (`typecheck`, `oxlint`, `oxfmt --check`, `bun test`). Fix lint issues in code rather than disabling rules.
 2. Run `bun run smoke` after packaging, bundling, `package.json` export, or CLI entrypoint changes.
-3. Update [README.md](README.md), [skills/figdriver/](skills/figdriver/), and `## Unreleased` in [CHANGELOG.md](CHANGELOG.md) when changing commands, flags, or behavior.
+3. Update [docs/commands.md](docs/commands.md), [skills/figdriver/](skills/figdriver/), and `## Unreleased` in [CHANGELOG.md](CHANGELOG.md) when changing commands, flags, or behavior.
 4. See [AGENTS.md](AGENTS.md) for runtime boundaries and when to run `pin` or `e2e`.
 
 ## Agent trials

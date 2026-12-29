@@ -1,6 +1,6 @@
 # figdriver
 
-Run the CLI locally with `bun cli/main.ts <command>`. Update `README.md`, `skills/figdriver/`, and `.claude/settings.json` (read-only commands) in the same diff as any command, flag, or behavior change. Add user-visible changes to `CHANGELOG.md` under `## Unreleased`.
+Run the CLI locally with `bun cli/main.ts <command>`. Update `docs/commands.md`, `skills/figdriver/`, and `.claude/settings.json` (read-only commands) in the same diff as any command, flag, or behavior change. Add user-visible changes to `CHANGELOG.md` under `## Unreleased`.
 
 ## Runtime boundaries
 
