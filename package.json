@@ -1,15 +1,15 @@
 {
   "name": "figdriver",
-  "version": "1.1.0",
-  "description": "Playwright for Figma: drive a Figma file from the terminal or a coding agent, and rebuild web pages in it as design systems.",
+  "version": "1.1.1",
+  "description": "Let your coding agent design in Figma: create, edit and import web pages as real components. Works on the free plan.",
   "keywords": [
     "agent-skill",
     "automation",
     "cli",
     "coding-agent",
-    "design-system",
+    "figjam",
     "figma",
-    "figma-plugin",
+    "figma-components",
     "html-to-figma",
     "plugin-api"
   ],

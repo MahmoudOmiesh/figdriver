@@ -1,88 +1,80 @@
-# Edit recipes
+# figdriver recipes
 
-`eval --help` lists every `fd` helper signature. Each node or variable argument takes a live object or an id string. Wrap `.ts` and `--bundle` scripts in `export default async function () { ... }`.
+## Build components
 
-Start with [edit and verify](../SKILL.md#edit-and-verify) for text, instance properties and fills. Use `eval` for component swaps, slots and custom logic across layers.
+For TypeScript or `--bundle`, put each stage in `export default async function () { ... }`. The JavaScript fragments below use live objects. Resolve saved IDs again in each script.
 
-## `fd` helpers
+### Bind foundations
 
-Prefer `fd` over raw Plugin API calls. The helpers load fonts, skip leaf nodes, and avoid the paint-binding traps in [figma-api.md](figma-api.md).
+Use `figma.variables.createVariable(name, collection, type)` and `v.setValueForMode(collection.defaultModeId, value)`. Create base colors before aliases (`figma.variables.createVariableAlias(base)`). Use `COLOR` for paints and `FLOAT` for spacing and radii, scoped to `GAP` and `CORNER_RADIUS` respectively. Set font, size and line height on each `figma.createTextStyle()`.
 
-- `fd.replaceText` keeps the styles of spans around the replaced text. Assigning `characters` flattens them.
-- `fd.setProps` takes the exact `Name#id` keys that `find` prints.
-- If `inspect` shows `references.characters` on a text node inside an instance, call `fd.setProps` on the parent instance in place of editing `characters`.
-- `fd.placeInstance` places a component set's default variant. It appends before it applies `fillX` and `fillY`.
-- `fd.bindColor` refuses translucent paints unless you pass `force: true`.
+Look up live variables and styles with `await figma.variables.getLocalVariablesAsync()` and `await figma.getLocalTextStylesAsync()`. Bind each control as you build it.
 
 ```js
-const [summary] = await fd.find(null, (n) => n.type === "TEXT" && n.name === "Summary");
-await fd.replaceText(summary, "Annual billing saves 20%", { replace: "Monthly billing" });
+await fd.bindColor(control, surface);
+control.setBoundVariable("itemSpacing", gap);
+for (const edge of ["paddingLeft", "paddingRight"]) control.setBoundVariable(edge, inset);
+for (const corner of ["topLeftRadius", "topRightRadius", "bottomLeftRadius", "bottomRightRadius"])
+  control.setBoundVariable(corner, radius);
 
-const card = await fd.placeInstance("1:6294", "1:6341", {
-  index: 2,
-  fillX: true,
-  props: { "Plan#1:308": "Enterprise", "Price#1:309": "$299" },
-});
-await fd.setProps("I1:6351;1:6313", { Variant: "Secondary", "Show icon#1:305": false, "Label#1:304": "Contact Sales" });
-await fd.bindColor(card, "VariableID:1:6251");
-return card.id;
+await figma.loadFontAsync(style.fontName);
+const label = figma.createText();
+await label.setTextStyleIdAsync(style.id);
+label.characters = defaultLabel;
+await fd.bindColor(label, ink);
+control.appendChild(label);
 ```
+
+### Wire variants
+
+Name each variant with a unique combination of `Property=Value` pairs. Arrange them so each state is visible. `combineAsVariants` keeps their relative positions but moves them to the set's top-left corner, so add outer padding afterwards. Wire the same property key to the styled label in each variant.
+
+```js
+const set = figma.combineAsVariants(variants, section);
+set.name = family;
+const key = set.addComponentProperty("Label", "TEXT", defaultLabel);
+for (const label of labels) label.componentPropertyReferences = { characters: key };
+return { id: set.id, variants: set.children.map((v) => v.name), keys: Object.keys(set.componentPropertyDefinitions) };
+```
+
+Use `visible` for a `BOOLEAN` property and `mainComponent` for `INSTANCE_SWAP`. Keep both references when one child supports both.
+
+### Place instances
+
+`fd.placeInstance` starts from the default variant. Pass the returned keys and intended variant values in `props`. Here both the screen and row use auto layout.
+
+```js
+screen.appendChild(row);
+row.layoutSizingHorizontal = "FILL";
+const instance = await fd.placeInstance(setId, row, { fillX: true, props });
+return { id: instance.id, main: (await fd.mainOf(instance))?.id };
+```
+
+## Edit existing layers
+
+1. **Target.** Copy requested wording exactly, including punctuation and case. Preview with `--dry-run --json`. A preview can infer the file from a layer link, even in a batch. For writes, specify the file and use the returned `node` IDs so a page switch cannot redirect the edit.
+   - For `edit text`, target a unique label with `--under` and the full original `--expect`. Use `--replace` within one style to preserve surrounding spans. Keep `--expect` if the result still contains the search text.
+   - For several labels, use one `edit batch` for one undo step. Get the input shape from `schema edit batch`. Give repeated labels explicit IDs. If a replacement matches another scoped edit's original label, give both edits IDs. A `node` resolves independently of `under`. Omit `under` if all edits have IDs. In Bash, single-quote values or the heredoc delimiter (`<<'JSON'`) to preserve `$`.
+   - For `edit props`, disambiguate names with the exact `Name#id` from `find`. For variant switches, `--verify` refuses the edit. Follow the [snapshot workflow](../SKILL.md#edit-and-verify) instead. For `edit fill`, quote the hex color.
+2. **Apply.** Keep the original `--expect` for text edits. Replace `--dry-run` with `--verify` to check the whole page. For screenshots, add `--out <new-dir>` for the smallest layer containing the scope and all edits. For a larger frame, `export` it separately before and after. Open both images before the next edit.
+3. **Review.** Require `ok: true` and `verified: true`. An `unchanged` outcome means the requested value was already present. Check `verification.reflow` visually for wrapping and grids. Auto layout shifts are bounded by size changes on each axis. Fixed text dimensions must hold. Report movement when asked using `reflowCount` since lists stop at 50 layers. Use `--stable-layout` when even reflow must fail.
+
+### Refusals and retries
+
+- `BOUND_VALUE` means a style or variable controls the value. Leave it intact and report the binding.
+- `STALE_VALUE` means a specific node no longer matches. Ask before overwriting someone else's change.
+- `AMBIGUOUS_TARGET` or `TARGET_NOT_FOUND` requires checking `candidates` or using `find`. Resolve by ID or longer path. A scoped search can miss a changed label. Confirm the live value before claiming success.
+- Follow [failed writes](../SKILL.md#failed-writes) first. For a safe retry use the original ID and full `--expect`, since text edits can change paths.
 
 ## Check a scripted edit
 
-Take a page `snapshot` before running the script. Use `verify` with one `--only` per intended subtree and review every changed field. Add `--stable-layout` to catch movement, resizing and reordering.
+For component swaps, slots or custom logic, use `eval`. After the change, run `diff before.json` against each page snapshot. Differences exit 0. To require changes in specific existing subtrees and nowhere else, run `verify before.json` with one `--only <id>` per subtree. Review every changed field inside them. Add `--stable-layout` to catch movement, resizing and reordering.
 
-The comparison includes positions rounded to 0.01 px, text runs, fills and component links. It cannot rule out changes to other pages, omitted Plugin API fields, variable definitions or rendered pixels.
+Snapshots contain private design data and cannot restore the file. They cover text runs, component links and positions rounded to 0.01 px. Check variable definitions, omitted Plugin API fields and rendered pixels separately.
 
 ## Token rules
 
-- `tokens export` names a variable by its WEB `codeSyntax` when set. Otherwise it lowercases the name and turns each run of other characters into `-`. A duplicate name keeps the first variable and warns. `--strict` fails instead.
-- The default mode exports under `:root`, or `@theme` for `tailwind` with `--color-`, `--radius-`, `--spacing-`, and `--text-` prefixes. Other modes export under `[data-theme="<slug>"]`.
-- An alias to an unexported local variable inlines its value. An alias to a library variable warns and drops.
-- Numbers get `px` unless their only scope is `FONT_WEIGHT` or `OPACITY`.
-- `tokens import` reads DTCG `color`, `dimension`, and `number` tokens with `{path}` aliases. It converts CSS `rem` at 16px and matches existing variables by name or CSS property. Run it with `--dry-run` first.
-
-## Build a screen from components and variables
-
-```js
-const [navbarId, cardId, bgId] = ["1:6300", "1:6294", "VariableID:1:6251"];
-const right = Math.max(0, ...fd.page.children.map((n) => n.x + n.width));
-
-const screen = figma.createFrame();
-screen.name = "Pricing";
-screen.layoutMode = "VERTICAL";
-screen.primaryAxisSizingMode = "AUTO";
-screen.counterAxisSizingMode = "FIXED";
-screen.resize(1440, screen.height);
-screen.x = right + 200;
-screen.y = 0;
-await fd.bindColor(screen, bgId);
-
-await fd.placeInstance(navbarId, screen, { fillX: true });
-
-const row = figma.createFrame();
-row.name = "Plans";
-row.layoutMode = "HORIZONTAL";
-row.itemSpacing = 32;
-row.paddingTop = row.paddingBottom = 96;
-row.paddingLeft = row.paddingRight = 80;
-row.fills = [];
-screen.appendChild(row);
-row.layoutSizingHorizontal = "FILL";
-row.layoutSizingVertical = "HUG";
-
-for (const [title, body] of [
-  ["Starter", "For one team shipping weekly."],
-  ["Growth", "For several teams and services."],
-  ["Scale", "For an engineering org."],
-]) {
-  await fd.placeInstance(cardId, row, { fillX: true, props: { "Title#1:308": title, "Body#1:309": body } });
-}
-return screen.id;
-```
-
-## Remove one import's nodes from the current page
-
-```bash
-npx figdriver eval -e 'for (const n of fd.page.children) if (n.type !== "INSTANCE" && n.getSharedPluginData("figdriver", "owner") === "Acme") n.remove();'
-```
+- Preview `tokens import` with `--dry-run`. It matches by name or CSS property, converts `rem` at 16px and reads DTCG `color`, `dimension` and `number` with `{path}` aliases.
+- For CSS, `tokens export` uses a valid WEB `codeSyntax` property or lowercases names, replaces runs outside `[a-z0-9_-]` with `-` and trims outer hyphens. Collisions keep the first variable and warn. Use `--strict` to fail on skips or collisions.
+- The default mode goes under `:root` or Tailwind `@theme` with `--color-`, `--radius-`, `--spacing-` and `--text-` prefixes. Other modes use `[data-theme="<slug>"]`.
+- Aliases to unexported local variables inline their values. Library aliases warn and drop. Numbers get `px` unless scoped only to `FONT_WEIGHT` or `OPACITY`.

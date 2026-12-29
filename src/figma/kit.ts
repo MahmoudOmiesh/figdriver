@@ -24,6 +24,7 @@ import {
   type PaintUse,
 } from "../core/foundations";
 import { bordersOverlay, isAbsolute, type Container } from "../core/layout";
+import { settle } from "../core/settle";
 import {
   messageOf,
   ownSize,
@@ -212,6 +213,9 @@ function variantSet(name: string, variants: ComponentNode[], description: string
   return set;
 }
 
+/** A 1×1 transparent PNG. */
+const CLEAR_PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNgYGBgAAAABQABeqhXUAAAAABJRU5ErkJggg==";
+
 export function createKit(
   spec: ImportSpec,
   foundations: Foundations,
@@ -245,6 +249,39 @@ export function createKit(
     }
 
     return { type: "IMAGE", imageHash: hash, scaleMode };
+  }
+
+  // createImage returns before the image can be drawn. Until then exportAsync draws it as if it were transparent.
+  async function undrawnImages(): Promise<string[]> {
+    if (!imageHashes.size) return [];
+    const probes: { name: string; node: RectangleNode }[] = [];
+
+    const probe = (name: string, imageHash: string) => {
+      const node = figma.createRectangle();
+      const made = { name, node };
+      probes.push(made);
+      node.resize(16, 16);
+      node.fills = [{ type: "IMAGE", imageHash, scaleMode: "FILL" }];
+
+      return made;
+    };
+
+    const draw = async (node: RectangleNode) => figma.base64Encode(await node.exportAsync({ format: "PNG" }));
+
+    try {
+      const blank = await draw(probe("", figma.createImage(figma.base64Decode(CLEAR_PIXEL)).hash).node);
+
+      const left = await settle(
+        [...imageHashes].map(([name, hash]) => probe(name, hash)),
+        (pending) => Promise.all(pending.map(async ({ node }) => (await draw(node)) !== blank)),
+        3000,
+        { now: Date.now, sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) },
+      );
+
+      return left.map((x) => x.name);
+    } finally {
+      for (const { node } of probes) node.remove();
+    }
   }
 
   function bindSpace(node: FrameNode | ComponentNode, field: VariableBindableNodeField, value: number) {
@@ -833,6 +870,7 @@ export function createKit(
     castShadows,
     solidOf,
     uploadVideos,
+    undrawnImages,
     applyBox,
     styleRuns,
     fitInlineWords,

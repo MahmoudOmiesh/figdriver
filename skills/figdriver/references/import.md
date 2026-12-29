@@ -1,4 +1,6 @@
-# Import a web page
+# Import a web page or Make embed
+
+Import only pages the user owns or has permission to use. For local HTML, see [authoring rules](#authoring-rules). Run these commands in stages, reviewing each result before continuing.
 
 ```bash
 export FIGDRIVER_FILE="<link>"
@@ -10,25 +12,28 @@ npx figdriver import audit ./landing
 npx figdriver import parity ./landing --json
 ```
 
-1. `import capture` writes `snapshot.json`, `assets/` (`img/`, `icons/`, `video/`), `assets.gen.ts`, `ref/page.png`, and a starter `index.ts`. Starter sections match top-level elements. Starter components match repeated elements that can be instances, with variants and default labels. Recapture keeps an existing spec, so use a new folder when you change `--root`. Inactive scroll animations do not block capture. `!` lines list dropped or approximated CSS.
-   - To capture one part of the page, capture the whole page first and pick the element in `import outline`. Then capture into a new folder with `--root '<selector>'`. Use a CSS selector, such as `'[data-slot=sidebar-wrapper]'`, or copy the selector from the outline. It must match one visible element. Capture waits up to 5 seconds for it to appear and fill in. The build is one frame of that element's size, and `ref/page.png` is cropped to it. If a scrolling container cuts the element off, capture warns, because the image shows only the drawn part.
-   - Pick a `--viewport` that shows the design's desktop layout. The default is `1440x900`. With several viewports, capture reads every page before it writes a file.
-   - For a Figma Make embed, omit the source and export `ref/page.png` before `import run` hides it:
-     ```bash
-     npx figdriver find --type CODE_INSTANCE
-     npx figdriver export ./landing/ref/page.png <id>
-     ```
-2. `import outline` prints tags, classes, tokens, and `icon="..."` fragments. Use `text="…"` as the default component text property name. Omit `--depth` for short samples of repeated siblings. SVGs tagged `vector, imported in its own colors` need no `icons` entry.
-3. Only preview specs you trust. `import preview` regenerates `assets.gen.ts`, runs the bundled `index.ts` in a blank browser tab without Figma and lists each component's variants, instance counts and default labels. It exits 1 with `PREVIEW_FAILED` when the spec would make `import run` leave the build on a draft page. `gaps` lists matched elements that cannot be instances. `problems` lists `text` names that match no layer and content that no section matches. It also lists repeated elements that no component matches and the reason they cannot share one.
-   - Look for the repeated elements a person would edit together, such as metric cards. When preview says they cannot share a component, one of them often wraps its text at this width. Capture into a new folder with a wider `--viewport`, such as `1728x1100`, before you split them into variants.
-   - Edit `./landing/index.ts` using the [spec format](#spec-format). The starter spec previews without gaps. Before the first run, rename its components after what they show, and the design and section if the folder name does not suit them. A later rename needs `renames`. The starter defines only the helpers it uses, so define any other helper you call. Preview again after each edit.
-4. `import run` builds `Screens`, `Sections`, and `Components` on the target page. Re-check with `import audit ./landing`. `import plugin ./landing` prints the offline script and plugin manifest paths.
-   - `built.textMismatches` lists text that wraps onto another number of lines or sits more than 4 px from its place in its section. Compare each one with the images. Fix the spec or the viewport and run again. A fix made by hand in Figma sends the next `import run` to a draft page.
-5. Open the comparison PNGs listed in `files` for this run. Older files can remain in `out/parity/`. Check button labels even when the overall mismatch is low.
-   - JSON reports `mismatch` as a fraction. A value of `0.02` means 2%. If the images differ, `hotspot` identifies the worst 32×32 window in section-relative pixels.
-   - Set `--max-mismatch` for the whole section and `--max-local-mismatch` for the worst window. Both take percentages and fail only above the limit.
+## Capture and preview
 
-To design from scratch, write local HTML following [authoring rules](#authoring-rules) and capture `./new.html`.
+1. **Capture** into a fresh folder. Recapture keeps an existing `index.ts`. Pick a `--viewport` that shows the intended layout. With several viewports, capture reads all pages before writing files. Check `!` lines for approximated or dropped CSS and `skippedImages` for missing media.
+   - For one region, capture the full page, find the element in `import outline`, then recapture into a new folder with `--root '<selector>'`. Use the outline selector or CSS matching one visible element. The result is one frame sized to that element. Capture waits up to 5 seconds for it to fill in. Confirm the cropped `ref/page.png` shows the full region. Scrolling containers can clip it.
+   - For a Make embed, [connect](../SKILL.md#connect), find its `CODE_INSTANCE` with `find --type CODE_INSTANCE` and omit the source argument. Select with `--embed <id>`. Run `npx figdriver export ./landing/ref/page.png <id>` before the build hides it. Embeds lack `resize` and iframe screenshots fail.
+2. **Preview** only trusted specs. `import preview` regenerates `assets.gen.ts` and executes bundled `index.ts` in a blank tab. Check instance counts, variants and default labels against groups a person would edit together. For unmatched repeats, read the reason. If wrapping differs, try a wider viewport in a new folder before splitting variants.
+3. **Refine** the [spec](#spec-format). Starter sections match top-level elements. Name components after what they show and rename the design and sections as needed before the first build. Later renames need `renames`. Define any extra helpers you call. Preview after each change until the intended groups share components and `PREVIEW_FAILED` clears. Fix `gaps` (matches that cannot be instances) and `problems` (missing text layers or unmatched content).
+
+## Build and review
+
+1. [Connect](../SKILL.md#connect) and follow the [write safeguards](../SKILL.md#before-writing). Allow one spare staging page. Starter allows 3 pages and 1 mode per collection. Extra modes trigger a warning and the build keeps light values.
+2. Before replacing earlier work, check [reruns](#reruns). Run `import run`, then `import audit` on the same folder. Check the target page for `Screens`, `Sections` and `Components`. For offline use, `import plugin` prints the script and plugin manifest paths.
+3. Run `import parity`. Open the screen exports and comparison PNGs listed by this run. Old files can remain in `out/parity/`. Without thresholds, success just confirms the comparison ran. JSON `mismatch` is a fraction. Limits are percentages for the whole section (`--max-mismatch`) and worst 32×32 window (`--max-local-mismatch`). Locate that window at `hotspot` relative to the section.
+4. Check every button label, missing font or media warning and entry in `built.textMismatches` (different line count or displacement over 4 px). Fix the spec or viewport and repeat through visual review. Hand edits send the next build to a draft.
+
+## Reruns
+
+`import run` replaces output with the same `name` only for a clean build, unedited output on the same page and successful migration of all external references. Otherwise check `<name> (figdriver draft)` and the exit 1 report.
+
+**Ask the user before `import run --force`.** It can overwrite human edits or replace in-use output. Fallbacks, lost content and audit failures stay on the draft even with `--force`.
+
+For cleanup, check top-level nodes' `getSharedPluginData("figdriver", "owner")` against the design name. Follow the [ownership and removal precautions](figma-api.md#script-boundaries).
 
 ## Spec format
 
@@ -63,42 +68,25 @@ importDesign({
 });
 ```
 
-- `name` owns the build across reruns. Give every section and component a unique name.
-- `sections` become `Section/<name>` components. Without `screens: true`, `Landing Page` holds them as `INSTANCE` nodes (edit the components or search with `find --type INSTANCE`). `screens: true` emits side-by-side frames.
-- `components` group by variant value. Occurrences in one variant may differ in text, icon, colors, borders, corners, and shadows, and must share child structure, padding, and fixed sizes. A link and a button drawn alike can share a component. Mismatches fall back to plain frames and name the difference.
-- `booleans` maps a property name to a `Match` for an optional child, such as `(el) => el.kind === "svg"` for an optional icon. Each variant chooses the occurrence with the most matching optional children as its main.
-- `text` sets default `TEXT` property values by layer name. A `<p class="price">` uses `Paragraph`, a heading uses `Heading`, and a button uses `Label`. A BEM class such as `card__price` gives `Price`, and `data-slot="card-title"` gives `Card Title`. Variants share one default per name. When each of two or more variants repeats one label of its own, such as `Done` and `In Process`, each gets its own property and default. Check `import preview` for the names.
-- `icons` maps an `outline` markup fragment to a name for monochrome SVGs up to 64px that are all filled or all stroked. A monochrome SVG that mixes outlines and fills imports as a vector in its own colors.
-- Optional fields: `videos` (from `assets.gen.ts`), `font` (override the captured primary family, which falls back to `Inter` when unavailable), `spacing`, `radii`, `grid` (`{ count, gutter, margin }`), `links` (requires `screens: true`), `replace` (hides Make embed, default `true`), `renames`, `annotations`, `slides`.
+- Give each section and component a unique name. `sections` become `Section/<name>` components with instances under `Landing Page` (search with `find --type INSTANCE`). Use `screens: true` for side-by-side frames.
+- `components` group by variant value. A variant needs common child structure, padding and fixed sizes. Text, icons, colors, borders, corners and shadows can vary. A link and button drawn alike can share a component. Mismatches fall back to plain frames and name the difference.
+- `booleans` maps property names to optional child matches. The occurrence with the most matching optional children becomes the variant's main.
+- `text` sets defaults by layer name. Read `text="…"` in the outline. A `<p class="price">` uses `Paragraph`, a heading `Heading`, a button `Label`, `card__price` gives `Price` and `data-slot="card-title"` gives `Card Title`. Variants share one default per name unless at least two variants each repeat their own label. Then each gets its own property and default. Check preview for names.
+- `icons` maps outline `icon="…"` fragments to names for monochrome SVGs up to 64px, all filled or all stroked. Mixed outlines and fills import as vectors in their own colors and need no entry.
+- Other fields include `videos` (from `assets.gen.ts`), `font` (overrides the captured primary family, which falls back to Inter), `spacing`, `radii`, `grid` (`{ count, gutter, margin }`), `links` (requires `screens: true`), `replace` (hides Make embed, default `true`), `renames`, `annotations` and `slides`. Under Yarn Plug'n'Play, import only `figdriver` and relative files.
 
 ## Authoring rules
 
-- Use BEM classes (`card__media`, `button--ghost`) for layer names and variants.
-- Put colors in `:root` custom properties and apply them with `var(--token)`, including inline SVG fills.
-- Load the family named in `font` so browser and Figma metrics match. Check line breaks in balanced headlines and spacing between separately positioned words.
-- For `clip-path`, use `inset()` with nonnegative pixel or percentage offsets and pixel corner radii. A separate `mask-image` takes priority.
-- Check `skippedImages` for missing media. If the page blocks fetch, cross-origin images need anonymous access. SVG text cutouts can import as PNGs. Check capture warnings if you need editable lettering.
-- Use flex and grid, not negative margins. Avoid overlapping grid cells, pseudo-element text, inline span backgrounds in wrapped paragraphs, and fixed heights on multi-line text.
-- Give each `links` target its own element.
+- Use BEM classes (`card__media`, `button--ghost`) for names and variants. Give each `links` target its own element.
+- Use `:root` custom properties with `var(--token)`, including inline SVG fills. Translucent tokens stay raw because instances render bound solid paints at full opacity.
+- Load the family named in `font`. Check balanced headline breaks and spacing between separately positioned words. Use auto height for multiline text. Keep text in the DOM and backgrounds off inline spans in wrapped paragraphs.
+- Use flex or grid gaps and distinct cells. Children keep auto layout only where it reproduces browser positions. Uneven gaps, negative margins, `space-around` or a translated carousel can require absolute positioning.
+- For `clip-path`, use `inset()` with nonnegative px or percentage offsets and px corner radii. A separate `mask-image` takes priority.
 
-## Reruns
+## Fidelity limits
 
-`import run` stages on a temporary page and replaces earlier output with the same `name` only when the build is clean, the earlier output is unedited on the same page, and every external reference migrates.
-
-- Edits, another page, or unmigrated references leave the new build on `<name> (figdriver draft)` and exit 1. `--force` overrides a refusal after user approval.
-- Fallbacks, lost content, or audit failures always stay on the draft page and ignore `--force`.
-
-## Limits
-
-- Figma Starter allows 3 pages (staging needs 1 spare page) and 1 variable mode per collection (`import run` warns and keeps light values).
-- A container keeps auto layout only where Figma's auto layout would put each child where the browser drew it. Elsewhere (uneven gaps, negative margins, `space-around`, a translated carousel track) its children are placed absolutely at their drawn positions. Use flex or grid gaps in the page to keep auto layout.
-- A CSS mask becomes a Figma mask layer inside the element, with the element's own fill, border, and shadow on a Background layer under it. Figma masks no clipping layer, so a masked element's direct children that clip get a Clip mask instead. `mask-composite: subtract` or `exclude` works only between opaque layers. Masks that point into SVG markup (`url(#id)`) or tile a gradient are left out with a warning, and an image layer draws one tile.
-- Capture reads the page in its light color scheme and leaves out visually hidden text, such as `sr-only` labels.
-- CSS color filters such as `grayscale()` on an image are drawn into the image.
-- Text takes the family Chromium drew it in on the capturing machine. Figma has no synthesized faces, so text whose face Figma lacks takes the face CSS would pick, such as upright Regular for italic text in a family with no italic.
-- CSS and rAF-driven animations import as one frozen frame. Capture waits up to 5 seconds for entrance animations to end, then holds looping animations, `requestAnimationFrame`, and resize callbacks still while reading the page, taking `ref/page.png`, and reading static canvas frames.
-- Transforms support `translateY`, rotation, and ancestor uniform `scale()` / CSS `zoom`; skew is dropped. Files stay sRGB, so wide-gamut colors clip to sRGB as Chromium draws them.
-- SVG, WebP, AVIF, and GIF images rasterize to PNG.
-- A `<video>` or a moving `<canvas>` becomes a video fill. Capture records a 5-second WebM clip for a canvas or live stream. If two canvas samples match, capture checks the next frame for motion before keeping only a still. Figma adds video only to files in a paid team. Elsewhere `import run` warns and shows a still of the frame. A video with no frame loaded yet (or a cross-origin video that cannot be read back) uses its poster. In a Figma Make embed, which figdriver does not load itself, a WebGL canvas that draws once without `preserveDrawingBuffer` reads back blank and is left out with a warning.
-- Translucent color tokens stay raw paints, since Figma draws bound solid paints at 100% opacity in instances.
-- Under Yarn Plug'n'Play, specs import only `figdriver` and relative files.
+- **Masks.** The element's fill, border and shadow sit on a Background layer below its mask. Direct children that clip get a Clip mask. `mask-composite: subtract` or `exclude` requires opaque layers. SVG references (`url(#id)`) and tiled gradient masks are omitted with a warning. Image layers draw one tile.
+- **Color and text.** Capture uses the light scheme, clips wide gamut to sRGB and omits visually hidden text. Text uses the family Chromium drew locally. Figma lacks synthesized faces, so missing faces use CSS fallback, such as upright Regular for a missing italic.
+- **Images.** CSS color filters are baked in. If fetch is blocked, cross-origin images need anonymous access. SVG, WebP, AVIF and GIF images rasterize to PNG. SVG text cutouts can also rasterize. Check warnings for editable lettering.
+- **Motion.** Capture waits up to 5 seconds for entrance animations. Inactive scroll animations do not block it. It freezes loops, `requestAnimationFrame` and resize callbacks for the page, reference and static canvases. Transforms support `translateY`, rotation, ancestor uniform `scale()` and CSS `zoom`. Skew is dropped.
+- **Video.** Video and moving canvases become video fills. Capture records 5 seconds of WebM for canvases and live streams, checking another frame after two identical canvas samples before keeping a still. Only paid team files accept video. Elsewhere the build warns and shows a still. Unloaded or unreadable cross-origin video uses its poster. In Make embeds, figdriver reads the already loaded page. A WebGL canvas drawn once without `preserveDrawingBuffer` reads back blank and is omitted with a warning.

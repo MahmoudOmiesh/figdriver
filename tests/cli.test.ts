@@ -1121,7 +1121,7 @@ describe("CLI contract", () => {
 
     const root = resolve(import.meta.dirname, "..");
     const helpText = usage();
-    const readme = readFileSync(join(root, "README.md"), "utf8");
+    const reference = readFileSync(join(root, "docs/commands.md"), "utf8");
 
     const skillDocs = [
       readFileSync(join(root, "skills/figdriver/SKILL.md"), "utf8"),
@@ -1130,7 +1130,7 @@ describe("CLI contract", () => {
 
     for (const [cmd, entry] of Object.entries(COMMANDS)) {
       expect(helpText).toContain(`  ${cmd}`);
-      expect(readme).toContain(`\`${cmd}\``);
+      expect(reference).toContain(`\`${cmd}\``);
       expect(skillDocs).toContain(cmd);
 
       if (entry.kind === "group") {
@@ -1159,7 +1159,15 @@ describe("CLI docs and usage parity", () => {
 
     const missing: string[] = [];
 
-    for (const file of ["README.md", "AGENTS.md", "CONTRIBUTING.md", "index.js", "index.d.ts", ...skills]) {
+    for (const file of [
+      "README.md",
+      "docs/commands.md",
+      "AGENTS.md",
+      "CONTRIBUTING.md",
+      "index.js",
+      "index.d.ts",
+      ...skills,
+    ]) {
       const text = readFileSync(join(root, file), "utf8");
 
       for (const [named, cmd, sub] of text.matchAll(/(?:npx |`)figdriver ([a-z][\w-]*)(?: ([a-z][\w-]*))?/g)) {

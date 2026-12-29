@@ -1074,6 +1074,13 @@ async function importInto(
       `${textMismatches.length} text layer${textMismatches.length > 1 ? "s differ" : " differs"} from the page: ${truncateList(textMismatches, 5, "; ")}.`,
     );
 
+  const undrawn = await kit.undrawnImages();
+
+  if (undrawn.length)
+    warnings.add(
+      `${undrawn.length} image${undrawn.length > 1 ? "s" : ""} drew nothing before the screens were exported: ${truncateList(undrawn, 5)}. They are fully transparent or were still loading. If a screen misses an image, export it again with figdriver export <dir> --screens.`,
+    );
+
   if (spec.links) await linkScreens(spec.name, spec.links, pages, sectionRules, resolved);
 
   return {
